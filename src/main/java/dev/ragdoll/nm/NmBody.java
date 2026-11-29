@@ -21,6 +21,8 @@ public final class NmBody {
     public static final double GETUP_TIME = 1.9, GETUP_BLEND = 0.35;
     private static final double HEALTHY_GETUP_SECONDS = 1.8;
     private static final double WOUNDED_GETUP_SECONDS = 2.1;
+    /** Share of the fitted bind's shoulder twist (past GTA's range) left on the arm at rest. */
+    private static final double SHOULDER_TWIST_KEPT = 0.15;
 
     private final NmSystem nm;
     private final NmLib L;
@@ -99,9 +101,9 @@ public final class NmBody {
             }
         }
         // The fitted Minecraft bind pose can sit past the GTA shoulder's twist limit.
-        // Calibrate against the bind pose so rebuilding from a reaction keeps the same ranges.
-        fitShoulderTwist(nm.map[McRig.L_ARM], zero);
-        fitShoulderTwist(nm.map[McRig.R_ARM], zero);
+        // Turn the arms onto a twist inside it (and centre the range there) before the rig takes this pose as its bind.
+        fitShoulderTwist(McRig.L_ARM, zero);
+        fitShoulderTwist(McRig.R_ARM, zero);
         idleArmTicks = 0;
         rig = L.nm_rig_create(agent, McRig.BONES, nm.parents, McRig.bindFrames(), nm.map);
         if (rig == null) throw new IllegalStateException("nm_rig_create: " + nm.lastError());
@@ -114,29 +116,48 @@ public final class NmBody {
         bones = now;
     }
 
-    private void fitShoulderTwist(int part, float[] zero) {
-        float[] angles = new float[3], limits = new float[3], frame = new float[4];
+    private void fitShoulderTwist(int bone, float[] zero) {
+        int part = nm.map[bone], forearm = nm.map[bone + 1], hand = nm.map[bone + 2];
+        float[] angles = new float[3], limits = new float[3], shoulder = new float[3], elbow = new float[3];
         L.nm_agent_get_joint_angle(agent, part, angles);
-        if (L.nm_agent_get_joint(agent, part, null, null, frame, limits, null) != 1) return;
+        if (L.nm_agent_get_joint(agent, part, null, shoulder, null, limits, null) != 1) return;
+        if (L.nm_agent_get_joint(agent, forearm, null, elbow, null, null, null) < 0) return;
         double twist = angles[2];
         if (Math.abs(twist) <= limits[2]) return;
-        double shift = twist - Math.copySign(limits[2] * 0.74, twist);
-        float[] position = new float[3], bindRotation = new float[4];
-        nm.check(L.nm_build_part_frame(nm.build, part, position, bindRotation), "read the shoulder bind frame");
-        for (int i = 0; i < 3; i++) position[i] *= nm.scale;
-
-        // Shift the twist range far enough to admit hanging arms, retaining the native swing centre.
-        double[] z = {0, 0, 1};
-        double[] joint = {frame[0], frame[1], frame[2], frame[3]};
-        double[] swing = M.qAxisAngle(new double[]{angles[0], angles[1], 0}, Math.hypot(angles[0], angles[1]));
-        double[] inverseBind = M.qConj(M.qMul(swing, M.qAxisAngle(z, twist)));
-        double[] jointShift = M.qMul(M.qMul(joint, M.qMul(M.qAxisAngle(z, shift), inverseBind)), M.qConj(joint));
-        double[] bind = {bindRotation[0], bindRotation[1], bindRotation[2], bindRotation[3]};
-        double[] calibration = M.qMul(jointShift, bind);
-        float[] rotation = {(float) calibration[0], (float) calibration[1], (float) calibration[2], (float) calibration[3]};
-        nm.check(L.nm_agent_set_part_state(agent, part, position, rotation, zero, zero), "set the shoulder calibration frame");
+        // Recentring the range on the bind pose itself (the whole twist) turns the elbow's hinge with it:
+        // every behaviour's arm then bends the forearm in across the hips (hands on hips while walking).
+        // Near GTA's own zero the elbow bends forward; the Minecraft bind is turned onto that twist instead.
+        double target = twist * SHOULDER_TWIST_KEPT;
+        double[] pivot = {shoulder[0], shoulder[1], shoulder[2]};
+        double[] axis = M.norm(M.sub(new double[]{elbow[0], elbow[1], elbow[2]}, pivot));
+        // Turn the whole arm about its own length (the elbow and wrist angles stay) until the shoulder
+        // reads the target twist. Secant steps: the twist is close to linear in this turn.
+        double a0 = 0, t0 = twist, a1 = 0.2;
+        double t1 = turnArm(part, forearm, hand, pivot, axis, a1, zero);
+        for (int i = 0; i < 4 && Math.abs(t1 - target) > 0.01 && Math.abs(t1 - t0) > 1e-4; i++) {
+            double a2 = a1 + (target - t1) * (a1 - a0) / (t1 - t0);
+            a0 = a1; t0 = t1; a1 = a2;
+            t1 = turnArm(part, forearm, hand, pivot, axis, a1, zero);
+        }
+        // The twist range's middle and the behaviours' neutral twist go where the arm now is.
+        // The rig is made from this pose, so this is also the untwisted Minecraft arm.
         nm.check(L.nm_agent_recentre_joint(agent, part), "fit the shoulder's twist range");
-        nm.check(L.nm_agent_set_part_state(agent, part, position, bindRotation, zero, zero), "restore the shoulder bind frame");
+    }
+
+    /** Puts an arm's parts on the build's pose turned by `angle` about `axis` through `pivot`; returns the shoulder twist. */
+    private double turnArm(int shoulder, int forearm, int hand, double[] pivot, double[] axis, double angle, float[] zero) {
+        double[] turn = M.qAxisAngle(axis, angle);
+        float[] position = new float[3], rotation = new float[4];
+        for (int part : new int[]{shoulder, forearm, hand}) {
+            nm.check(L.nm_build_part_frame(nm.build, part, position, rotation), "read the arm bind frame");
+            double[] p = M.add(pivot, M.rot(turn, M.sub(new double[]{position[0] * nm.scale, position[1] * nm.scale, position[2] * nm.scale}, pivot)));
+            double[] q = M.qMul(turn, new double[]{rotation[0], rotation[1], rotation[2], rotation[3]});
+            nm.check(L.nm_agent_set_part_state(agent, part, f(p), new float[]{(float) q[0], (float) q[1], (float) q[2], (float) q[3]}, zero, zero),
+                    "turn the arm about its length");
+        }
+        float[] angles = new float[3];
+        L.nm_agent_get_joint_angle(agent, shoulder, angles);
+        return angles[2];
     }
 
     // ------------------------------------------------------------------ coordinates
@@ -645,6 +666,9 @@ public final class NmBody {
         int at = nm.map[hand] * 7;
         return toMc(new double[]{gripParts[at], gripParts[at + 1], gripParts[at + 2]});
     }
+
+    /** Bone world frames in NM space (tests). */
+    double[][] bonePose() { return bones; }
 
     private double[] boneMc(int bone) {
         double[] b = bones[bone];

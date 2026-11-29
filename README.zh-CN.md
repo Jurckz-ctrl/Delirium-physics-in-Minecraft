@@ -12,7 +12,7 @@
 
 ## 当前进度
 
-早期实验版本（0.2.0）。仅支持 Fabric、Minecraft 1.20.1、Windows x64。
+早期实验版本（0.2.1）。仅支持 Fabric、Minecraft 1.20.1、Windows x64。
 
 已经能用的（通过了无头测试，游戏内的实际手感还在试）：
 

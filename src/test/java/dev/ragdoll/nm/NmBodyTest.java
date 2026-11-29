@@ -581,6 +581,34 @@ class NmBodyTest {
         }
     }
 
+    /** How far a hand sits outward of its shoulder, in the chest frame (negative: in towards the body). */
+    static double handOut(NmBody b, int shoulder) {
+        double[][] p = b.bonePose();
+        double[] chest = {p[McRig.SPINE2][3], p[McRig.SPINE2][4], p[McRig.SPINE2][5], p[McRig.SPINE2][6]};
+        double[] hand = M.sub(new double[]{p[shoulder + 2][0], p[shoulder + 2][1], p[shoulder + 2][2]},
+                new double[]{p[shoulder][0], p[shoulder][1], p[shoulder][2]});
+        return M.rot(M.qConj(chest), hand)[0] * Math.signum(McRig.BIND[shoulder][0]);
+    }
+
+    @Test
+    void walkingForearmsDoNotFoldOntoTheHips() {
+        NmBody b = stand(0);
+        try {
+            run(b, 15, 0);
+            b.startWalking();
+            double least = Double.POSITIVE_INFINITY;
+            for (int i = 0; i < 60; i++) {
+                b.walk(0, 1, 1.2);
+                run(b, 1, 0);
+                if (i >= 24) least = Math.min(least, Math.min(handOut(b, McRig.L_ARM), handOut(b, McRig.R_ARM)));
+            }
+            System.out.printf("least hand offset outward of the shoulder while walking: %.3f%n", least);
+            if (least < -0.025) throw new AssertionError("a walking forearm folds in across the body: " + least);
+        } finally {
+            b.destroy();
+        }
+    }
+
     @Test
     void punchToTheHead() {
         NmBody b = stand(0);   // facing +z

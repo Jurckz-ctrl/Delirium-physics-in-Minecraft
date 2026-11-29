@@ -662,6 +662,13 @@ public final class BodyManager {
             beginGuidance(h);
             h.walkResumeAt = h.body.ticks + 10;
         }
+        // Vanilla is standing still: the balancer's own steps move the body, and the mob goes with the pelvis.
+        // Pinning the pelvis to the mob here leaves it stepping on the spot, never regaining its balance.
+        if (h.mob.isOnGround() && movement.horizontalLengthSquared() < 1e-6
+                && next.subtract(feet).horizontalLengthSquared() < 0.25 && HostEnvironment.safeWalk(world, h.mob, next)) {
+            h.mob.setPosition(next.x, feet.y, next.z);
+            return;
+        }
         Vec3d target = feet.add(0, h.guidedHipHeight, 0);
         if (hips.squaredDistanceTo(target) > 0.0004 || movement.lengthSquared() > 0.0004) {
             Vec3d motion = movement.multiply(20);
