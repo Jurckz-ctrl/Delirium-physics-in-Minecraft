@@ -1,0 +1,60 @@
+# Delirium Physics in Minecraft
+
+Active ragdolls for Minecraft's humanoid mobs, driven by [Delirium Physics](https://github.com/PVCPC/delirium-physics)
+(a port of the Euphoria character physics as it runs in GTA IV). The body isn't animated: its muscles keep it standing,
+so a zombie balances, stumbles, braces, grabs a ledge, falls and gets back up on its own when you push it, hit it,
+shoot it with an arrow or blow it up.
+
+[中文说明](README.zh-CN.md)
+
+> [!IMPORTANT]
+> **You need your own copy of Grand Theft Auto IV: The Complete Edition for PC** (Steam, version 1.2.0.59). Delirium
+> reads its numbers and the character from your game. Nothing of GTA IV comes with this mod, and the files you export
+> from your game are for your computer only: never share them.
+
+> [!NOTE]
+> **This project is almost 100% written by AI** ([Claude Code](https://claude.com/claude-code) and Codex). The author
+> doesn't program: they decide what it should do, test it in the game and report back. Expect rough edges.
+
+## Status
+
+Early and experimental (0.2.0). Fabric, Minecraft 1.20.1, Windows x64 only.
+
+What works (checked by headless tests; in-game feel still being tried out):
+
+- Standing balance and stumbling; pushes, shoves and bumps; players walking into a body push it with theirs
+- Hit reactions where you hit (fists, weapons), arrows that stay in the body with bleeding, explosions
+- Death into a ragdoll corpse; GTA IV's own get-up from the front or the back
+- Bracing against blocks while stumbling, grabbing and hanging from ledges while falling
+- Bodies (dummies, living zombies, corpses) colliding with each other by body part
+- Limbs drawn as smooth bending meshes; held items and armour follow the physical body
+- Runs from a small numbers file once exported, so the GTA IV install can go (see [docs/install.md](docs/install.md))
+
+Not yet / known issues:
+
+- Only **zombies** are taken over for now; other humanoids need their own body tuning
+- A hit zombie often clutches its neck (GTA IV's reach-for-wound reaction): may be toned down
+- Arms snap from hanging to the zombie's forward pose when a body hands back to vanilla animation
+- Walking into a ragdoll pushes it like a bulldozer
+- Ready in the SDK but not wired up yet: catching yourself on a fall, high falls, flinching, tackles, vehicle hits
+  (minecarts, boats), shotgun hits, the player's own bump reaction
+- One headless test (`standingWoundedZombieCanStepAfterAHeadHit`) sometimes fails in the full suite with a
+  release-profile SDK build; the dev-profile build passes
+
+## Playing
+
+Download the release zip from [Releases](../../releases) and follow [docs/install.md](docs/install.md): installing,
+exporting your files from GTA IV, running without the game afterwards, FAQ.
+
+In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength]` shoves the bodies near you,
+`/ragdoll clear` removes them.
+
+## Developing
+
+- [docs/dev.md](docs/dev.md): building, tests, the code's layout and the conventions learned the hard way
+- [docs/data-setup.md](docs/data-setup.md): what's read from GTA IV and what each file is for
+
+## Licence
+
+GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
+Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, NaturalMotion, Mojang or Microsoft.

@@ -1,0 +1,12 @@
+# Active Ragdoll settings. Put this file in <game>\config\activeragdoll as activeragdoll.properties.
+# Local use only: never share the files you export from GTA IV.
+
+# Your GTA IV folder (the one with GTAIV.exe in it), write each \ twice.
+# After the first start the mod writes nm/numbers.kv: set gta=nm/numbers.kv (or leave it empty) to run without the game.
+gta=C:\\Program Files (x86)\\Steam\\steamapps\\common\\Grand Theft Auto IV\\GTAIV
+
+# The Delirium SDK library, from this mod's release (GPL-3.0)
+library=delirium_physics.dll
+
+# The folder with the files exported from your game (character.xrt, build.txt, taskparams.txt, getup.txt)
+nm=nm

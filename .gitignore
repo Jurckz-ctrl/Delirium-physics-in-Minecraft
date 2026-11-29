@@ -1,0 +1,26 @@
+# Build output
+.gradle/
+build/
+logs/
+run/
+out/
+*.class
+
+# Never commit anything taken from GTA IV, or the SDK library built for your machine:
+# every player exports these from their own copy of the game.
+*.dll
+*.so
+*.dylib
+*.kv
+*.xrt
+*.art
+**/nm/build.txt
+**/nm/taskparams.txt
+**/nm/getup.txt
+tune.txt
+activeragdoll.properties
+
+# This machine only: local folders, and the AI hand-off notes
+tools/local.ps1
+HANDOFF.md
+backup-before-numbers/

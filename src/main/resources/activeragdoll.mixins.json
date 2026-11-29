@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.ragdoll.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "mixins": ["PersistentProjectileAccessor", "VehicleMountMixin", "ZombieFallMixin", "ZombieRecoveryAiMixin", "ZombieDamageMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "IronGolemAttackMixin", "MobMeleeAttackMixin"],
+  "client": ["client.LivingEntityRendererMixin"],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,20 @@
+[package]
+name = "getup-export"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+# Reads GTA IV's own get-up animations from the player's game (the way delirium-room's getup.rs
+# does) and writes their bone poses per frame for the Minecraft mod. GPL-3.0 (uses delirium-physics).
+
+[workspace]
+
+[dependencies]
+# delirium-physics checked out next to this repository (../delirium-physics)
+delirium-data = { path = "../../../delirium-physics/crates/delirium-data" }
+delirium = { path = "../../../delirium-physics/crates/delirium" }
+bevy_math = { version = "=0.20.0", default-features = false, features = ["std"] }
+
+[profile.release]
+opt-level = 2

@@ -1,0 +1,295 @@
+package dev.ragdoll.nm;
+
+import dev.ragdoll.pose.M;
+
+import static dev.ragdoll.physics.Skeleton.*;
+
+/**
+ * The Minecraft biped as a Delirium rig: 18 bones with Mixamo-style names placed on the vanilla
+ * model's joints (model px, standing, arms down = the model's own bind pose), the bone each of
+ * our 10 render boxes hangs from, forward kinematics from Delirium's rig pose, and the poses we
+ * feed it (vanilla walk/zombie arms on takeover, the get-up clip).
+ *
+ * NM space: Z up, metres. Bind pose: facing -Y (Minecraft yaw 0, facing +Z), feet on z = 0.
+ * MC -> NM: (x, y, z) -> (x, -z, y). Model px -> NM: (mx, mz, 24 - my) / 16.
+ */
+public final class McRig {
+    private McRig() {}
+
+    public static final String[] NAMES = {
+            "Hips", "Spine", "Spine1", "Spine2", "Neck", "Head",
+            "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand",
+            "LeftUpLeg", "LeftLeg", "LeftFoot", "RightUpLeg", "RightLeg", "RightFoot"};
+    public static final int HIPS = 0, SPINE = 1, SPINE1 = 2, SPINE2 = 3, NECK = 4, HEAD_B = 5,
+            L_ARM = 6, L_FORE = 7, L_HAND = 8, R_ARM = 9, R_FORE = 10, R_HAND = 11,
+            L_UPLEG = 12, L_LEG = 13, L_FOOT = 14, R_UPLEG = 15, R_LEG = 16, R_FOOT = 17;
+    public static final int BONES = 18;
+    public static final int[] PARENT = {-1, 0, 1, 2, 3, 4, 3, 6, 7, 3, 9, 10, 0, 12, 13, 0, 15, 16};
+    /** Bone origins in model px (vanilla biped joints; neck/hand/foot placed inside the boxes). */
+    static final double[][] MODEL = {
+            {0, 12, 0}, {0, 9, 0}, {0, 6, 0}, {0, 3, 0}, {0, 0, 0}, {0, -2, 0},
+            {5, 2, 0}, {6, 6, 0}, {6, 10.5, 0}, {-5, 2, 0}, {-6, 6, 0}, {-6, 10.5, 0},
+            {1.9, 12, 0}, {1.9, 18, 0}, {1.9, 22.5, 0}, {-1.9, 12, 0}, {-1.9, 18, 0}, {-1.9, 22.5, 0}};
+    /** Half thickness of the body around each bone (for putting a pose on the ground). */
+    static final double[] THICK = {0.13, 0.13, 0.13, 0.13, 0.13, 0.25, 0.13, 0.13, 0.13, 0.13, 0.13, 0.13, 0.13, 0.13, 0.1, 0.13, 0.13, 0.1};
+
+    /** Bind pose bone positions in NM space. */
+    public static final double[][] BIND = new double[BONES][];
+    /** Render box -> bone it hangs from. */
+    public static final int[] PART_BONE = new int[PARTS];
+    /** Render box bind frame in NM space (centre, rotation). */
+    static final double[][] PART_CENTER = new double[PARTS][];
+    static final double[][] PART_ROT = new double[PARTS][];
+
+    /** r = rotation about +X by 90 deg: q_nm = r q_mc r^-1. */
+    static final double[] R = {Math.sin(Math.PI / 4), 0, 0, Math.cos(Math.PI / 4)};
+
+    static {
+        for (int b = 0; b < BONES; b++) BIND[b] = modelToNm(MODEL[b]);
+        PART_BONE[HEAD] = HEAD_B; PART_BONE[BODY] = SPINE1;
+        PART_BONE[R_UARM] = R_ARM; PART_BONE[R_LARM] = R_FORE; PART_BONE[L_UARM] = L_ARM; PART_BONE[L_LARM] = L_FORE;
+        PART_BONE[R_THIGH] = R_UPLEG; PART_BONE[R_SHIN] = R_LEG; PART_BONE[L_THIGH] = L_UPLEG; PART_BONE[L_SHIN] = L_LEG;
+        // the render boxes' frames at yaw 0: L space rotated 180 deg about MC Y
+        double[] qYawMc = {0, 1, 0, 0};
+        double[] qNm = mcToNmRot(qYawMc);
+        for (int p = 0; p < PARTS; p++) {
+            double[] c = new double[3];
+            for (int a = 0; a < 3; a++) c[a] = (BOX_MIN[p][a] + BOX_MAX[p][a]) / 2;
+            PART_CENTER[p] = modelToNm(c);
+            PART_ROT[p] = qNm;
+        }
+    }
+
+    public static double[] modelToNm(double[] m) {
+        return new double[]{m[0] / 16.0, m[2] / 16.0, (24 - m[1]) / 16.0};
+    }
+
+    public static double[] mcToNmRot(double[] q) { return M.qMul(M.qMul(R, q), M.qConj(R)); }
+    public static double[] nmToMcRot(double[] q) { return M.qMul(M.qMul(M.qConj(R), q), R); }
+
+    /** Bind frames for nm_rig_create / nm_rig_joints: 7 floats per bone (identity rotations). */
+    public static float[] bindFrames() {
+        float[] out = new float[BONES * 7];
+        for (int b = 0; b < BONES; b++) {
+            out[b * 7] = (float) BIND[b][0]; out[b * 7 + 1] = (float) BIND[b][1]; out[b * 7 + 2] = (float) BIND[b][2];
+            out[b * 7 + 6] = 1;
+        }
+        return out;
+    }
+
+    public static float[] bindPositions() {
+        float[] out = new float[BONES * 3];
+        for (int b = 0; b < BONES; b++) for (int a = 0; a < 3; a++) out[b * 3 + a] = (float) BIND[b][a];
+        return out;
+    }
+
+    // ---------------------------------------------------------------- poses (bone world frames, NM space)
+
+    /** World frames from per-bone LOCAL rotations (relative to the parent, about bind axes) and a hips position. */
+    public static double[][] fk(double[][] local, double[] hips) {
+        double[][] rot = new double[BONES][], pos = new double[BONES][];
+        for (int b = 0; b < BONES; b++) {
+            int p = PARENT[b];
+            if (p < 0) { rot[b] = local[b]; pos[b] = hips.clone(); continue; }
+            rot[b] = M.qMul(rot[p], local[b]);
+            pos[b] = M.add(pos[p], M.rot(rot[p], M.sub(BIND[b], BIND[p])));
+        }
+        double[][] out = new double[BONES][];
+        for (int b = 0; b < BONES; b++) out[b] = new double[]{pos[b][0], pos[b][1], pos[b][2], rot[b][0], rot[b][1], rot[b][2], rot[b][3]};
+        return out;
+    }
+
+    public static float[] flatten(double[][] frames) {
+        float[] f = new float[BONES * 7];
+        for (int b = 0; b < BONES; b++) for (int i = 0; i < 7; i++) f[b * 7 + i] = (float) frames[b][i];
+        return f;
+    }
+
+    static double[] qx(double a) { return new double[]{Math.sin(a / 2), 0, 0, Math.cos(a / 2)}; }
+    static double[] qz(double a) { return new double[]{0, 0, Math.sin(a / 2), Math.cos(a / 2)}; }
+
+    /** NM yaw (about +Z) for a Minecraft body yaw in degrees. */
+    public static double nmYaw(double mcYawDeg) { return -Math.toRadians(mcYawDeg); }
+
+    /**
+     * A standing/walking biped pose (vanilla BipedEntityModel angles): legs swing by the limb
+     * animator, arms at `armPitch` (zombie: about -1.4 forward), hips at `hipsNm` facing mcYaw.
+     */
+    public static double[][] bipedPose(double[] hipsNm, double mcYawDeg, double limbPos, double limbSpeed, double armPitch) {
+        double[][] local = new double[BONES][];
+        for (int b = 0; b < BONES; b++) local[b] = M.qId();
+        local[HIPS] = qz(nmYaw(mcYawDeg));
+        double rl = Math.cos(limbPos * 0.6662) * 1.4 * limbSpeed;
+        double ll = Math.cos(limbPos * 0.6662 + Math.PI) * 1.4 * limbSpeed;
+        local[R_UPLEG] = qx(rl);
+        local[L_UPLEG] = qx(ll);
+        local[R_ARM] = qx(armPitch);
+        local[L_ARM] = qx(armPitch);
+        return fk(local, hipsNm);
+    }
+
+    /** An upright arm target in the current chest frame, with a small bend at the elbow. */
+    static double[][] restingArms(double[][] pose) {
+        double[][] target = pose.clone();
+        double[] chest = rotation(pose[SPINE2]);
+        double[] elbow = M.qMul(chest, qx(-0.12));
+        for (int shoulder : new int[]{L_ARM, R_ARM}) {
+            int forearm = shoulder + 1;
+            int hand = shoulder + 2;
+            double[] socket = position(pose[shoulder]);
+            double[] joint = M.add(socket, M.rot(chest, M.sub(BIND[forearm], BIND[shoulder])));
+            double[] wrist = M.add(joint, M.rot(elbow, M.sub(BIND[hand], BIND[forearm])));
+            target[shoulder] = frame(socket, chest);
+            target[forearm] = frame(joint, elbow);
+            target[hand] = frame(wrist, elbow);
+        }
+        return target;
+    }
+
+    /**
+     * The get-up clip (our own keyframes; Minecraft has no get-up animation): prone = face down,
+     * else on the back. k in 0..1. Pitches are model-space (+ = forward for the torso = face down).
+     */
+    public static double[][] getUpPose(boolean prone, double k, double[] hipsXY, double groundZ, double yawNm) {
+        double[][] keys = prone ? PRONE : SUPINE;
+        int i = 0;
+        while (i < keys.length - 2 && k > keys[i + 1][0]) i++;
+        double[] a = keys[i], b = keys[i + 1];
+        double u = M.smoothstep(a[0], b[0], k);
+        double body = M.lerp(a[1], b[1], u), head = M.lerp(a[2], b[2], u), uarm = M.lerp(a[3], b[3], u),
+                larm = M.lerp(a[4], b[4], u), thigh = M.lerp(a[5], b[5], u), shin = M.lerp(a[6], b[6], u);
+        double[][] local = new double[BONES][];
+        for (int j = 0; j < BONES; j++) local[j] = M.qId();
+        local[HIPS] = M.qMul(qz(yawNm), qx(body));
+        local[HEAD_B] = qx(head);
+        local[L_ARM] = qx(uarm); local[R_ARM] = qx(uarm);
+        local[L_FORE] = qx(larm); local[R_FORE] = qx(larm);
+        local[L_UPLEG] = qx(thigh); local[R_UPLEG] = qx(thigh);
+        local[L_LEG] = qx(shin); local[R_LEG] = qx(shin);
+        double[][] f = fk(local, new double[]{0, 0, 0});
+        double low = 1e9;
+        for (int j = 0; j < BONES; j++) low = Math.min(low, f[j][2] - THICK[j]);
+        for (int j = 0; j < BONES; j++) {
+            f[j][0] += hipsXY[0];
+            f[j][1] += hipsXY[1];
+            f[j][2] += groundZ - low;
+        }
+        return f;
+    }
+
+    // t, body, head, upper arm, forearm, thigh, shin  (model pitch; + forward for limbs = backward bend for shins)
+    private static final double[][] PRONE = {
+            {0.00, 1.50, -0.3, -2.6, 0.0, 0.0, 0.0},     // face down, arms by the head
+            {0.30, 1.30, -0.4, -1.3, -0.3, -0.2, 0.6},   // hands under the shoulders, push up
+            {0.55, 0.90, -0.2, -0.9, -0.2, -1.0, 1.7},   // on hands and knees
+            {0.80, 0.45, 0.0, -0.4, -0.3, -1.6, 2.0},    // crouch
+            {1.00, 0.00, 0.0, 0.0, 0.0, 0.0, 0.0},       // standing (vanilla bind)
+    };
+    private static final double[][] SUPINE = {
+            {0.00, -1.50, 0.2, 0.3, 0.0, 0.0, 0.0},      // on the back
+            {0.30, -0.50, 0.3, -1.0, -0.4, -1.4, 1.2},   // sit up, reach forward
+            {0.60, 0.40, 0.1, -1.2, -0.3, -1.9, 2.3},    // rock forward onto the feet
+            {0.80, 0.40, 0.0, -0.6, -0.2, -1.6, 2.0},    // crouch
+            {1.00, 0.00, 0.0, 0.0, 0.0, 0.0, 0.0},
+    };
+
+    /** A stair stride with planted feet and a forward knee bend. Used as an incoming NM pose. */
+    static double[][] stairPose(double[] hips, float yaw, double[] left, double[] right,
+                                double leading, double[][] entry, double blend) {
+        double[][] local = new double[BONES][];
+        for (int b = 0; b < BONES; b++) local[b] = M.qId();
+        double[] yawRotation = qz(nmYaw(yaw));
+        local[HIPS] = yawRotation;
+        local[SPINE] = qx(0.10);
+        local[SPINE1] = qx(0.05);
+        double swing = M.clamp(leading, -0.6, 0.6) * 0.30;
+        local[L_ARM] = qx(swing);
+        local[R_ARM] = qx(-swing);
+        local[L_FORE] = qx(-0.18);
+        local[R_FORE] = qx(-0.18);
+        if (blend < 1) {
+            for (int b = SPINE; b < L_UPLEG; b++) {
+                double[] previousLocal = M.qMul(M.qConj(rotation(entry[PARENT[b]])), rotation(entry[b]));
+                local[b] = M.slerp(previousLocal, local[b], blend);
+            }
+            local[HIPS] = M.slerp(rotation(entry[HIPS]), yawRotation, blend);
+        }
+        double[][] pose = fk(local, hips);
+        double[] forward = M.rot(yawRotation, new double[]{0, -1, 0});
+        aimLeg(pose, L_UPLEG, L_LEG, L_FOOT, left, yawRotation, forward);
+        aimLeg(pose, R_UPLEG, R_LEG, R_FOOT, right, yawRotation, forward);
+        return pose;
+    }
+
+    private static void aimLeg(double[][] pose, int thigh, int shin, int foot,
+                               double[] target, double[] yaw, double[] forward) {
+        double[] socket = position(pose[thigh]);
+        double[] delta = M.sub(target, socket);
+        double distance = M.len(delta);
+        double[] thighBone = M.sub(BIND[shin], BIND[thigh]);
+        double[] shinBone = M.sub(BIND[foot], BIND[shin]);
+        double upper = M.len(thighBone), lower = M.len(shinBone);
+        double reach = M.clamp(distance, upper - lower + 0.01, upper + lower - 0.005);
+        double[] axis = distance > 1e-6 ? M.mul(delta, 1 / distance) : new double[]{0, 0, -1};
+        double[] bend = M.sub(forward, M.mul(axis, M.dot(forward, axis)));
+        if (M.len(bend) < 0.01) bend = M.sub(new double[]{0, 0, 1}, M.mul(axis, axis[2]));
+        bend = M.norm(bend);
+        double along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+        double[] knee = M.add(socket, M.add(M.mul(axis, along), M.mul(bend, Math.sqrt(upper * upper - along * along))));
+        double[] ankle = M.add(socket, M.mul(axis, reach));
+        pose[thigh] = frame(socket, aimDown(thighBone, M.sub(knee, socket), yaw));
+        pose[shin] = frame(knee, aimDown(shinBone, M.sub(ankle, knee), yaw));
+        pose[foot] = frame(ankle, yaw);
+    }
+
+    private static double[] aimDown(double[] bind, double[] movement, double[] yaw) {
+        return M.qMul(M.fromTo(M.norm(M.rot(yaw, bind)), M.norm(movement)), yaw);
+    }
+
+    private static double[] position(double[] frame) { return new double[]{frame[0], frame[1], frame[2]}; }
+    private static double[] rotation(double[] frame) { return new double[]{frame[3], frame[4], frame[5], frame[6]}; }
+
+    private static double[] frame(double[] position, double[] rotation) {
+        return new double[]{position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], rotation[3]};
+    }
+
+    /** Blends two bone pose sets (positions lerped, rotations slerped). */
+    public static double[][] blend(double[][] a, double[][] b, double t) {
+        double[][] out = new double[BONES][];
+        for (int j = 0; j < BONES; j++) {
+            double[] q = M.slerp(new double[]{a[j][3], a[j][4], a[j][5], a[j][6]}, new double[]{b[j][3], b[j][4], b[j][5], b[j][6]}, t);
+            out[j] = new double[]{M.lerp(a[j][0], b[j][0], t), M.lerp(a[j][1], b[j][1], t), M.lerp(a[j][2], b[j][2], t), q[0], q[1], q[2], q[3]};
+        }
+        return out;
+    }
+
+    /** Bone world frames from nm_rig_pose's output (local rotations + hips place). */
+    public static double[][] fromRigPose(float[] out) {
+        double[][] local = new double[BONES][];
+        for (int b = 0; b < BONES; b++) local[b] = M.qNorm(new double[]{out[b * 4], out[b * 4 + 1], out[b * 4 + 2], out[b * 4 + 3]});
+        double[] hips = {out[BONES * 4], out[BONES * 4 + 1], out[BONES * 4 + 2]};
+        return fk(local, hips);
+    }
+
+    /**
+     * Render state (7 doubles per box, Minecraft world: t = box frame origin such that
+     * world = t + R * L, then R as x y z w) from bone frames in NM space around `origin` (MC world).
+     */
+    public static double[] renderState(double[][] bones, double[] origin) {
+        double[] st = new double[PARTS * 7];
+        for (int p = 0; p < PARTS; p++) {
+            int b = PART_BONE[p];
+            double[] bq = {bones[b][3], bones[b][4], bones[b][5], bones[b][6]};
+            double[] bp = {bones[b][0], bones[b][1], bones[b][2]};
+            double[] qNm = M.qMul(bq, PART_ROT[p]);
+            double[] cNm = M.add(bp, M.rot(bq, M.sub(PART_CENTER[p], BIND[b])));
+            double[] cMc = {cNm[0] + origin[0], cNm[2] + origin[1], -cNm[1] + origin[2]};
+            double[] qMc = nmToMcRot(qNm);
+            double[] t = M.sub(cMc, M.rot(qMc, BIND_CENTER[p]));
+            int o = p * 7;
+            st[o] = t[0]; st[o + 1] = t[1]; st[o + 2] = t[2];
+            st[o + 3] = qMc[0]; st[o + 4] = qMc[1]; st[o + 5] = qMc[2]; st[o + 6] = qMc[3];
+        }
+        return st;
+    }
+}
