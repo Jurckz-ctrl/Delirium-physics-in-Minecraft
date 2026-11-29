@@ -46,6 +46,11 @@ Not yet / known issues:
 Download the release zip from [Releases](../../releases) and follow [docs/install.md](docs/install.md): installing,
 exporting your files from GTA IV, running without the game afterwards, FAQ.
 
+Once you've exported the files from your own GTA IV (three with delirium-room, then `numbers.kv`, which the mod
+writes when it reads the game once; see [install.md](docs/install.md)), you can uninstall the game: the mod runs from
+those files alone. They are your copy's data and for your use only. Don't share them, and don't use files someone else
+shared. This project doesn't and won't provide them.
+
 In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength]` shoves the bodies near you,
 `/ragdoll clear` removes them.
 

@@ -37,6 +37,8 @@
 
 从 [Releases](../../releases) 下载发布的压缩包，按 [docs/install.md](docs/install.md) 操作（英文）：安装、从 GTA IV 导出文件、之后脱离游戏本体运行、常见问题。
 
+用你自己的 GTA IV 导出文件（delirium-room 导出 3 个文件，再让模组读取一次游戏生成 `numbers.kv`，步骤见 [install.md](docs/install.md)）之后，就可以卸载游戏，模组只靠这些文件运行。这些文件是你那份 GTA IV 的数据，只能你自己使用：不要分享给别人，也不要使用别人分享的文件。本项目不提供，也不会提供这些文件。
+
 游戏内命令：`/ragdoll` 在面前生成一个测试假人，`/ragdoll shove [力度]` 推开附近的身体，`/ragdoll clear` 清除它们。
 
 ## 开发
