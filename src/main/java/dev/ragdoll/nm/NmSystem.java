@@ -74,6 +74,8 @@ public final class NmSystem {
 
     private NmSystem(Path configDir) throws IOException {
         this.dir = configDir;
+        java.util.List<String> restored = BundledConfig.restore(configDir, NmSystem.class.getClassLoader());
+        if (!restored.isEmpty()) LOG.info("Wrote {} file(s) from this private jar into {}: {}", restored.size(), configDir, restored);
         Properties p = new Properties();
         Path props = configDir.resolve("activeragdoll.properties");
         if (Files.exists(props)) try (InputStream in = Files.newInputStream(props)) { p.load(in); }

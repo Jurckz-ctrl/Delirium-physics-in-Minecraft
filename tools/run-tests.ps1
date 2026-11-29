@@ -31,7 +31,7 @@ try {
     [IO.File]::WriteAllText($argc, "-cp `"$cpq`"", (New-Object Text.UTF8Encoding $false))
     & "$env:JAVA_HOME\bin\javac.exe" "@$argc" -encoding UTF-8 -d $out (Join-Path $PSScriptRoot 'testrunner\dev\ragdoll\physics\Run.java')
     if ($LASTEXITCODE -ne 0) { throw 'runner compile failed' }
-    $classes = if ($Class) { @($Class) } else { @('dev.ragdoll.nm.NmBodyTest', 'dev.ragdoll.client.LimbMeshTest', 'dev.ragdoll.body.WoundsTest') }
+    $classes = if ($Class) { @($Class) } else { @('dev.ragdoll.nm.NmBodyTest', 'dev.ragdoll.nm.BundledConfigTest', 'dev.ragdoll.client.LimbMeshTest', 'dev.ragdoll.body.WoundsTest') }
     $failed = 0
     foreach ($c in $classes) {
         if ($Test) { & "$env:JAVA_HOME\bin\java.exe" "@$arg" dev.ragdoll.physics.Run $c $Test }
