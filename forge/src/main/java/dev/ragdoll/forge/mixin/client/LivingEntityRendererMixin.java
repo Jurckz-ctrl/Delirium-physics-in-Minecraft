@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.forge.client.ClientBodies;
 import dev.ragdoll.forge.client.EquipmentRenderer;
 import dev.ragdoll.forge.client.PoseRenderer;
+import dev.ragdoll.forge.client.RagdollModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
@@ -31,7 +32,7 @@ public abstract class LivingEntityRendererMixin {
         ResourceLocation texture = self.getTextureLocation(entity);
         VertexConsumer vc = buffers.getBuffer(RenderType.entityCutoutNoCull(texture));
         int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0f);
-        PoseRenderer.draw(pose, entity, partialTick, poseStack, vc, light, overlay);
+        PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, vc, light, overlay);
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);
         PoseRenderer.drawArrows(pose, entity, partialTick, poseStack, buffers, light);
     }

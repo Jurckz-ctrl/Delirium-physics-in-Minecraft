@@ -27,7 +27,13 @@ public final class PoseRenderer {
 
     public static void draw(PoseSource pose, Entity entity, float tickDelta,
                             PoseStack poseStack, VertexConsumer vc, int light, int overlay) {
-        ModelPart[] parts = RagdollModel.parts();
+        draw(pose, entity, tickDelta, false, poseStack, vc, light, overlay);
+    }
+
+    /** `slim`: drawn as a skeleton (its head, torso and 2 px limbs on the 64x32 skin). */
+    public static void draw(PoseSource pose, Entity entity, float tickDelta, boolean slim,
+                            PoseStack poseStack, VertexConsumer vc, int light, int overlay) {
+        ModelPart[] parts = RagdollModel.parts(slim);
         double ex = Mth.lerp(tickDelta, entity.xOld, entity.getX());
         double ey = Mth.lerp(tickDelta, entity.yOld, entity.getY());
         double ez = Mth.lerp(tickDelta, entity.zOld, entity.getZ());
@@ -41,11 +47,11 @@ public final class PoseRenderer {
             poseStack.mulPose(q);
             poseStack.scale(-1f, -1f, 1f);
             drawPart(parts[p], PIVOTS[p], poseStack, vc, light, overlay);
-            if (p == Skeleton.HEAD) drawPart(RagdollModel.hat(), PIVOTS[p], poseStack, vc, light, overlay);
+            if (p == Skeleton.HEAD) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
             poseStack.popPose();
         }
         // arms and legs: one bendable mesh each
-        LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay);
+        LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
     }
 
     /** The arrows stuck in this entity, each riding on its body box. Call after the body is drawn. */

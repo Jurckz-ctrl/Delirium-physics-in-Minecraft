@@ -32,6 +32,7 @@ public final class ClientSetup {
         @SubscribeEvent
         public static void layers(EntityRenderersEvent.RegisterLayerDefinitions event) {
             event.registerLayerDefinition(RagdollModel.LAYER, RagdollModel::create);
+            event.registerLayerDefinition(RagdollModel.SKELETON_LAYER, RagdollModel::createSkeleton);
         }
 
         @SubscribeEvent

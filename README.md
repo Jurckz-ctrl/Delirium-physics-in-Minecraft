@@ -19,7 +19,7 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-Early and experimental (0.2.1). Minecraft 1.20.1 on Fabric or Forge, Windows x64 only.
+Early and experimental (0.3.0). Minecraft 1.20.1 on Forge (the main target from now on) or Fabric, Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -33,10 +33,14 @@ What works (checked by headless tests; in-game feel still being tried out):
 - Forge only: guns from [Timeless and Classics Zero](https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero)
   (TACZ, optional) get GTA IV's own weapon reactions by gun type (pistol, SMG, rifle, sniper rifle), a shotgun's
   pellets land as one blast, headshots hit the head, and a body lying on the ground can still be shot
+- Forge only: **skeletons** get the same body (thin limbs on their own skin), and draw their bow physically: both
+  arms rise toward the target with the hands meeting in front, while the trunk stays with the balancer (no animation)
 
 Not yet / known issues:
 
-- Only **zombies** are taken over for now; other humanoids need their own body tuning
+- Bodies have no active turning yet: walking, aiming or standing, they are slow and stiff to face a new direction
+- Only **zombies** and (Forge) **skeletons** are taken over for now; other humanoids need their own body tuning
+- Fabric is behind Forge: no skeletons and no TACZ there; new features land on Forge first
 - A hit zombie often clutches its neck (GTA IV's reach-for-wound reaction): may be toned down
 - Walking into a ragdoll pushes it like a bulldozer
 - The TACZ reactions are tuned headlessly and with TACZ 1.2.0 only; in-game feel still being tried out

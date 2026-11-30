@@ -582,6 +582,34 @@ class NmBodyTest {
     }
 
     /** How far a hand sits outward of its shoulder, in the chest frame (negative: in towards the body). */
+    @Test
+    void aimsABowWithBothHandsAndKeepsStanding() {
+        NmBody b = stand(0);
+        try {
+            run(b, 40, 0);
+            double[] target = {0.5, 66.0, 10.5};   // ahead (+Z) and a little up
+            b.aimAt(target);
+            run(b, 50, 10);
+            if (!b.aiming()) throw new AssertionError("never aimed");
+            if (b.fallen() || !b.balancing()) throw new AssertionError("aiming knocked it over: " + line(b));
+            double[][] p = b.bonePose();
+            double[] l = Arrays.copyOf(p[McRig.L_HAND], 3), r = Arrays.copyOf(p[McRig.R_HAND], 3);
+            double[] mid = M.mul(M.add(Arrays.copyOf(p[McRig.L_ARM], 3), Arrays.copyOf(p[McRig.R_ARM], 3)), 0.5);
+            double[] out = M.sub(M.mul(M.add(l, r), 0.5), mid);
+            double[] aim = M.norm(b.dirToNm(M.sub(target, b.chestMc())));
+            double gap = M.len(M.sub(l, r));
+            System.out.printf("[aim] hands out %.2f along %.2f gap %.2f%n", M.len(out), M.dot(M.norm(out), aim), gap);
+            if (M.dot(M.norm(out), aim) < 0.85 || M.len(out) < 0.25) throw new AssertionError("hands not out toward the target");
+            if (gap > 0.25) throw new AssertionError("hands apart: " + gap);
+            b.aimAt(null);
+            run(b, 40, 0);
+            if (b.aiming()) throw new AssertionError("still aiming after lowering");
+            if (handOut(b, McRig.L_ARM) > 0.25) throw new AssertionError("arms stayed up");
+        } finally {
+            b.destroy();
+        }
+    }
+
     static double handOut(NmBody b, int shoulder) {
         double[][] p = b.bonePose();
         double[] chest = {p[McRig.SPINE2][3], p[McRig.SPINE2][4], p[McRig.SPINE2][5], p[McRig.SPINE2][6]};

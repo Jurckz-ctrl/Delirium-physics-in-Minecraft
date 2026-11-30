@@ -22,6 +22,8 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.IronGolem;
 import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.Projectile;
@@ -47,7 +49,7 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE);
+    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
@@ -209,7 +211,7 @@ public final class BodyManager {
         });
     }
 
-    static boolean isHost(Entity e) {
+    public static boolean isHost(Entity e) {
         return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isBaby() && !m.isPassenger();
     }
 
@@ -377,14 +379,15 @@ public final class BodyManager {
     }
 
     private static void discoverHosts(ServerLevel level) {
-        for (Zombie mob : level.getEntities(EntityType.ZOMBIE,
+        for (Mob mob : level.getEntities(EntityTypeTest.forClass(Mob.class),
                 e -> e.isAlive() && isHost(e) && level.isPositionEntityTicking(e.blockPosition()) && !ACTIVE.containsKey(e))) {
             try {
                 HostEnvironment.Vehicle threat = HostEnvironment.threat(level, mob);
                 if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
-                } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0) && HostEnvironment.walking(mob)) {
+                } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
+                        && (HostEnvironment.walking(mob) || (mob.onGround() && bowTarget(mob) != null))) {
                     ensure(mob, level, true);
                 }
             } catch (RuntimeException e) {
@@ -499,7 +502,10 @@ public final class BodyManager {
         }
         boolean landing = b.navigationLanding();
         if (landing) b.guideNavigationLanding(HostEnvironment.xyz(vanillaFeet), mob.yBodyRot);
-        boolean idle = h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
+        Vec3 aim = h.locomotion && h.air == Air.NONE && h.attackSwingUntil == 0 && h.handSupport == null
+                && !h.burning && !h.bracing && !lowStep && !landing ? bowTarget(mob) : null;
+        b.aimAt(aim == null ? null : HostEnvironment.xyz(aim));
+        boolean idle = aim == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
         if (idle && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
@@ -609,6 +615,17 @@ public final class BodyManager {
                 && !b.balancing() && b.movingSlowly(0.75)) {
             b.resumeWalking();
         }
+    }
+
+    /**
+     * Where an archer holding a bow at a live target aims (the target's upper chest), else null. Vanilla's skeleton
+     * raises its arms whenever it's aggressive with a bow in hand; the physical body does the same, between shots too.
+     */
+    static Vec3 bowTarget(Mob mob) {
+        if (!mob.isAggressive() || !mob.isHolding(stack -> stack.getItem() instanceof BowItem)) return null;
+        LivingEntity target = mob.getTarget();
+        if (target == null || !target.isAlive()) return null;
+        return target.position().add(0, target.getBbHeight() * 0.7, 0);
     }
 
     private static int getUpWaitTicks(double healthRatio) {
@@ -887,7 +904,7 @@ public final class BodyManager {
     }
 
     public static void golemLaunch(Entity target) {
-        if (!(target instanceof Zombie zombie) || !(target.level() instanceof ServerLevel) || !isHost(zombie)) return;
+        if (!(target instanceof Mob zombie) || !(target.level() instanceof ServerLevel) || !isHost(zombie)) return;
         Vec3 speed = zombie.getDeltaMovement();
         RagdollEntity corpse = GOLEM_CORPSES.remove(zombie);
         if (speed.y <= 0.04) return;

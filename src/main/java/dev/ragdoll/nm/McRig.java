@@ -147,6 +147,66 @@ public final class McRig {
     }
 
     /**
+     * Half the gap (bind units) between the two hand targets. Below zero: the targets cross a little, since the
+     * shoulders' limits and the arms' tone stop the physical hands short of them (they then end about touching).
+     */
+    private static final double AIM_HAND_GAP = -0.04;
+    /** Share of the arm's full length used for the reach: the elbows keep a small bend. */
+    private static final double AIM_REACH = 0.93;
+
+    /**
+     * Both arms raised along `aim` (NM space) from the current chest, the hands meeting in front of it (a bow held
+     * out with both hands). Only the arm bones change: the trunk stays wherever the physics has it.
+     */
+    static double[][] aimingArms(double[][] pose, double[] aim) {
+        double[][] target = pose.clone();
+        double[] chest = rotation(pose[SPINE2]);
+        double[] forward = M.rot(chest, new double[]{0, -1, 0});
+        double[] up = M.rot(chest, new double[]{0, 0, 1});
+        double[] dir = M.norm(aim);
+        if (M.len(dir) < 0.5) dir = forward;
+        // A target behind the chest would cross the arms through it: keep the aim in front.
+        double ahead = M.dot(dir, forward);
+        if (ahead < 0.35) dir = M.norm(M.add(dir, M.mul(forward, 0.35 - ahead)));
+        double[] left = position(pose[L_ARM]), right = position(pose[R_ARM]);
+        double[] mid = M.mul(M.add(left, right), 0.5);
+        double upper = M.len(M.sub(BIND[L_FORE], BIND[L_ARM])), lower = M.len(M.sub(BIND[L_HAND], BIND[L_FORE]));
+        double reach = (upper + lower) * AIM_REACH;
+        double half = Math.max(0, M.len(M.sub(left, right)) / 2 - AIM_HAND_GAP);
+        double[] hands = M.add(mid, M.mul(dir, Math.sqrt(Math.max(0.01, reach * reach - half * half))));
+        for (int shoulder : new int[]{L_ARM, R_ARM}) {
+            double[] socket = position(pose[shoulder]);
+            double[] side = M.norm(M.sub(socket, mid));
+            double[] hand = M.add(hands, M.mul(side, AIM_HAND_GAP));
+            // elbows out to the side and a little down
+            aimArm(target, shoulder, hand, chest, M.sub(M.mul(side, 0.8), M.mul(up, 0.6)));
+        }
+        return target;
+    }
+
+    private static void aimArm(double[][] pose, int shoulder, double[] wristTarget, double[] chest, double[] bendHint) {
+        int forearm = shoulder + 1, hand = shoulder + 2;
+        double[] socket = position(pose[shoulder]);
+        double[] upperBone = M.sub(BIND[forearm], BIND[shoulder]), lowerBone = M.sub(BIND[hand], BIND[forearm]);
+        double upper = M.len(upperBone), lower = M.len(lowerBone);
+        double[] delta = M.sub(wristTarget, socket);
+        double distance = M.len(delta);
+        double reach = M.clamp(distance, Math.abs(upper - lower) + 0.01, upper + lower - 0.005);
+        double[] axis = distance > 1e-6 ? M.mul(delta, 1 / distance) : M.rot(chest, new double[]{0, -1, 0});
+        double[] bend = M.sub(bendHint, M.mul(axis, M.dot(bendHint, axis)));
+        if (M.len(bend) < 0.01) bend = M.sub(new double[]{0, 0, -1}, M.mul(axis, -axis[2]));
+        bend = M.norm(bend);
+        double along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+        double[] elbow = M.add(socket, M.add(M.mul(axis, along), M.mul(bend, Math.sqrt(Math.max(0, upper * upper - along * along)))));
+        double[] wrist = M.add(socket, M.mul(axis, reach));
+        double[] upperRot = aimDown(upperBone, M.sub(elbow, socket), chest);
+        double[] lowerRot = aimDown(lowerBone, M.sub(wrist, elbow), chest);
+        pose[shoulder] = frame(socket, upperRot);
+        pose[forearm] = frame(elbow, lowerRot);
+        pose[hand] = frame(wrist, lowerRot);
+    }
+
+    /**
      * The get-up clip (our own keyframes; Minecraft has no get-up animation): prone = face down,
      * else on the back. k in 0..1. Pitches are model-space (+ = forward for the torso = face down).
      */

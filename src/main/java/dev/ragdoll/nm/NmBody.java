@@ -38,6 +38,9 @@ public final class NmBody {
     private double[][] bones;
     private boolean bodyContact;
     private int idleArmTicks;
+    /** Where the arms aim (MC world), or null; and whether the aiming hold is on. */
+    private double[] aimMc;
+    private boolean aimHeld;
     private final float[] gripParts = new float[21 * 7];
     private double[] leftGrip, rightGrip;
     private boolean ledgeCaught;
@@ -105,6 +108,7 @@ public final class NmBody {
         fitShoulderTwist(McRig.L_ARM, zero);
         fitShoulderTwist(McRig.R_ARM, zero);
         idleArmTicks = 0;
+        aimHeld = false;
         rig = L.nm_rig_create(agent, McRig.BONES, nm.parents, McRig.bindFrames(), nm.map);
         if (rig == null) throw new IllegalStateException("nm_rig_create: " + nm.lastError());
         // the hips bone as an offset from the pelvis part (nm_rig_pose's hips place comes back unscaled)
@@ -338,8 +342,17 @@ public final class NmBody {
 
     public void tick(boolean allowIdleArms) {
         ticks++;
-        if (allowIdleArms && phase == Phase.ACTIVE && !bodyContact && stairGait == null
+        if (aimingNow()) {
+            if (idleArmTicks > 0) releaseIdleArms();
+            // Only the arms' muscles get targets; the spine and legs stay with the balancer.
+            nm.check(L.nm_agent_hold(agent, "ua", 14, 1, 1), "hold the arms up to aim");
+            nm.check(L.nm_agent_follow(agent, "ua", 1), "aim the arms");
+            double[] aim = dirToNm(M.sub(aimMc, chestMc()));
+            nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(McRig.aimingArms(bones, aim))), "set the aiming arm pose");
+            aimHeld = true;
+        } else if (allowIdleArms && phase == Phase.ACTIVE && !bodyContact && stairGait == null
                 && landingFrom == null && leftGrip == null && settledStanding() && !taskRunning() && movingSlowly(0.30)) {
+            if (aimHeld) releaseIdleArms();
             if (++idleArmTicks == 1) {
                 nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support resting arms");
                 nm.check(L.nm_agent_follow(agent, "ua", 1), "guide resting arms");
@@ -368,9 +381,25 @@ public final class NmBody {
 
     public boolean idleArmsReady() { return idleArmTicks >= 16; }
 
+    /**
+     * Raise both arms toward `targetMc` (MC world), hands together in front (a drawn bow), from the next tick on;
+     * null lowers them. Only while standing or walking on its own: falls, stairs, landings and grabs come first.
+     */
+    public void aimAt(double[] targetMc) {
+        aimMc = targetMc == null ? null : targetMc.clone();
+    }
+
+    public boolean aiming() { return aimHeld; }
+
+    private boolean aimingNow() {
+        return aimMc != null && phase == Phase.ACTIVE && stairGait == null && landingFrom == null
+                && leftGrip == null && !fallen();
+    }
+
     private void releaseIdleArms() {
-        if (idleArmTicks == 0) return;
+        if (idleArmTicks == 0 && !aimHeld) return;
         idleArmTicks = 0;
+        aimHeld = false;
         nm.check(L.nm_agent_hold(agent, "ua", 0, 0, 0), "release resting arm support");
         nm.check(L.nm_agent_follow(agent, "ua", 0), "release resting arm targets");
         nm.check(L.nm_rig_incoming(rig, agent, null), "clear the resting arm pose");

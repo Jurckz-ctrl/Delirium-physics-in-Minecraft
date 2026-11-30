@@ -27,13 +27,24 @@ public final class LimbMesh {
     /** Half width (model px) of the zone around the joint that bends. */
     private static final double BEND = 3.0;
 
-    private record Limb(int upper, int lower, double[] pivot, double[] rel, int u, int v, boolean mirror, double[] joint) {}
+    private record Limb(int upper, int lower, double[] pivot, double[] rel, int u, int v, boolean mirror, double[] joint, double w) {}
 
     private static final Limb[] LIMBS = {
-            new Limb(R_UARM, R_LARM, new double[]{-5, 2, 0}, new double[]{-3, -2, -2}, 40, 16, false, new double[]{-6, 6, 0}),
-            new Limb(L_UARM, L_LARM, new double[]{5, 2, 0}, new double[]{-1, -2, -2}, 40, 16, true, new double[]{6, 6, 0}),
-            new Limb(R_THIGH, R_SHIN, new double[]{-1.9, 12, 0}, new double[]{-2, 0, -2}, 0, 16, false, new double[]{-1.9, 18, 0}),
-            new Limb(L_THIGH, L_SHIN, new double[]{1.9, 12, 0}, new double[]{-2, 0, -2}, 0, 16, true, new double[]{1.9, 18, 0}),
+            new Limb(R_UARM, R_LARM, new double[]{-5, 2, 0}, new double[]{-3, -2, -2}, 40, 16, false, new double[]{-6, 6, 0}, 4),
+            new Limb(L_UARM, L_LARM, new double[]{5, 2, 0}, new double[]{-1, -2, -2}, 40, 16, true, new double[]{6, 6, 0}, 4),
+            new Limb(R_THIGH, R_SHIN, new double[]{-1.9, 12, 0}, new double[]{-2, 0, -2}, 0, 16, false, new double[]{-1.9, 18, 0}, 4),
+            new Limb(L_THIGH, L_SHIN, new double[]{1.9, 12, 0}, new double[]{-2, 0, -2}, 0, 16, true, new double[]{1.9, 18, 0}, 4),
+    };
+
+    /**
+     * The skeleton's 2x12x2 limbs (vanilla SkeletonModel's uv on its 64x32 skin), each on the same axis as the
+     * biped limb above so it stays inside the physical arm or leg.
+     */
+    private static final Limb[] SLIM_LIMBS = {
+            new Limb(R_UARM, R_LARM, new double[]{-5, 2, 0}, new double[]{-2, -2, -1}, 40, 16, false, new double[]{-6, 6, 0}, 2),
+            new Limb(L_UARM, L_LARM, new double[]{5, 2, 0}, new double[]{0, -2, -1}, 40, 16, true, new double[]{6, 6, 0}, 2),
+            new Limb(R_THIGH, R_SHIN, new double[]{-1.9, 12, 0}, new double[]{-1, 0, -1}, 0, 16, false, new double[]{-1.9, 18, 0}, 2),
+            new Limb(L_THIGH, L_SHIN, new double[]{1.9, 12, 0}, new double[]{-1, 0, -1}, 0, 16, true, new double[]{1.9, 18, 0}, 2),
     };
 
     /** A face corner: model px position + texture uv (in texels). */
@@ -45,7 +56,7 @@ public final class LimbMesh {
 
     /** Vanilla ModelPart.Cuboid's six faces (corners in vanilla's order with their uv). */
     private static C[][] faces(Limb l, double dilation) {
-        double sx = 4, sy = 12, sz = 4;
+        double sx = l.w, sy = 12, sz = l.w;
         double f = l.pivot[0] + l.rel[0], g = l.pivot[1] + l.rel[1], h = l.pivot[2] + l.rel[2];
         double i = f + sx + dilation, j = g + sy + dilation, k = h + sz + dilation;
         f -= dilation;
@@ -72,15 +83,16 @@ public final class LimbMesh {
                 new C(p[2][0], p[2][1], p[2][2], u1, v2), new C(p[3][0], p[3][1], p[3][2], u2, v2)};
     }
 
-    private static final List<C[]>[] SKIN = buildAll(0);
-    private static final List<C[]>[] INNER_ARMOR = buildAll(0.5);
-    private static final List<C[]>[] OUTER_ARMOR = buildAll(1);
+    private static final List<C[]>[] SKIN = buildAll(LIMBS, 0);
+    private static final List<C[]>[] SLIM_SKIN = buildAll(SLIM_LIMBS, 0);
+    private static final List<C[]>[] INNER_ARMOR = buildAll(LIMBS, 0.5);
+    private static final List<C[]>[] OUTER_ARMOR = buildAll(LIMBS, 1);
 
     @SuppressWarnings("unchecked")
-    private static List<C[]>[] buildAll(double dilation) {
-        List<C[]>[] out = new List[LIMBS.length];
-        for (int n = 0; n < LIMBS.length; n++) {
-            Limb l = LIMBS[n];
+    private static List<C[]>[] buildAll(Limb[] limbs, double dilation) {
+        List<C[]>[] out = new List[limbs.length];
+        for (int n = 0; n < limbs.length; n++) {
+            Limb l = limbs[n];
             // Vanilla's armor model narrows the leg shells slightly where the leggings meet.
             double padding = n >= 2 && dilation > 0 ? dilation - 0.1 : dilation;
             C[][] f = faces(l, padding);
@@ -111,7 +123,14 @@ public final class LimbMesh {
      */
     public static void draw(PoseSource pose, float tickDelta, double ex, double ey, double ez,
                             PoseStack matrices, VertexConsumer vc, int light, int overlay) {
-        draw(pose, tickDelta, ex, ey, ez, matrices, vc, light, overlay, SKIN, 0, LIMBS.length, 64, 1, 1, 1);
+        draw(pose, tickDelta, ex, ey, ez, matrices, vc, light, overlay, false);
+    }
+
+    /** `slim`: the skeleton's 2 px limbs on its 64x32 skin. */
+    public static void draw(PoseSource pose, float tickDelta, double ex, double ey, double ez,
+                            PoseStack matrices, VertexConsumer vc, int light, int overlay, boolean slim) {
+        draw(pose, tickDelta, ex, ey, ez, matrices, vc, light, overlay, slim ? SLIM_LIMBS : LIMBS, slim ? SLIM_SKIN : SKIN,
+                0, LIMBS.length, slim ? 32 : 64, 1, 1, 1);
     }
 
     static void drawArmor(PoseSource pose, float tickDelta, double ex, double ey, double ez,
@@ -119,12 +138,12 @@ public final class LimbMesh {
                           boolean arms, boolean inner, float red, float green, float blue) {
         int first = arms ? 0 : 2;
         draw(pose, tickDelta, ex, ey, ez, matrices, vc, light, overlay,
-                inner ? INNER_ARMOR : OUTER_ARMOR, first, first + 2, 32, red, green, blue);
+                LIMBS, inner ? INNER_ARMOR : OUTER_ARMOR, first, first + 2, 32, red, green, blue);
     }
 
     private static void draw(PoseSource pose, float tickDelta, double ex, double ey, double ez,
                              PoseStack matrices, VertexConsumer vc, int light, int overlay,
-                             List<C[]>[] mesh, int first, int end, int textureHeight, float red, float green, float blue) {
+                             Limb[] limbs, List<C[]>[] mesh, int first, int end, int textureHeight, float red, float green, float blue) {
         Matrix4f pm = matrices.last().pose();
         Matrix3f nm = matrices.last().normal();
         double[] t = new double[3];
@@ -132,7 +151,7 @@ public final class LimbMesh {
         Vector4f v4 = new Vector4f();
         Vector3f n3 = new Vector3f();
         for (int n = first; n < end; n++) {
-            Limb l = LIMBS[n];
+            Limb l = limbs[n];
             pose.lerpPart(l.upper, tickDelta, t, qf);
             double[] tU = t.clone(), qU = {qf.x, qf.y, qf.z, qf.w};
             pose.lerpPart(l.lower, tickDelta, t, qf);
@@ -146,7 +165,7 @@ public final class LimbMesh {
                 // outward normal: from the diagonals, turned away from the limb's own axis
                 double[] nrm = M.norm(M.cross(M.sub(p[2], p[0]), M.sub(p[3], p[1])));
                 double cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
-                double[] axis = skin.apply(l.pivot[0] + l.rel[0] + 2, cy, l.pivot[2] + l.rel[2] + 2);
+                double[] axis = skin.apply(l.pivot[0] + l.rel[0] + l.w / 2, cy, l.pivot[2] + l.rel[2] + l.w / 2);
                 double[] mid = M.mul(M.add(M.add(p[0], p[1]), M.add(p[2], p[3])), 0.25);
                 if (M.dot(nrm, M.sub(mid, axis)) < 0) nrm = M.mul(nrm, -1);
                 n3.set((float) nrm[0], (float) nrm[1], (float) nrm[2]).mul(nm);

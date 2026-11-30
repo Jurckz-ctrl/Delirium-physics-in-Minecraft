@@ -26,6 +26,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -47,6 +48,9 @@ public class RagdollEntity extends Entity implements PoseSource {
     public static final int STATE_FLOATS = Skeleton.PARTS * 7;
 
     private static final EntityDataAccessor<Boolean> LEFT_HANDED =
+            SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
+    /** Drawn with the skeleton's skin and thin limbs (the host was a skeleton). */
+    private static final EntityDataAccessor<Boolean> SKELETON_SKIN =
             SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
     private static final Map<EquipmentSlot, EntityDataAccessor<ItemStack>> EQUIPMENT = new EnumMap<>(EquipmentSlot.class);
 
@@ -101,6 +105,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     /** Called after vanilla drops and clears the slots that produced item entities. */
     public void captureEquipment(LivingEntity host) {
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
+        entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
         for (var entry : EQUIPMENT.entrySet()) {
             ItemStack stack = host.getItemBySlot(entry.getKey());
             if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) {
@@ -113,9 +118,12 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
 
+    public boolean skeletonSkin() { return entityData.get(SKELETON_SKIN); }
+
     @Override
     protected void defineSynchedData() {
         entityData.define(LEFT_HANDED, false);
+        entityData.define(SKELETON_SKIN, false);
         for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
     }
 

@@ -48,8 +48,20 @@ public final class RagdollModel {
         return LayerDefinition.create(data, 64, 64);
     }
 
-    private static ModelPart[] parts;
-    private static ModelPart hat;
+    /** The skeleton's head and torso on its 64x32 texture (its 2 px limbs are {@link LimbMesh}'s slim meshes). */
+    public static final ModelLayerLocation SKELETON_LAYER = new ModelLayerLocation(new ResourceLocation(RagdollForge.MOD_ID, "skeleton"), "main");
+
+    public static LayerDefinition createSkeleton() {
+        MeshDefinition data = new MeshDefinition();
+        PartDefinition root = data.getRoot();
+        root.addOrReplaceChild("head", CubeListBuilder.create().texOffs(0, 0).addBox(-4, -8, -4, 8, 8, 8), PartPose.offset(0, 0, 0));
+        root.addOrReplaceChild("hat", CubeListBuilder.create().texOffs(32, 0).addBox(-4, -8, -4, 8, 8, 8, new CubeDeformation(0.5f)), PartPose.offset(0, 0, 0));
+        root.addOrReplaceChild("body", CubeListBuilder.create().texOffs(16, 16).addBox(-4, 0, -2, 8, 12, 4), PartPose.offset(0, 0, 0));
+        return LayerDefinition.create(data, 64, 32);
+    }
+
+    private static ModelPart[] parts, slimParts;
+    private static ModelPart hat, slimHat;
 
     /** Parts in {@link Skeleton} order (baked lazily from the registered layer). */
     public static ModelPart[] parts() {
@@ -62,8 +74,31 @@ public final class RagdollModel {
         return parts;
     }
 
+    /** The head and torso for a body type: `slim` the skeleton's (only HEAD and BODY are set). */
+    public static ModelPart[] parts(boolean slim) {
+        if (!slim) return parts();
+        if (slimParts == null) {
+            ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer(SKELETON_LAYER);
+            slimParts = new ModelPart[Skeleton.PARTS];
+            slimParts[Skeleton.HEAD] = root.getChild("head");
+            slimParts[Skeleton.BODY] = root.getChild("body");
+            slimHat = root.getChild("hat");
+        }
+        return slimParts;
+    }
+
     public static ModelPart hat() {
         parts();
         return hat;
+    }
+
+    public static ModelPart hat(boolean slim) {
+        parts(slim);
+        return slim ? slimHat : hat;
+    }
+
+    /** Whether an entity is drawn as a skeleton (thin limbs, 64x32 skin). */
+    public static boolean slim(net.minecraft.world.entity.Entity entity) {
+        return entity instanceof net.minecraft.world.entity.monster.AbstractSkeleton;
     }
 }

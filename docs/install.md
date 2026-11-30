@@ -2,10 +2,12 @@
 
 ## What you need
 
-- **Windows x64**, **Minecraft 1.20.1** with **Fabric Loader** 0.15+ and **Fabric API**
+- **Windows x64**, **Minecraft 1.20.1** with **Forge** 47.2+ (recommended: new features land here first; TACZ
+  optional), or **Fabric Loader** 0.15+ and **Fabric API**
 - **Your own GTA IV: The Complete Edition for PC** (Steam, version 1.2.0.59, or downgraded to 1.0.8.0). Everything
   Delirium needs is read or exported from your copy, on your computer. The Xbox 360 disc works for the export too.
-- From this mod's [Releases](../../../releases): `active-ragdoll-<version>.jar` and `delirium_physics.dll`
+- From this mod's [Releases](../../../releases): the mod jar for your loader (`active-ragdoll-forge-<version>.jar`
+  for Forge, `active-ragdoll-<version>.jar` for Fabric) and `delirium_physics.dll`
 - From [Delirium's releases](https://github.com/PVCPC/delirium-physics/releases): `delirium-room-<version>-windows.zip`
   (only to export your files; you don't need it afterwards)
 
@@ -14,7 +16,7 @@ each version apart.
 
 ## Install
 
-1. Put `active-ragdoll-<version>.jar` in `<game>\mods`.
+1. Put the mod jar for your loader in `<game>\mods`.
 2. Make the folder `<game>\config\activeragdoll` and put `delirium_physics.dll` in it.
 3. **Export your files from GTA IV.** Unzip `delirium-room` and, in its folder, run (give it the folder with
    `GTAIV.exe` in it, not the one above):
