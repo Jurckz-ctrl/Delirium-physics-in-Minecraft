@@ -88,3 +88,7 @@ in Mojang's names.
   40-90: at GTA's 400 the pellets throw this body tens of metres). TACZ's headshot verdict aims the reaction at the
   physical head. Bullets crossing a lying body (or a corpse) that miss the upright vanilla hitbox are caught by
   `BodyManager.catchBullets`. The killing shot lands on the corpse.
+- **Your private build:** `.\tools\build-forge.ps1 -Private` puts your `ACTIVERAGDOLL_CONFIG` folder into the jar as
+  `private-config/` (`-PprivateConfig=<folder>`, see `nm/BundledConfig`), named `*-private.jar` and copied to
+  `ACTIVERAGDOLL_PRIVATE_OUT`. On start it writes missing config files back, so it runs with no GTA IV install. It
+  holds data from your own GTA IV: keep it on your computer, never share or publish it.

@@ -7,3 +7,4 @@ $env:ACTIVERAGDOLL_GTA = 'C:\path\to\Grand Theft Auto IV\GTAIV'              # y
 # $env:ACTIVERAGDOLL_JDK17 = 'C:\path\to\jdk-17'                          # a full JDK 17: ForgeGradle recompiles Minecraft with it
 # $env:ACTIVERAGDOLL_GRADLE_HOME = 'C:\gradle-home'                         # an ASCII Gradle home if your user folder name isn't ASCII
 # $env:ACTIVERAGDOLL_FORGE_MODS = 'C:\path\to\forge-instance\mods'          # where -Install copies the Forge jar
+# $env:ACTIVERAGDOLL_PRIVATE_OUT = 'C:\path\to\private-backups'            # where build-forge.ps1 -Private copies your private jar

@@ -31,3 +31,8 @@ forge/run/
 forge/.gradle/
 forge/libs/
 forge/run-test/
+
+# Private builds carry GTA IV data from the player's own copy: never commit them, anywhere in the tree
+*-private.jar
+private-config/
+私人*

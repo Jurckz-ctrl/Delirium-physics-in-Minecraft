@@ -57,12 +57,19 @@ mixin {
 
 repositories {
     mavenCentral()
+    flatDir { dirs 'libs' }
 }
 
 dependencies {
     minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
     annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
     // TACZ is optional and reached by reflection (dev.ragdoll.forge.compat.Tacz): no compile dependency.
+    // For the game tests only: put your own copy of TACZ at forge/libs/tacz-<version>.jar (not committed).
+    def tacz = fileTree('libs') { include 'tacz-*.jar' }.files.sort().find()
+    if (tacz) {
+        def taczVersion = (tacz.name =~ /tacz-(.+)\.jar/)[0][1]
+        runtimeOnly fg.deobf("local:tacz:${taczVersion}")
+    }
 }
 
 processResources {
@@ -84,6 +91,41 @@ jar {
 }
 
 jar.finalizedBy('reobfJar')
+
+// A player's private build: -PprivateConfig=<their config/activeragdoll folder> puts that folder into the jar as
+// private-config/ (with index.txt), which BundledConfig writes back into a missing config folder on start, so the
+// game runs with no GTA IV install. It holds GTA IV data from the player's own copy: never share or publish it.
+// The jar is named *-private.jar.
+def privateConfig = project.findProperty('privateConfig')
+if (privateConfig) {
+    def source = file(privateConfig)
+    if (!new File(source, 'activeragdoll.properties').isFile()) {
+        throw new GradleException("privateConfig: no activeragdoll.properties in ${source}")
+    }
+    def bundled = fileTree(source) {
+        exclude 'backup-before-numbers/**', '**/*.part', '**/*.jar', 'index.txt'
+    }
+    def indexDir = layout.buildDirectory.dir('private-index')
+    def writeIndex = tasks.register('privateConfigIndex') {
+        inputs.files bundled
+        outputs.dir indexDir
+        doLast {
+            def entries = []
+            bundled.visit { if (!it.directory) entries << it.relativePath.pathString }
+            entries.sort()
+            def out = indexDir.get().file('private-config/index.txt').asFile
+            out.parentFile.mkdirs()
+            out.setText(entries.join('\n') + '\n', 'UTF-8')
+            logger.lifecycle("private config: ${entries.size()} files from ${source}")
+        }
+    }
+    processResources {
+        dependsOn writeIndex
+        from(bundled) { into 'private-config' }
+        from(indexDir)
+    }
+    jar { archiveClassifier = 'private' }
+}
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'

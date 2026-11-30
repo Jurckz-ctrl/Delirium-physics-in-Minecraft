@@ -45,6 +45,40 @@ public final class RagdollGameTests {
         });
     }
 
+    /** With TACZ loaded (forge/libs): its real bullets hit a zombie through the gun path. Passes at once without TACZ. */
+    @GameTest(template = "empty5x5", timeoutTicks = 100)
+    public static void taczBulletsHitTheZombie(GameTestHelper helper) {
+        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
+            helper.succeed();
+            return;
+        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "TACZ is loaded but its API was not found");
+        Zombie zombie = zombieOnFloor(helper);
+        float before = zombie.getHealth();
+        helper.runAfterDelay(5, () -> {
+            try {
+                Class<?> type = Class.forName("com.tacz.guns.entity.EntityKineticBullet");
+                EntityType<?> bulletType = (EntityType<?>) type.getField("TYPE").get(null);
+                for (int i = 0; i < 3; i++) {   // three in one tick, as a burst or pellets arrive
+                    net.minecraft.world.entity.Entity bullet = (net.minecraft.world.entity.Entity)
+                            type.getConstructor(EntityType.class, net.minecraft.world.level.Level.class)
+                                    .newInstance(bulletType, helper.getLevel());
+                    bullet.setPos(zombie.getX() - 4, zombie.getY() + 1.3 + i * 0.1, zombie.getZ());
+                    bullet.setDeltaMovement(new Vec3(15, 0, 0));
+                    helper.assertTrue(dev.ragdoll.forge.compat.Tacz.isBullet(bullet), "a TACZ bullet is not recognised");
+                    zombie.invulnerableTime = 0;
+                    zombie.hurt(helper.getLevel().damageSources().thrown(bullet, null), 2);
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("could not make a TACZ bullet: " + e);
+            }
+        });
+        helper.runAfterDelay(30, () -> helper.succeedIf(() -> {
+            helper.assertTrue(zombie.getHealth() < before, "the bullets did no damage");
+            helper.assertTrue(!zombie.isAlive() || BodyManager.hasBody(zombie), "the shot zombie has no physical body");
+        }));
+    }
+
     @GameTest(template = "empty5x5", timeoutTicks = 120)
     public static void killedZombieBecomesACorpse(GameTestHelper helper) {
         Zombie zombie = zombieOnFloor(helper);

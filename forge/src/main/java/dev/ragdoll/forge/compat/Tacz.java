@@ -56,25 +56,42 @@ public final class Tacz {
 
     public static boolean loaded() { return loaded; }
 
+    /**
+     * A TACZ class, looked up without running its static initialiser: TACZ's bullet class creates its entity type
+     * there, which must happen in TACZ's own registration ("Registry is already frozen" from our constructor).
+     */
+    private static Class<?> find(String name) throws ClassNotFoundException {
+        return Class.forName(name, false, Tacz.class.getClassLoader());
+    }
+
     public static void register(IEventBus bus) {
         if (!ModList.get().isLoaded("tacz")) return;
+        // Only the bullet class is essential: recognising bullets keeps them off the arrow reaction (whose push goes
+        // with speed and would throw the body). Everything else refines the hit and falls back to defaults if this
+        // TACZ version names it differently.
         try {
-            bulletClass = Class.forName("com.tacz.guns.entity.EntityKineticBullet");
-            getGunId = bulletClass.getMethod("getGunId");
-            getDamage = bulletClass.getMethod("getDamage", Vec3.class);
-            Class<?> api = Class.forName("com.tacz.guns.api.TimelessAPI");
-            getCommonGunIndex = api.getMethod("getCommonGunIndex", ResourceLocation.class);
-            Class<?> index = Class.forName("com.tacz.guns.resource.index.CommonGunIndex");
-            indexType = index.getMethod("getType");
-            indexBulletData = index.getMethod("getBulletData");
-            bulletAmount = Class.forName("com.tacz.guns.resource.pojo.data.gun.BulletData").getMethod("getBulletAmount");
+            bulletClass = find("com.tacz.guns.entity.EntityKineticBullet");
             loaded = true;
         } catch (ReflectiveOperationException | LinkageError e) {
-            RagdollForge.LOG.warn("TACZ found but its API differs from 1.2.x: gun hits use the generic projectile reaction", e);
+            RagdollForge.LOG.warn("TACZ found but not its bullet class: gun hits use the generic projectile reaction", e);
             return;
         }
+        getGunId = method(bulletClass, "getGunId");
+        getDamage = method(bulletClass, "getDamage", Vec3.class);
         try {
-            Class<?> pre = Class.forName("com.tacz.guns.api.event.common.EntityHurtByGunEvent$Pre");
+            getCommonGunIndex = method(find("com.tacz.guns.api.TimelessAPI"), "getCommonGunIndex", ResourceLocation.class);
+            Class<?> index = find("com.tacz.guns.resource.index.CommonGunIndex");
+            indexType = method(index, "getType");
+            indexBulletData = method(index, "getBulletData");
+            bulletAmount = method(find("com.tacz.guns.resource.pojo.data.gun.BulletData"), "getBulletAmount");
+        } catch (ReflectiveOperationException | LinkageError e) {
+            RagdollForge.LOG.warn("TACZ gun index not found: every gun gets the default reaction", e);
+        }
+        if (getGunId == null || getCommonGunIndex == null || indexType == null) {
+            RagdollForge.LOG.warn("TACZ gun types unavailable in this version: every gun gets the default reaction");
+        }
+        try {
+            Class<?> pre = find("com.tacz.guns.api.event.common.EntityHurtByGunEvent$Pre");
             Method getBullet = pre.getMethod("getBullet"), isHeadShot = pre.getMethod("isHeadShot");
             listen(bus, pre, event -> {
                 try {
@@ -88,6 +105,16 @@ public final class Tacz {
             });
         } catch (ReflectiveOperationException | LinkageError e) {
             RagdollForge.LOG.warn("TACZ hurt event not found: headshots go by the physical body only", e);
+        }
+    }
+
+    /** A public method, or null if this TACZ version has none by that name. */
+    private static Method method(Class<?> owner, String name, Class<?>... args) {
+        try {
+            return owner.getMethod(name, args);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            RagdollForge.LOG.warn("TACZ has no {}.{}: using a default for it", owner.getSimpleName(), name);
+            return null;
         }
     }
 
