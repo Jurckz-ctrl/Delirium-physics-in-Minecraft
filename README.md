@@ -28,12 +28,12 @@
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/media/arrows.gif" width="100%" alt="A zombie hit by arrows staggers and fights to stay up">
       <br><b>Hit where it hurts</b>
       <br><sub>Each arrow pushes the part it strikes. It staggers, fights to stay up, and the arrows stay in.</sub>
     </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/media/stairs.gif" width="100%" alt="A zombie shot at the top of the stairs tumbles down them">
       <br><b>Down the stairs</b>
       <br><sub>Shot at the top, it loses its footing and tumbles down every step.</sub>
@@ -47,18 +47,20 @@
 
 <table>
   <tr>
-    <td width="33%" align="center"><img src="docs/media/shotgun.gif" width="100%" alt="Shotgun"><br><sub><b>Shotgun</b></sub></td>
-    <td width="33%" align="center"><img src="docs/media/rifle.gif" width="100%" alt="Rifle"><br><sub><b>Rifle</b></sub></td>
-    <td width="33%" align="center"><img src="docs/media/pistol.gif" width="100%" alt="Pistol"><br><sub><b>Pistol</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/shotgun.gif" width="100%" alt="Shotgun"><br><sub><b>Shotgun</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/rifle.gif" width="100%" alt="Rifle"><br><sub><b>Rifle</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/pistol.gif" width="100%" alt="Pistol"><br><sub><b>Pistol</b></sub></td>
   </tr>
 </table>
 
+<p align="center"><sub><b>More</b></sub></p>
+
 <table>
   <tr>
-    <td width="25%" align="center"><img src="docs/media/shove.gif" width="100%" alt="Shove"><br><sub>Shove</sub></td>
-    <td width="25%" align="center"><img src="docs/media/fire.gif" width="100%" alt="Fire"><br><sub>Fire</sub></td>
-    <td width="25%" align="center"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub>TNT</sub></td>
-    <td width="25%" align="center"><img src="docs/media/golem.gif" width="100%" alt="Iron golem"><br><sub>Iron golem</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/shove.gif" width="100%" alt="Shove"><br><sub>Shove</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/fire.gif" width="100%" alt="Fire"><br><sub>Fire</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub>TNT</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/golem.gif" width="100%" alt="Iron golem"><br><sub>Iron golem</sub></td>
   </tr>
 </table>
 

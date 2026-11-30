@@ -28,12 +28,12 @@
 
 <table>
   <tr>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/media/arrows.gif" width="100%" alt="僵尸中箭后踉跄，努力站稳">
       <br><b>打哪儿疼哪儿</b>
       <br><sub>每一箭都推动它射中的部位。它会踉跄、拼命站稳，箭也留在身上。</sub>
     </td>
-    <td width="50%" align="center">
+    <td width="50%" align="center" valign="top">
       <img src="docs/media/stairs.gif" width="100%" alt="僵尸在楼梯口中箭，一路滚下楼梯">
       <br><b>滚下楼梯</b>
       <br><sub>在楼梯口中箭，脚下一空，顺着台阶一路滚下去。</sub>
@@ -47,18 +47,20 @@
 
 <table>
   <tr>
-    <td width="33%" align="center"><img src="docs/media/shotgun.gif" width="100%" alt="霰弹枪"><br><sub><b>霰弹枪</b></sub></td>
-    <td width="33%" align="center"><img src="docs/media/rifle.gif" width="100%" alt="步枪"><br><sub><b>步枪</b></sub></td>
-    <td width="33%" align="center"><img src="docs/media/pistol.gif" width="100%" alt="手枪"><br><sub><b>手枪</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/shotgun.gif" width="100%" alt="霰弹枪"><br><sub><b>霰弹枪</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/rifle.gif" width="100%" alt="步枪"><br><sub><b>步枪</b></sub></td>
+    <td width="33%" align="center" valign="top"><img src="docs/media/pistol.gif" width="100%" alt="手枪"><br><sub><b>手枪</b></sub></td>
   </tr>
 </table>
 
+<p align="center"><sub><b>更多</b></sub></p>
+
 <table>
   <tr>
-    <td width="25%" align="center"><img src="docs/media/shove.gif" width="100%" alt="推搡"><br><sub>推搡</sub></td>
-    <td width="25%" align="center"><img src="docs/media/fire.gif" width="100%" alt="着火"><br><sub>着火</sub></td>
-    <td width="25%" align="center"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub>TNT</sub></td>
-    <td width="25%" align="center"><img src="docs/media/golem.gif" width="100%" alt="铁傀儡"><br><sub>铁傀儡</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/shove.gif" width="100%" alt="推搡"><br><sub>推搡</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/fire.gif" width="100%" alt="着火"><br><sub>着火</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub>TNT</sub></td>
+    <td width="25%" align="center" valign="top"><img src="docs/media/golem.gif" width="100%" alt="铁傀儡"><br><sub>铁傀儡</sub></td>
   </tr>
 </table>
 
