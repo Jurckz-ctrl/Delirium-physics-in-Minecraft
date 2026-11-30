@@ -85,7 +85,7 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-Early and experimental (0.3.0). Minecraft 1.20.1 on Forge (the main target from now on) or Fabric, Windows x64 only.
+Early and experimental (0.3.1). Minecraft 1.20.1 on Forge (the main target) or Fabric, Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -94,6 +94,8 @@ What works (checked by headless tests; in-game feel still being tried out):
 - Death into a ragdoll corpse; GTA IV's own get-up from the front or the back
 - Bracing against blocks while stumbling, grabbing and hanging from ledges while falling
 - Bodies (dummies, living zombies, corpses) colliding with each other by body part
+- Baby zombies have their own Delirium fit, with smaller limbs and the vanilla head proportions
+- Physical walking turns with the path and adjusts foot placement on shallow terrain changes
 - Limbs drawn as smooth bending meshes; held items and armour follow the physical body
 - Runs from a small numbers file once exported, so the GTA IV install can go (see [docs/install.md](docs/install.md))
 - Forge only: guns from [Timeless and Classics Zero](https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero)
@@ -101,10 +103,11 @@ What works (checked by headless tests; in-game feel still being tried out):
   pellets land as one blast, headshots hit the head, and a body lying on the ground can still be shot
 - Forge only: **skeletons** get the same body (thin limbs on their own skin), and draw their bow physically: both
   arms rise toward the target with the hands meeting in front, while the trunk stays with the balancer (no animation)
+- Forge only: grounded mobs can turn toward a target and archers can strafe while aiming
 
 Not yet / known issues:
 
-- Bodies have no active turning yet: walking, aiming or standing, they are slow and stiff to face a new direction
+- Large turns can still take several steps, especially when the target is behind the body
 - Only **zombies** and (Forge) **skeletons** are taken over for now; other humanoids need their own body tuning
 - Fabric is behind Forge: no skeletons and no TACZ there; new features land on Forge first
 - A hit zombie often clutches its neck (GTA IV's reach-for-wound reaction): may be toned down
