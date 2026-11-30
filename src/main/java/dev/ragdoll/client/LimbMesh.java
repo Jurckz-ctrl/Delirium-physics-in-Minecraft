@@ -100,6 +100,8 @@ public final class LimbMesh {
                     quads.add(new C[]{a.lerp(d, t0), b.lerp(c, t0), b.lerp(c, t1), a.lerp(d, t1)});
                 }
             }
+            // Mirroring swaps the X coordinates and reverses the winding. Restore it after slicing the faces.
+            if (l.mirror) quads.replaceAll(q -> new C[]{q[3], q[2], q[1], q[0]});
             out[n] = quads;
         }
         return out;
@@ -143,12 +145,8 @@ public final class LimbMesh {
             for (C[] q : mesh[n]) {
                 double[][] p = new double[4][];
                 for (int i = 0; i < 4; i++) p[i] = skin.apply(q[i].x, q[i].y, q[i].z);
-                // outward normal: from the diagonals, turned away from the limb's own axis
+                // Outward winding also gives the end caps a stable normal, even when their center is on the limb axis.
                 double[] nrm = M.norm(M.cross(M.sub(p[2], p[0]), M.sub(p[3], p[1])));
-                double cy = (q[0].y + q[1].y + q[2].y + q[3].y) / 4;
-                double[] axis = skin.apply(l.pivot[0] + l.rel[0] + 2, cy, l.pivot[2] + l.rel[2] + 2);
-                double[] mid = M.mul(M.add(M.add(p[0], p[1]), M.add(p[2], p[3])), 0.25);
-                if (M.dot(nrm, M.sub(mid, axis)) < 0) nrm = M.mul(nrm, -1);
                 n3.set((float) nrm[0], (float) nrm[1], (float) nrm[2]).mul(nm);
                 for (int i = 0; i < 4; i++) {
                     v4.set((float) p[i][0], (float) p[i][1], (float) p[i][2], 1f).mul(pm);

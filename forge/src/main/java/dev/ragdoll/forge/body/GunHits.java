@@ -26,6 +26,8 @@ final class GunHits {
         final Tacz.Profile profile;
         final List<Pellet> pellets = new ArrayList<>();
         final Set<Integer> bullets = new HashSet<>();
+        /** These bullets killed the host: they land on its fresh corpse with their full push. */
+        boolean killing;
 
         Batch(Tacz.Profile profile) { this.profile = profile; }
 
@@ -73,9 +75,11 @@ final class GunHits {
     static void transfer(Entity from, Entity to) {
         Batch b = PENDING.remove(from);
         if (b == null) return;
+        b.killing = true;
         Batch into = PENDING.get(to);
         if (into == null) PENDING.put(to, b);
         else {
+            into.killing = true;
             into.pellets.addAll(b.pellets);
             into.bullets.addAll(b.bullets);
         }

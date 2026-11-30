@@ -54,6 +54,7 @@ public final class BodyManager {
     private static final int HEALTHY_GETUP_WAIT_TICKS = 32, WOUNDED_GETUP_WAIT_TICKS = 56;
 
     private enum Air { NONE, LAUNCHED, HIGH_FALL, REACHING, HANGING, CATCH_FALL }
+    private enum StepWalk { NONE, BALANCE, GUIDED }
 
     static final class Host {
         final MobEntity mob;
@@ -206,7 +207,7 @@ public final class BodyManager {
                 || mob.isTouchingWater() || mob.isInLava() || mob.isClimbing()) return false;
         HostEnvironment.Step step = HostEnvironment.stepAhead(world, mob, x, z);
         // MoveControl also tests the highest part of the current block, even on an open lower tread.
-        return step == HostEnvironment.Step.UP
+        return step.rises()
                 || (step != HostEnvironment.Step.BLOCKED && y - mob.getY() <= HostEnvironment.lowStepHeight(mob)
                     && HostEnvironment.onStairTread(world, mob));
     }
@@ -436,15 +437,18 @@ public final class BodyManager {
         Box bodyBounds = BodyIO.bounds(previousPose);
         List<double[]> players = playerBoxes(world, bodyBounds.expand(1.5));
         if (HostEnvironment.movingPlayerContact(players, bodyBounds)) h.playerContactUntil = mob.age + 5;
-        boolean bodyContact = b.hasPendingBodyContact() || mob.age < h.playerContactUntil;
+        boolean playerContact = mob.age < h.playerContactUntil;
+        boolean bodyContact = b.hasPendingBodyContact() || playerContact;
+        boolean yieldMovement = b.hasPendingBodyImpact() || playerContact;
         if (h.attackSwingUntil != 0 && (b.ticks >= h.attackSwingUntil || h.air != Air.NONE)) h.stopAttackSwing();
         boolean attackBalance = h.attackBalanceUntil > b.ticks && mob.isOnGround() && h.air == Air.NONE;
         updateHandSupport(world, h, bodyContact);
-        boolean lowStep = h.locomotion && !bodyContact && walkingLowStep(world, h, movement);
-        boolean followBalance = bodyContact || (attackBalance && !lowStep);
+        StepWalk step = h.locomotion && !yieldMovement ? walkingStep(world, h, movement) : StepWalk.NONE;
+        boolean lowStep = step == StepWalk.GUIDED;
+        boolean followBalance = yieldMovement || (attackBalance && !lowStep);
         if (!lowStep && b.finishStepSupport()) {
             h.lowStepUntil = 0;
-            if (bodyContact) b.startWalking();
+            if (yieldMovement) b.startWalking();
             else b.resumeFromStairs(HostEnvironment.v3(movement));
         }
         Vec3d walkingDirection = Vec3d.ZERO;
@@ -456,7 +460,7 @@ public final class BodyManager {
                 if (h.walking) b.stopWalking();
                 h.walking = false;
             } else {
-                walkingDirection = prepareLocomotion(h, movement);
+                walkingDirection = prepareLocomotion(h, movement, step == StepWalk.BALANCE);
             }
         }
         boolean landing = b.navigationLanding();
@@ -464,7 +468,7 @@ public final class BodyManager {
         boolean idle = h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.isOnGround()
                 && movement.lengthSquared() < 1e-6 && vehicle == null;
-        if (idle && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
+        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
         b.tick(idle);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
@@ -488,7 +492,8 @@ public final class BodyManager {
             h.react();
         }
         if (h.locomotion) {
-            if (!landing && !lowStep) moveWithLocomotion(world, h, vanillaFeet, movement, hips, walkingDirection, followBalance);
+            if (!landing && !lowStep) moveWithLocomotion(world, h, vanillaFeet, movement, hips,
+                    walkingDirection, followBalance, step == StepWalk.BALANCE);
         } else {
             mob.getNavigation().stop();
             double y = h.riseFeet != null ? h.riseFeet.y : mob.getY();
@@ -577,23 +582,35 @@ public final class BodyManager {
         return (int) Math.round(MathHelper.lerp(healthRatio, WOUNDED_GETUP_WAIT_TICKS, HEALTHY_GETUP_WAIT_TICKS));
     }
 
-    private static boolean walkingLowStep(ServerWorld world, Host h, Vec3d movement) {
+    private static StepWalk walkingStep(ServerWorld world, Host h, Vec3d movement) {
         MobEntity mob = h.mob;
         if (h.airborneGuidance || h.body.navigationLanding() || mob.getVelocity().y > 0.1
-                || mob.isTouchingWater() || mob.isInLava() || mob.isClimbing() || mob.getNavigation().isIdle()) return false;
+                || mob.isTouchingWater() || mob.isInLava() || mob.isClimbing() || mob.getNavigation().isIdle()) return StepWalk.NONE;
+        boolean canBalance = !h.body.usingStepSupport() && mob.age >= h.lowStepUntil
+                && h.body.ticks >= h.walkResumeAt;
         double maxStep = HostEnvironment.lowStepHeight(mob);
-        if (movement.y > 0.02) return movement.y <= maxStep && HostEnvironment.canStandAt(world, mob, mob.getPos());
+        if (movement.y > 0.02) {
+            if (movement.y > maxStep || !HostEnvironment.canStandAt(world, mob, mob.getPos())) return StepWalk.NONE;
+            return canBalance && NmBody.canBalanceStep(movement.y) ? StepWalk.BALANCE : StepWalk.GUIDED;
+        }
         if (movement.y < -0.02) {
-            double remaining = maxStep - mob.fallDistance;
-            return mob.isOnGround() ? movement.y >= -maxStep : remaining > 0
-                    && HostEnvironment.floorDistance(world, mob, mob.getBoundingBox(), remaining) < remaining;
+            double travelled = Math.max(-movement.y, mob.fallDistance);
+            if (travelled > maxStep) return StepWalk.NONE;
+            double remaining = maxStep - travelled;
+            double below = mob.isOnGround() ? 0 : HostEnvironment.floorDistance(world, mob, mob.getBoundingBox(), remaining);
+            if (!mob.isOnGround() && below >= remaining) return StepWalk.NONE;
+            return canBalance && NmBody.canBalanceStep(-travelled - below) ? StepWalk.BALANCE : StepWalk.GUIDED;
         }
         if (mob.isOnGround() && (mob.age < h.lowStepUntil
                 || h.body.usingStepSupport() && movement.horizontalLengthSquared() > 0.0001
-                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.getPos())))) return true;
+                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.getPos())))) return StepWalk.GUIDED;
         var move = mob.getMoveControl();
         HostEnvironment.Step step = HostEnvironment.stepAhead(world, mob, move.getTargetX(), move.getTargetZ());
-        return step == HostEnvironment.Step.UP || step == HostEnvironment.Step.DOWN;
+        return switch (step) {
+            case BALANCE_UP, BALANCE_DOWN -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
+            case UP, DOWN -> StepWalk.GUIDED;
+            case LEVEL, BLOCKED -> StepWalk.NONE;
+        };
     }
 
     private static void guideLowStep(ServerWorld world, Host h, Vec3d feet, Vec3d movement) {
@@ -609,9 +626,9 @@ public final class BodyManager {
         h.slowWalkTicks = 0;
     }
 
-    private static Vec3d prepareLocomotion(Host h, Vec3d movement) {
+    private static Vec3d prepareLocomotion(Host h, Vec3d movement, boolean balanceStep) {
         NmBody b = h.body;
-        if (!h.mob.isOnGround()) {
+        if (!h.mob.isOnGround() && !balanceStep) {
             b.cancelNavigationLanding();
             h.airborneGuidance = true;
         } else if (h.airborneGuidance) {
@@ -619,9 +636,11 @@ public final class BodyManager {
             b.startNavigationLanding();
             h.guidedHipHeight = 0.75;
         }
-        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt && HostEnvironment.walking(h.mob)) {
+        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
+                && (balanceStep || HostEnvironment.walking(h.mob))) {
             Vec3d direction = h.mob.getNavigation().getCurrentPath().getNodePosition(h.mob)
                     .subtract(h.lastFeet).multiply(1, 0, 1).normalize();
+            if (balanceStep && direction.horizontalLengthSquared() < 0.5) direction = movement.multiply(1, 0, 1).normalize();
             if (direction.horizontalLengthSquared() > 0.5) {
                 if (!h.walking) b.resumeWalking();
                 h.walking = true;
@@ -644,7 +663,8 @@ public final class BodyManager {
     }
 
     private static void moveWithLocomotion(ServerWorld world, Host h, Vec3d feet, Vec3d movement,
-                                           Vec3d hips, Vec3d walkingDirection, boolean followBalance) {
+                                            Vec3d hips, Vec3d walkingDirection, boolean followBalance,
+                                            boolean balanceStep) {
         Vec3d next = new Vec3d(hips.x, feet.y, hips.z);
         if (followBalance && h.mob.isOnGround()) {
             h.slowWalkTicks = 0;
@@ -654,13 +674,29 @@ public final class BodyManager {
         }
         if (h.walking) {
             double progress = next.subtract(h.lastFeet).dotProduct(walkingDirection);
-            h.slowWalkTicks = progress < 0.02 ? h.slowWalkTicks + 1 : 0;
-            if (!h.body.fallen() && h.slowWalkTicks <= 12 && HostEnvironment.safeWalk(world, h.mob, next)) {
-                h.mob.setPosition(next.x, next.y, next.z);
+            Vec3d root = next;
+            if (balanceStep) {
+                // Put the host hitbox on the terrain under the physical root as the feet cross the edge.
+                double height = h.body.groundHeight(hips.x, hips.z, h.lastFeet.y - NmBody.BALANCE_STEP_DOWN - 0.02,
+                        h.lastFeet.y + NmBody.BALANCE_STEP_UP + 0.02);
+                root = Double.isFinite(height) && NmBody.canBalanceStep(height - h.lastFeet.y)
+                        ? new Vec3d(hips.x, height, hips.z) : null;
+            }
+            boolean safe = root != null && HostEnvironment.safeWalk(world, h.mob, root);
+            h.slowWalkTicks = progress < 0.02 || balanceStep && !safe ? h.slowWalkTicks + 1 : 0;
+            if (!h.body.fallen() && h.slowWalkTicks <= 12 && (safe || balanceStep)) {
+                if (safe) {
+                    h.mob.setPosition(root.x, root.y, root.z);
+                    if (balanceStep) {
+                        h.mob.setOnGround(true);
+                        h.mob.fallDistance = 0;
+                    }
+                }
                 return;
             }
             beginGuidance(h);
             h.walkResumeAt = h.body.ticks + 10;
+            if (balanceStep) return;
         }
         // Vanilla is standing still: the balancer's own steps move the body, and the mob goes with the pelvis.
         // Pinning the pelvis to the mob here leaves it stepping on the spot, never regaining its balance.
@@ -885,6 +921,7 @@ public final class BodyManager {
         try {
             if (h == null) h = ensure(mob, world);
             if (h == null) return;
+            boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
             if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
@@ -893,7 +930,7 @@ public final class BodyManager {
                         : mob.getPos().subtract(source.getPosition()).multiply(1, 0, 1).normalize();
                 Vec3d impulse = direction.multiply(18 + 3 * amount);
                 h.body.shove(null, HostEnvironment.xyz(impulse), null);
-                h.body.catchFall();
+                if (!onFeet) h.body.catchFall();
             }
         } catch (RuntimeException e) {
             RagdollMod.LOG.error("Could not apply a physical hit to {}", mob, e);

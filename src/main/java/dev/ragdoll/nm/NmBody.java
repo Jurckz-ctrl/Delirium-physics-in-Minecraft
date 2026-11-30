@@ -36,10 +36,10 @@ public final class NmBody {
     private final float[] poseBuf = new float[McRig.BONES * 4 + 3];
     private final float[] velocity = new float[3];
     private double[][] bones;
-    private boolean bodyContact;
+    private boolean bodyContact, bodyImpact;
     private int idleArmTicks;
     /** Where the arms aim (MC world), or null; and whether the aiming hold is on. */
-    private double[] aimMc;
+    private double[] aimMc, faceMc;
     private boolean aimHeld;
     private final float[] gripParts = new float[21 * 7];
     private double[] leftGrip, rightGrip;
@@ -187,6 +187,21 @@ public final class NmBody {
 
     private int lastTerrainHash;
     private StairGait stairGait;
+    // The fitted Minecraft biped clears a thin rise and can lower its feet much farther than it can lift them.
+    public static final double BALANCE_STEP_UP = 1.0 / 16, BALANCE_STEP_DOWN = 0.5;
+    private static final float[] DOWN = {0, 0, -1};
+
+    public static boolean canBalanceStep(double rise) {
+        return rise >= -BALANCE_STEP_DOWN - 1e-5 && rise <= BALANCE_STEP_UP + 1e-5;
+    }
+
+    /** Walkable surface in the same collision mesh the balancer probes for both feet, in Minecraft coordinates. */
+    public double groundHeight(double x, double z, double bottom, double top) {
+        float[] distance = new float[1], normal = new float[3];
+        int hit = nm.check(L.nm_world_raycast(world, f(toNm(new double[]{x, top, z})),
+                DOWN, (float) (top - bottom), distance, normal), "probe walking surface");
+        return hit == 1 && normal[2] > 0.5f ? top - distance[0] : Double.NEGATIVE_INFINITY;
+    }
 
 
     public boolean usingStepSupport() { return stairGait != null; }
@@ -362,6 +377,7 @@ public final class NmBody {
             releaseIdleArms();
         }
         bodyContact = false;
+        bodyImpact = false;
         if (phase == Phase.GETUP) {
             getupElapsed = Math.min(getupDuration, getupElapsed + DT);
             double clipTime = getUpClipDuration() * (getupElapsed / getupDuration);
@@ -369,6 +385,7 @@ public final class NmBody {
             if (clipTime < GETUP_BLEND) clip = McRig.blend(getupFrom, clip, M.smoothstep(0, 1, clipTime / GETUP_BLEND));
             L.nm_rig_incoming(rig, agent, McRig.flatten(clip));
         }
+        steerFacing();
         double[] before = phase != Phase.GETUP && !fallSurfaces.isEmpty() ? hipsMc() : null;
         nm.check(L.nm_agent_step(agent, world, DT), "physics step");
         readPose();
@@ -390,6 +407,106 @@ public final class NmBody {
     }
 
     public boolean aiming() { return aimHeld; }
+
+    /**
+     * Turn the body to face `targetMc` (MC world; the head looks at it too), from the next tick on; null lets it be.
+     * The turning is Delirium's own: bodyBalance's body turn swings the pelvis toward its headLookPos as the feet step.
+     * While walking under the stick, the stick's heading takes the turn's place.
+     */
+    public void faceToward(double[] targetMc) {
+        faceMc = targetMc == null ? null : targetMc.clone();
+    }
+
+    /**
+     * bodyBalance picks its body turn by chance every second or two (GTA's defaults: mostly none, else left, right,
+     * away...). Always to the target: headLookPos, which the stick sets while walking and faceToward otherwise.
+     */
+    private static final String TURN_TO_TARGET = "bodyBalance useBodyTurn=true turnOffProb=0 turn2TargetProb=1"
+            + " turn2VelProb=0 turnAwayProb=0 turnLeftProb=0 turnRightProb=0";
+
+    private boolean facingNow() {
+        return faceMc != null && phase == Phase.ACTIVE && stairGait == null && landingFrom == null
+                && leftGrip == null && !fallen();
+    }
+
+    /** Standing turn: shuffle round once this far off (deg), stop within the second. */
+    static final double TURN_START = 35, TURN_DONE = 12, TURN_STICK = 0.25;
+    private boolean walkStick, turnStick;
+    private int guidedTick = Integer.MIN_VALUE / 2;
+
+    private void steerFacing() {
+        if (!facingNow()) {
+            if (turnStick) endTurnStick();
+            return;
+        }
+        double[] at = M.mul(toNm(faceMc), 1.0 / nm.scale);
+        nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET + " useHeadLook=true headLookPos="
+                + at[0] + "," + at[1] + "," + at[2]), "turn to face");
+        if (walkStick) return;
+        if (ticks - guidedTick <= 2) {
+            // The host is moving the body (followNavigation: strafing, short moves): a stick and nudge of our own
+            // fight its pull and tip the body over its pelvis. The body turn alone swings it as it steps.
+            if (turnStick) endTurnStick();
+            return;
+        }
+        // Both feet planted, the body turn only twists the hips (a third of a right angle at most): the balancer
+        // steps only to keep its balance. A gentle stick toward the target (Delirium's own walk) makes it step
+        // round there, the body turn swinging the pelvis with each step.
+        double[] hips = hipsMc();
+        double dx = faceMc[0] - hips[0], dz = faceMc[2] - hips[2];
+        double len = Math.hypot(dx, dz);
+        if (len < 0.3) {
+            if (turnStick) endTurnStick();
+            return;
+        }
+        double[] f = facingMc();
+        double off = Math.toDegrees(Math.acos(M.clamp((f[0] * dx + f[1] * dz) / len, -1, 1)));
+        if (!turnStick && off < TURN_START || turnStick && off < TURN_DONE) {
+            if (turnStick) endTurnStick();
+            return;
+        }
+        turnStick = true;
+        double ux = dx / len, uz = dz / len;
+        if (off > 100) {
+            // Far behind, the balancer walks backwards to it instead of turning (its yaw keeps the pelvis on the
+            // reverse of a heading that far round): turn through a quarter toward the nearer side first.
+            double side = f[0] * uz - f[1] * ux >= 0 ? 1 : -1;
+            ux = -f[1] * side;
+            uz = f[0] * side;
+            double[] m = M.mul(toNm(new double[]{hips[0] + ux * 3, faceMc[1], hips[2] + uz * 3}), 1.0 / nm.scale);
+            nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET + " headLookPos=" + m[0] + "," + m[1] + "," + m[2]),
+                    "turn through a quarter");
+        }
+        nm.check(L.nm_agent_set_stick(agent, 1, 0, (float) TURN_STICK, (float) Math.atan2(-ux, -uz)), "turn on the spot");
+        // The stick's own push barely moves a body at rest: lean it slowly that way so it steps.
+        nudge(ux, uz, TURN_SPEED);
+    }
+
+    static final double TURN_SPEED = 0.4;
+
+    /** Accelerate the centre of mass a little toward `speed` (blocks/s) along unit MC (x, z). */
+    private void nudge(double x, double z, double speed) {
+        nm.check(L.nm_agent_get_com(agent, null, velocity), "walking velocity");
+        double ax = (speed * x - velocity[0]) * 0.18, ay = (-speed * z - velocity[1]) * 0.18;
+        double scale = 0.22 / Math.max(0.22, Math.hypot(ax, ay));
+        nm.check(L.nm_agent_add_velocity(agent, new float[]{(float) (ax * scale), (float) (ay * scale), 0}), "walking acceleration");
+    }
+
+    private void endTurnStick() {
+        turnStick = false;
+        if (!walkStick) nm.check(L.nm_agent_set_stick(agent, 0, 0, 0, 0), "stop turning");
+    }
+
+    /** Shuffling round to face its target (faceToward) while standing. */
+    public boolean turningOnTheSpot() { return turnStick; }
+
+    /** Where the body faces, flat (MC world, unit x z). */
+    public double[] facingMc() {
+        double[] hip = bones[McRig.HIPS];
+        double[] f = M.rot(new double[]{hip[3], hip[4], hip[5], hip[6]}, new double[]{0, -1, 0});
+        double len = Math.hypot(f[0], f[1]);
+        return len < 1e-6 ? new double[]{0, 1} : new double[]{f[0] / len, -f[1] / len};
+    }
 
     private boolean aimingNow() {
         return aimMc != null && phase == Phase.ACTIVE && stairGait == null && landingFrom == null
@@ -475,6 +592,7 @@ public final class NmBody {
 
     /** Follow a collision-resolved navigation position with the current physical pose and limb motion. */
     public void followNavigation(double[] targetHips, double[] targetMotion) {
+        if (targetMotion[0] * targetMotion[0] + targetMotion[2] * targetMotion[2] > 0.25 * 0.25) guidedTick = ticks;
         double[] offset = M.sub(targetHips, hipsMc());
         double[] change = M.sub(targetMotion, motionMc());
         shiftBody(dirToNm(offset), dirToNm(change), false);
@@ -554,6 +672,8 @@ public final class NmBody {
 
     public boolean hasPendingBodyContact() { return bodyContact; }
 
+    public boolean hasPendingBodyImpact() { return bodyImpact; }
+
     BodyContacts.Part[] contactParts() {
         NmSystem.PartShape[] shapes = nm.contactShapes;
         float[] transforms = new float[shapes.length * 7];
@@ -575,7 +695,7 @@ public final class NmBody {
 
     double inverseContactMass() { return nm.inverseBodyMass; }
 
-    void applyBodyContact(int part, V3 point, V3 impulse) {
+    void applyBodyContact(int part, V3 point, V3 impulse, boolean impact) {
         // A jointed part transmits some momentum through the body, even when the contact is on a hand or foot.
         double local = BodyContacts.LOCAL_IMPULSE_SHARE;
         double bulk = (1 - local) * nm.inverseBodyMass;
@@ -586,6 +706,7 @@ public final class NmBody {
                 new float[]{(float) (impulse.x * bulk), (float) (-impulse.z * bulk), (float) (impulse.y * bulk)}),
                 "body contact momentum");
         bodyContact = true;
+        bodyImpact |= impact;
     }
 
     private static V3 vec(double[] v) { return new V3(v[0], v[1], v[2]); }
@@ -857,7 +978,11 @@ public final class NmBody {
         double alignment = (forward[0] * dx - forward[1] * dz) / length;
         double effort = 0.42 + 0.58 * M.clamp((alignment + 0.15) / 1.10, 0, 1);
         speed *= effort;
+        walkStick = true;
+        turnStick = false;
         nm.check(L.nm_agent_set_stick(agent, 1, 0, (float) effort, heading), "walking input");
+        // The stick puts headLookPos ahead along `heading`; turn to it every time, not by chance.
+        nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET), "turn toward the walk");
 
         // A small horizontal acceleration keeps the fitted biped at the mob's navigation speed.
         // Delirium's balancer still chooses the stance and foot placement.
@@ -868,7 +993,26 @@ public final class NmBody {
         nm.check(L.nm_agent_add_velocity(agent, new float[]{(float) (x * scale), (float) (y * scale), 0}), "walking acceleration");
     }
 
+    /**
+     * Move along MC (dx, dz) at `speed` blocks/s without turning to it (a skeleton strafing while it aims): no stick,
+     * whose heading would also become the body turn's target; the centre of mass is led there and the balancer
+     * steps after it, while faceToward keeps the body on its target. Call every tick; stopWalking ends it.
+     */
+    public void strafe(double dx, double dz, double speed) {
+        double length = Math.hypot(dx, dz);
+        if (walkStick || turnStick) {
+            walkStick = false;
+            turnStick = false;
+            nm.check(L.nm_agent_set_stick(agent, 0, 0, 0, 0), "stop the stick for a strafe");
+        }
+        guidedTick = ticks;
+        if (length < 1e-6) return;
+        nudge(dx / length, dz / length, speed);
+    }
+
     public void stopWalking() {
+        walkStick = false;
+        turnStick = false;
         nm.check(L.nm_agent_set_stick(agent, 0, 0, 0, 0), "stop walking input");
     }
 
@@ -1061,6 +1205,14 @@ public final class NmBody {
         L.nm_agent_task_balance(agent, world, health < 140 ? "WEAK" : "*", lookAtMc != null ? f(toNm(lookAtMc)) : null);
     }
 
+    /**
+     * The whole body moved on by `velocityMc` (MC world, blocks/s), every part alike: a killing blow's carry. A push
+     * at a point only flings the limb it strikes off a limp body; the rest stays where it falls.
+     */
+    public void kick(double[] velocityMc) {
+        nm.check(L.nm_agent_add_velocity(agent, f(dirToNm(velocityMc))), "kick the body");
+    }
+
     public void explosion(double[] atMc, double radius, double speed) {
         L.nm_agent_task_explosion(agent, world, f(toNm(atMc)), (float) radius, (float) speed);
     }
@@ -1125,9 +1277,30 @@ public final class NmBody {
         if (phase != Phase.GETUP) return;
         nm.check(L.nm_agent_keyframe(agent, "fb", 0), "release the get-up pose");
         nm.check(L.nm_rig_incoming(rig, agent, null), "clear the get-up target");
-        phase = Phase.ACTIVE;
-        getupFrom = null;
-        getupStand = null;
+        clearGetUp();
+    }
+
+    /** A rising body with its weight back over a foot can balance from the current frame before taking a hit. */
+    public boolean interruptGetUpForHit() {
+        if (phase != Phase.GETUP) return false;
+        if (getupElapsed < getupDuration * 0.9 || !uprightAt(groundZ + origin[1])
+                || !(footHasSupport(McRig.L_FOOT) || footHasSupport(McRig.R_FOOT))) {
+            cancelGetUp();
+            return false;
+        }
+        // The keyframed agent remembers that it fell. Rebuild from the current frame and establish foot contacts
+        // before the hit starts its own task. Keep the host's tick and recovery clocks where they were.
+        rebuildAndBalance(bones, null);
+        clearGetUp();
+        nm.check(L.nm_agent_step(agent, world, DT * 0.5f), "establish foot contacts after getting up");
+        readPose();
+        return true;
+    }
+
+    private boolean footHasSupport(int foot) {
+        double[] ankle = boneMc(foot);
+        double sole = ankle[1] - StairGait.ANKLE_HEIGHT;
+        return Double.isFinite(groundHeight(ankle[0], ankle[2], sole - 0.15, sole + 0.08));
     }
 
     /**
@@ -1136,6 +1309,10 @@ public final class NmBody {
      */
     public void finishGetUpAndBalance() {
         rebuildAndBalance(getUpFrame(getUpClipDuration()), null);
+        clearGetUp();
+    }
+
+    private void clearGetUp() {
         phase = Phase.ACTIVE;
         getupFrom = null;
         getupStand = null;

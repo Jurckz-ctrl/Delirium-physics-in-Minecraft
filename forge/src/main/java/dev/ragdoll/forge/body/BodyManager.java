@@ -34,6 +34,7 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -64,8 +65,13 @@ public final class BodyManager {
     private static final double BULLET_LOOKOUT = 48;
     /** A corpse takes GTA IV's dying shot reaction, which throws it about by itself: less of the bullet's push. */
     private static final double CORPSE_PUSH = 0.6;
+    /** The bullets that kill a host push its fresh corpse in full. */
+    private static final double KILL_PUSH = 1.0;
+    /** The killing bullets' whole push (N s) per block/s the corpse is carried off with, and the most. */
+    private static final double KILL_KICK_NS_PER_SPEED = 50, KILL_KICK_MAX = 5;
 
     private enum Air { NONE, LAUNCHED, HIGH_FALL, REACHING, HANGING, CATCH_FALL }
+    private enum StepWalk { NONE, BALANCE, GUIDED }
 
     static final class Host {
         final Mob mob;
@@ -193,6 +199,9 @@ public final class BodyManager {
                 if (h != null) h.body.destroy();
             }
         });
+        bus.addListener((ExplosionEvent.Detonate event) -> {
+            if (event.getLevel() instanceof ServerLevel level) onDetonate(level, event.getExplosion().getPosition(), event.getAffectedEntities());
+        });
         bus.addListener((TickEvent.LevelTickEvent event) -> {
             if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) tickWorld(level);
         });
@@ -243,7 +252,7 @@ public final class BodyManager {
                 || mob.isInWater() || mob.isInLava() || mob.onClimbable()) return false;
         HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, x, z);
         // MoveControl also tests the highest part of the current block, even on an open lower tread.
-        return step == HostEnvironment.Step.UP
+        return step.rises()
                 || (step != HostEnvironment.Step.BLOCKED && y - mob.getY() <= HostEnvironment.lowStepHeight(mob)
                     && HostEnvironment.onStairTread(level, mob));
     }
@@ -477,15 +486,18 @@ public final class BodyManager {
         AABB bodyBounds = BodyIO.bounds(previousPose);
         List<double[]> players = playerBoxes(level, bodyBounds.inflate(1.5));
         if (HostEnvironment.movingPlayerContact(players, bodyBounds)) h.playerContactUntil = mob.tickCount + 5;
-        boolean bodyContact = b.hasPendingBodyContact() || mob.tickCount < h.playerContactUntil;
+        boolean playerContact = mob.tickCount < h.playerContactUntil;
+        boolean bodyContact = b.hasPendingBodyContact() || playerContact;
+        boolean yieldMovement = b.hasPendingBodyImpact() || playerContact;
         if (h.attackSwingUntil != 0 && (b.ticks >= h.attackSwingUntil || h.air != Air.NONE)) h.stopAttackSwing();
         boolean attackBalance = h.attackBalanceUntil > b.ticks && mob.onGround() && h.air == Air.NONE;
         updateHandSupport(level, h, bodyContact);
-        boolean lowStep = h.locomotion && !bodyContact && walkingLowStep(level, h, movement);
-        boolean followBalance = bodyContact || (attackBalance && !lowStep);
+        StepWalk step = h.locomotion && !yieldMovement ? walkingStep(level, h, movement) : StepWalk.NONE;
+        boolean lowStep = step == StepWalk.GUIDED;
+        boolean followBalance = yieldMovement || (attackBalance && !lowStep);
         if (!lowStep && b.finishStepSupport()) {
             h.lowStepUntil = 0;
-            if (bodyContact) b.startWalking();
+            if (yieldMovement) b.startWalking();
             else b.resumeFromStairs(HostEnvironment.v3(movement));
         }
         Vec3 walkingDirection = Vec3.ZERO;
@@ -497,7 +509,7 @@ public final class BodyManager {
                 if (h.walking) b.stopWalking();
                 h.walking = false;
             } else {
-                walkingDirection = prepareLocomotion(h, movement);
+                walkingDirection = prepareLocomotion(h, movement, step == StepWalk.BALANCE);
             }
         }
         boolean landing = b.navigationLanding();
@@ -505,10 +517,14 @@ public final class BodyManager {
         Vec3 aim = h.locomotion && h.air == Air.NONE && h.attackSwingUntil == 0 && h.handSupport == null
                 && !h.burning && !h.bracing && !lowStep && !landing ? bowTarget(mob) : null;
         b.aimAt(aim == null ? null : HostEnvironment.xyz(aim));
-        boolean idle = aim == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
+        boolean free = h.locomotion && h.air == Air.NONE && h.attackSwingUntil == 0 && h.handSupport == null
+                && !h.burning && !h.bracing && !lowStep && !landing && !followBalance && mob.onGround();
+        Vec3 face = free ? facingTarget(h, aim, movement) : null;
+        b.faceToward(face == null ? null : HostEnvironment.xyz(face));
+        boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
-        if (idle && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
+        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
         b.tick(idle);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
@@ -532,7 +548,8 @@ public final class BodyManager {
             h.react();
         }
         if (h.locomotion) {
-            if (!landing && !lowStep) moveWithLocomotion(level, h, vanillaFeet, movement, hips, walkingDirection, followBalance);
+            if (!landing && !lowStep) moveWithLocomotion(level, h, vanillaFeet, movement, hips,
+                    walkingDirection, followBalance, step == StepWalk.BALANCE);
         } else {
             mob.getNavigation().stop();
             double y = h.riseFeet != null ? h.riseFeet.y : mob.getY();
@@ -628,27 +645,64 @@ public final class BodyManager {
         return target.position().add(0, target.getBbHeight() * 0.7, 0);
     }
 
+    /** Farthest live target (blocks) a standing host turns to face. */
+    static final double FACE_TARGET_RANGE = 24;
+    /** Least vanilla movement (blocks/tick) that counts as an archer's strafe. */
+    static final double STRAFE_MIN_STEP = 0.01;
+
+    /**
+     * What the physical body should turn to face (MC world), else null. Walking under the stick turns to the walk
+     * on its own; this covers the rest: an archer's aim, a live target it stands and watches, and guided movement
+     * (short or stuck path moves, strafing), which slides the body without the stick.
+     */
+    static Vec3 facingTarget(Host h, Vec3 aim, Vec3 movement) {
+        Mob mob = h.mob;
+        if (aim != null) return aim;
+        if (h.walking) return null;
+        LivingEntity target = mob.getTarget();
+        if (target != null && target.isAlive() && target.distanceToSqr(mob) < FACE_TARGET_RANGE * FACE_TARGET_RANGE) {
+            return target.getEyePosition();
+        }
+        Vec3 flat = movement.multiply(1, 0, 1);
+        if (h.guided && flat.lengthSqr() > 0.02 * 0.02) {
+            return mob.getEyePosition().add(flat.normalize().scale(3));
+        }
+        return null;
+    }
+
     private static int getUpWaitTicks(double healthRatio) {
         return (int) Math.round(Mth.lerp(healthRatio, WOUNDED_GETUP_WAIT_TICKS, HEALTHY_GETUP_WAIT_TICKS));
     }
 
-    private static boolean walkingLowStep(ServerLevel level, Host h, Vec3 movement) {
+    private static StepWalk walkingStep(ServerLevel level, Host h, Vec3 movement) {
         Mob mob = h.mob;
         if (h.airborneGuidance || h.body.navigationLanding() || mob.getDeltaMovement().y > 0.1
-                || mob.isInWater() || mob.isInLava() || mob.onClimbable() || mob.getNavigation().isDone()) return false;
+                || mob.isInWater() || mob.isInLava() || mob.onClimbable() || mob.getNavigation().isDone()) return StepWalk.NONE;
+        boolean canBalance = !h.body.usingStepSupport() && mob.tickCount >= h.lowStepUntil
+                && h.body.ticks >= h.walkResumeAt;
         double maxStep = HostEnvironment.lowStepHeight(mob);
-        if (movement.y > 0.02) return movement.y <= maxStep && HostEnvironment.canStandAt(level, mob, mob.position());
+        if (movement.y > 0.02) {
+            if (movement.y > maxStep || !HostEnvironment.canStandAt(level, mob, mob.position())) return StepWalk.NONE;
+            return canBalance && NmBody.canBalanceStep(movement.y) ? StepWalk.BALANCE : StepWalk.GUIDED;
+        }
         if (movement.y < -0.02) {
-            double remaining = maxStep - mob.fallDistance;
-            return mob.onGround() ? movement.y >= -maxStep : remaining > 0
-                    && HostEnvironment.floorDistance(level, mob, mob.getBoundingBox(), remaining) < remaining;
+            double travelled = Math.max(-movement.y, mob.fallDistance);
+            if (travelled > maxStep) return StepWalk.NONE;
+            double remaining = maxStep - travelled;
+            double below = mob.onGround() ? 0 : HostEnvironment.floorDistance(level, mob, mob.getBoundingBox(), remaining);
+            if (!mob.onGround() && below >= remaining) return StepWalk.NONE;
+            return canBalance && NmBody.canBalanceStep(-travelled - below) ? StepWalk.BALANCE : StepWalk.GUIDED;
         }
         if (mob.onGround() && (mob.tickCount < h.lowStepUntil
                 || h.body.usingStepSupport() && movement.horizontalDistanceSqr() > 0.0001
-                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.position())))) return true;
+                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.position())))) return StepWalk.GUIDED;
         var move = mob.getMoveControl();
         HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, move.getWantedX(), move.getWantedZ());
-        return step == HostEnvironment.Step.UP || step == HostEnvironment.Step.DOWN;
+        return switch (step) {
+            case BALANCE_UP, BALANCE_DOWN -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
+            case UP, DOWN -> StepWalk.GUIDED;
+            case LEVEL, BLOCKED -> StepWalk.NONE;
+        };
     }
 
     private static void guideLowStep(ServerLevel level, Host h, Vec3 feet, Vec3 movement) {
@@ -664,9 +718,9 @@ public final class BodyManager {
         h.slowWalkTicks = 0;
     }
 
-    private static Vec3 prepareLocomotion(Host h, Vec3 movement) {
+    private static Vec3 prepareLocomotion(Host h, Vec3 movement, boolean balanceStep) {
         NmBody b = h.body;
-        if (!h.mob.onGround()) {
+        if (!h.mob.onGround() && !balanceStep) {
             b.cancelNavigationLanding();
             h.airborneGuidance = true;
         } else if (h.airborneGuidance) {
@@ -674,9 +728,11 @@ public final class BodyManager {
             b.startNavigationLanding();
             h.guidedHipHeight = 0.75;
         }
-        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt && HostEnvironment.walking(h.mob)) {
+        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
+                && (balanceStep || HostEnvironment.walking(h.mob))) {
             Vec3 direction = h.mob.getNavigation().getPath().getNextEntityPos(h.mob)
                     .subtract(h.lastFeet).multiply(1, 0, 1).normalize();
+            if (balanceStep && direction.horizontalDistanceSqr() < 0.5) direction = movement.multiply(1, 0, 1).normalize();
             if (direction.horizontalDistanceSqr() > 0.5) {
                 if (!h.walking) b.resumeWalking();
                 h.walking = true;
@@ -684,6 +740,19 @@ public final class BodyManager {
                 b.walk(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75, 2.4));
                 return direction;
             }
+        }
+        Vec3 flat = movement.multiply(1, 0, 1);
+        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
+                && flat.lengthSqr() > STRAFE_MIN_STEP * STRAFE_MIN_STEP && bowTarget(h.mob) != null) {
+            // An archer strafing round its target (no path): the balancer steps after its centre of mass while the
+            // body keeps facing the target. Pulling the whole body to vanilla's position instead slides its feet
+            // and tips it over its pelvis when the strafe turns about.
+            Vec3 direction = flat.normalize();
+            if (!h.walking) b.resumeWalking();
+            h.walking = true;
+            h.guided = false;
+            b.strafe(direction.x, direction.z, Mth.clamp(flat.length() * 20, 0.5, 2.0));
+            return direction;
         }
         beginGuidance(h);
         return Vec3.ZERO;
@@ -699,7 +768,8 @@ public final class BodyManager {
     }
 
     private static void moveWithLocomotion(ServerLevel level, Host h, Vec3 feet, Vec3 movement,
-                                           Vec3 hips, Vec3 walkingDirection, boolean followBalance) {
+                                            Vec3 hips, Vec3 walkingDirection, boolean followBalance,
+                                            boolean balanceStep) {
         Vec3 next = new Vec3(hips.x, feet.y, hips.z);
         if (followBalance && h.mob.onGround()) {
             h.slowWalkTicks = 0;
@@ -709,13 +779,29 @@ public final class BodyManager {
         }
         if (h.walking) {
             double progress = next.subtract(h.lastFeet).dot(walkingDirection);
-            h.slowWalkTicks = progress < 0.02 ? h.slowWalkTicks + 1 : 0;
-            if (!h.body.fallen() && h.slowWalkTicks <= 12 && HostEnvironment.safeWalk(level, h.mob, next)) {
-                h.mob.setPos(next.x, next.y, next.z);
+            Vec3 root = next;
+            if (balanceStep) {
+                // Put the host hitbox on the terrain under the physical root as the feet cross the edge.
+                double height = h.body.groundHeight(hips.x, hips.z, h.lastFeet.y - NmBody.BALANCE_STEP_DOWN - 0.02,
+                        h.lastFeet.y + NmBody.BALANCE_STEP_UP + 0.02);
+                root = Double.isFinite(height) && NmBody.canBalanceStep(height - h.lastFeet.y)
+                        ? new Vec3(hips.x, height, hips.z) : null;
+            }
+            boolean safe = root != null && HostEnvironment.safeWalk(level, h.mob, root);
+            h.slowWalkTicks = progress < 0.02 || balanceStep && !safe ? h.slowWalkTicks + 1 : 0;
+            if (!h.body.fallen() && h.slowWalkTicks <= 12 && (safe || balanceStep)) {
+                if (safe) {
+                    h.mob.setPos(root.x, root.y, root.z);
+                    if (balanceStep) {
+                        h.mob.setOnGround(true);
+                        h.mob.fallDistance = 0;
+                    }
+                }
                 return;
             }
             beginGuidance(h);
             h.walkResumeAt = h.body.ticks + 10;
+            if (balanceStep) return;
         }
         // Vanilla is standing still: the balancer's own steps move the body, and the mob goes with the pelvis.
         // Pinning the pelvis to the mob here leaves it stepping on the spot, never regaining its balance.
@@ -944,6 +1030,7 @@ public final class BodyManager {
         try {
             if (h == null) h = ensure(mob, level);
             if (h == null) return;
+            boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
             if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
@@ -952,7 +1039,7 @@ public final class BodyManager {
                         : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();
                 Vec3 impulse = direction.scale(18 + 3 * amount);
                 h.body.shove(null, HostEnvironment.xyz(impulse), null);
-                h.body.catchFall();
+                if (!onFeet) h.body.catchFall();
             }
         } catch (RuntimeException e) {
             RagdollForge.LOG.error("Could not apply a physical hit to {}", mob, e);
@@ -971,8 +1058,9 @@ public final class BodyManager {
         Entity attacker = source.getEntity();
         b.health = health;
         if (source.is(DamageTypeTags.IS_EXPLOSION)) {
+            if (BLASTED.get(owner) != null && BLASTED.get(owner) == owner.level().getGameTime()) return;   // onDetonate's
             Vec3 pos = source.getSourcePosition() != null ? source.getSourcePosition() : (direct != null ? direct.position() : null);
-            if (pos != null) b.explosion(new double[]{pos.x, pos.y, pos.z}, 5, 15);
+            if (pos != null) b.explosion(new double[]{pos.x, pos.y, pos.z}, BLAST_RADIUS, BLAST_SPEED);
         } else if (Tacz.isBullet(direct)) {
             // applied with the rest of this tick's bullets (a shotgun's pellets as one blast)
             GunHits.add(owner, direct, amount, attacker instanceof LivingEntity l ? l.getEyePosition() : null);
@@ -992,6 +1080,41 @@ public final class BodyManager {
             double[] state = b.renderState();
             b.melee(e, l, k);
             if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4);
+        }
+    }
+
+    /** Delirium's room's explosion: parts within 5 m thrown at up to 15 m/s. */
+    static final double BLAST_RADIUS = 5, BLAST_SPEED = 15;
+    /** Bodies an explosion threw at its detonation, and the game tick: its damage then adds no second blast. */
+    private static final Map<Entity, Long> BLASTED = new WeakHashMap<>();
+
+    /**
+     * An explosion goes off: every host and corpse in its reach is thrown, before (and whether or not) its damage
+     * lands. The damage can't carry it: a TACZ rocket's own hit just before leaves the mob invulnerable to the
+     * blast's smaller damage, so vanilla never applies it (and TACZ's blast barely knocks anything back, the push
+     * TNT's throw rides on).
+     */
+    static void onDetonate(ServerLevel level, Vec3 at, List<Entity> affected) {
+        double[] center = {at.x, at.y, at.z};
+        for (Entity e : affected) {
+            if (e.position().distanceToSqr(at) > (BLAST_RADIUS + 1) * (BLAST_RADIUS + 1)) continue;
+            try {
+                NmBody body = null;
+                if (e instanceof Mob mob && isHost(mob) && mob.isAlive()) {
+                    Host h = ensure(mob, level);
+                    if (h == null) continue;
+                    h.react();
+                    body = h.body;
+                } else if (e instanceof RagdollEntity r && r.physicsBody() != null) {
+                    body = r.physicsBody();
+                    body.cancelGetUp();
+                }
+                if (body == null) continue;
+                body.explosion(center, BLAST_RADIUS, BLAST_SPEED);
+                BLASTED.put(e, level.getGameTime());
+            } catch (RuntimeException ex) {
+                RagdollForge.LOG.error("Could not throw {} with an explosion", e, ex);
+            }
         }
     }
 
@@ -1059,15 +1182,34 @@ public final class BodyManager {
             double[] from = dev.ragdoll.pose.M.add(p.from(), dev.ragdoll.pose.M.mul(dir, along - 2));
             rays.add(new double[]{from[0], from[1], from[2], dir[0], dir[1], dir[2]});
         }
+        boolean dead = body.phase == NmBody.Phase.DEAD;
+        // The killing shot lands on the fresh corpse: its whole push, as it would have struck the living body.
+        double corpse = !dead ? 1 : batch.killing ? KILL_PUSH : CORPSE_PUSH;
         if (gun.shotgun() && rays.size() > 1) {
-            // GTA IV's shotgun task pushes each pellet itself; its force is tuned to this body's size
+            // GTA IV's shotgun task pushes each pellet itself; its force is tuned to this body's size. A corpse takes
+            // no task (the pellets go one by one, as shots on the dead), so each pellet pushes for itself.
             double force = Mth.clamp(20 + 6 * rays.size(), 40, 90);
-            body.gunShotgun(rays, health, 0, gun.set(), force, living);
+            double perPellet = dead ? gun.pushFor(batch.damage() / rays.size()) * corpse : 0;
+            body.gunShotgun(rays, health, perPellet, gun.set(), force, living);
         } else {
             for (int i = 0; i < rays.size(); i++) {
                 double[] r = rays.get(i);
                 body.gunShot(new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, health,
-                        gun.pushFor(batch.pellets.get(i).damage()) * (body.phase == NmBody.Phase.DEAD ? CORPSE_PUSH : 1), gun.set(), gun.force(), living);
+                        gun.pushFor(batch.pellets.get(i).damage()) * corpse, gun.set(), gun.force(), living);
+            }
+        }
+        if (dead && batch.killing) {
+            // Pushes at points fling only the struck limbs of a limp body: the blow that killed it carries it all.
+            double total = 0;
+            double[] dir = new double[3];
+            for (int i = 0; i < rays.size(); i++) {
+                total += gun.pushFor(batch.pellets.get(i).damage());
+                for (int k = 0; k < 3; k++) dir[k] += rays.get(i)[3 + k];
+            }
+            double flat = Math.hypot(dir[0], dir[2]);
+            if (flat > 1e-6) {
+                double speed = Math.min(KILL_KICK_MAX, total / KILL_KICK_NS_PER_SPEED);
+                body.kick(new double[]{dir[0] / flat * speed, speed * 0.15, dir[2] / flat * speed});
             }
         }
         double strength = gun.shotgun() ? 0.35 : 0.8;

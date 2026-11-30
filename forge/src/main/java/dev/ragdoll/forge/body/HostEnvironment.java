@@ -99,7 +99,11 @@ final class HostEnvironment {
         return Math.min(mob.getStepHeight(), 0.6) + 1e-5;
     }
 
-    enum Step { UP, DOWN, LEVEL, BLOCKED }
+    enum Step {
+        UP, DOWN, BALANCE_UP, BALANCE_DOWN, LEVEL, BLOCKED;
+
+        boolean rises() { return this == UP || this == BALANCE_UP; }
+    }
 
     static Step stepAhead(ServerLevel level, Mob mob, double x, double z) {
         Vec3 toward = new Vec3(x - mob.getX(), 0, z - mob.getZ());
@@ -111,14 +115,15 @@ final class HostEnvironment {
         Vec3 feet = mob.position().add(moved);
         if (moved.y > 0.02) {
             return moved.y <= maxStep && moved.horizontalDistanceSqr() > 0.0004 && canStandAt(level, mob, feet)
-                    ? Step.UP : Step.BLOCKED;
+                    ? (NmBody.canBalanceStep(moved.y) ? Step.BALANCE_UP : Step.UP) : Step.BLOCKED;
         }
         if (moved.subtract(probe).horizontalDistanceSqr() >= 0.0025) return Step.BLOCKED;
         // Check near the centre so an overlap with the old tread at the back of the hitbox doesn't hide a drop.
         AABB centre = new AABB(feet.x - 0.05, feet.y, feet.z - 0.05, feet.x + 0.05, feet.y + 0.02, feet.z + 0.05);
         double drop = floorDistance(level, mob, centre, maxStep);
         if (drop >= maxStep) return Step.BLOCKED;
-        return drop > 0.02 ? Step.DOWN : Step.LEVEL;
+        if (drop <= 0.02) return Step.LEVEL;
+        return NmBody.canBalanceStep(-drop) ? Step.BALANCE_DOWN : Step.DOWN;
     }
 
     static boolean onStairTread(ServerLevel level, Mob mob) {

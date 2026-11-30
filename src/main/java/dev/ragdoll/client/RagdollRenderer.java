@@ -24,7 +24,7 @@ public class RagdollRenderer extends EntityRenderer<RagdollEntity> {
                        VertexConsumerProvider vertexConsumers, int light) {
         if (!entity.hasState()) return;
         PoseRenderer.draw(entity, entity, tickDelta, matrices,
-                vertexConsumers.getBuffer(RenderLayer.getEntityCutoutNoCull(TEXTURE)), light, OverlayTexture.DEFAULT_UV);
+                vertexConsumers.getBuffer(RenderLayer.getEntityCutout(TEXTURE)), light, OverlayTexture.DEFAULT_UV);
         EquipmentRenderer.draw(entity, entity, tickDelta, matrices, vertexConsumers, light);
         PoseRenderer.drawArrows(entity, entity, tickDelta, matrices, vertexConsumers, light);
         super.render(entity, yaw, tickDelta, matrices, vertexConsumers, light);

@@ -29,7 +29,7 @@ public abstract class LivingEntityRendererMixin {
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
         Identifier texture = self.getTexture(entity);
-        VertexConsumer vc = vertexConsumers.getBuffer(RenderLayer.getEntityCutoutNoCull(texture));
+        VertexConsumer vc = vertexConsumers.getBuffer(RenderLayer.getEntityCutout(texture));
         int overlay = LivingEntityRenderer.getOverlay(entity, 0.0f);
         PoseRenderer.draw(pose, entity, tickDelta, matrices, vc, light, overlay);
         EquipmentRenderer.draw(pose, entity, tickDelta, matrices, vertexConsumers, light);

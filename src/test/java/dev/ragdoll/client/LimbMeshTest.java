@@ -77,6 +77,50 @@ class LimbMeshTest {
     }
 
     @Test
+    void limbFacesWindOutwardAndCapsKeepTheirNormalsAsTheBodyMoves() {
+        int[] proximal = {Skeleton.R_UARM, Skeleton.L_UARM, Skeleton.R_THIGH, Skeleton.L_THIGH};
+        int[] distal = {Skeleton.R_LARM, Skeleton.L_LARM, Skeleton.R_SHIN, Skeleton.L_SHIN};
+        for (int frame = 0; frame < 12; frame++) {
+            PoseSource base = rest(frame == 0 ? 0 : Math.PI / 3);
+            Quaternionf rotation = new Quaternionf().rotationXYZ(0.19f * frame, -0.07f * frame, 0.11f * frame);
+            PoseSource pose = (part, td, t, q) -> {
+                base.lerpPart(part, td, t, q);
+                Vector3f position = rotation.transform(new Vector3f((float) t[0], (float) t[1], (float) t[2]));
+                t[0] = 1203.31 + position.x;
+                t[1] = 63.77 + position.y;
+                t[2] = -803.28 + position.z;
+                q.premul(rotation);
+            };
+            Capture capture = new Capture();
+            LimbMesh.draw(pose, 0, 1203.31, 63.77, -803.28, new MatrixStack(), capture, 0, 0);
+            int verticesPerLimb = capture.v.size() / proximal.length;
+            for (int limb = 0; limb < proximal.length; limb++) {
+                for (int cap = 0; cap < 2; cap++) {
+                    Quaternionf segment = new Quaternionf();
+                    pose.lerpPart(cap == 0 ? proximal[limb] : distal[limb], 0, new double[3], segment);
+                    Vector3f outward = segment.transform(new Vector3f(0, cap == 0 ? 1 : -1, 0));
+                    int start = limb * verticesPerLimb + cap * 4;
+                    for (float[] vertex : capture.v.subList(start, start + 4)) {
+                        if (outward.dot(vertex[5], vertex[6], vertex[7]) < 0.999f) {
+                            throw new AssertionError("flipped limb cap normal at limb " + limb + ", cap " + cap + ", frame " + frame);
+                        }
+                    }
+                }
+            }
+            // In the straight pose, all skin quads must face out for back-face culling.
+            if (frame != 0) continue;
+            for (int i = 0; i < capture.v.size(); i += 4) {
+                float[] a = capture.v.get(i), b = capture.v.get(i + 1), c = capture.v.get(i + 2);
+                Vector3f ab = new Vector3f(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+                Vector3f ac = new Vector3f(c[0] - a[0], c[1] - a[1], c[2] - a[2]);
+                if (ab.cross(ac).normalize().dot(a[5], a[6], a[7]) < 0.999f) {
+                    throw new AssertionError("inward face winding at quad " + i / 4);
+                }
+            }
+        }
+    }
+
+    @Test
     void bentKneeSquashesInsideStretchesOutside() {
         PoseSource bent = rest(Math.PI / 2);
         // right leg (limb 2): the knee bends backward, so the front edge (model z -2) is the outside of

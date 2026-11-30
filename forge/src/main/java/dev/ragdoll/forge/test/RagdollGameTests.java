@@ -35,6 +35,55 @@ public final class RagdollGameTests {
         zombie.hurt(helper.getLevel().damageSources().arrow(arrow, null), 3);
     }
 
+    @GameTest(template = "empty5x5", timeoutTicks = 220)
+    public static void zombieWalksOverCarpetAndDownAHalfBlock(GameTestHelper helper) {
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 10; z++) {
+                helper.setBlock(new BlockPos(x, 0, z), z < 5 ? Blocks.STONE : Blocks.STONE_SLAB);
+                if (z == 3) helper.setBlock(new BlockPos(x, 1, z), Blocks.WHITE_CARPET);
+            }
+        }
+        Zombie zombie = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(2, 1, 1));
+        zombie.setYRot(0);
+        helper.walkTo(zombie, new BlockPos(2, 1, 8), 1.0f);
+        double baseY = helper.absolutePos(new BlockPos(2, 1, 1)).getY();
+        double carpetZ = helper.absolutePos(new BlockPos(2, 1, 3)).getZ();
+        double endZ = helper.absolutePos(new BlockPos(2, 1, 7)).getZ();
+        boolean[] crossedCarpetWithBalance = {false};
+        helper.onEachTick(() -> {
+            if (BodyManager.walkingOnStairs(zombie)) helper.fail("shallow terrain switched to guided stairs", zombie);
+            if (zombie.getZ() >= carpetZ && zombie.getZ() < carpetZ + 1 && zombie.getY() > baseY + 0.04
+                    && BodyManager.hasBody(zombie)) {
+                crossedCarpetWithBalance[0] = true;
+            }
+            if (zombie.getZ() >= endZ && Math.abs(zombie.getY() - (baseY - 0.5)) < 0.02
+                    && BodyManager.hasBody(zombie) && crossedCarpetWithBalance[0]) {
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(template = "empty5x5", timeoutTicks = 240)
+    public static void crowdedZombiesKeepWalking(GameTestHelper helper) {
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 15; z++) helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+        }
+        java.util.List<Zombie> zombies = new java.util.ArrayList<>();
+        for (int x = 1; x <= 3; x++) {
+            for (int z = 1; z <= 3; z++) {
+                Zombie zombie = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(x, 1, z));
+                zombie.setYRot(0);
+                zombies.add(zombie);
+                helper.walkTo(zombie, new BlockPos(2, 1, 13), 1.0f);
+            }
+        }
+        double checkpoint = helper.absolutePos(new BlockPos(2, 1, 7)).getZ();
+        helper.succeedWhen(() -> {
+            long walking = zombies.stream().filter(zombie -> zombie.getZ() > checkpoint && BodyManager.hasBody(zombie)).count();
+            helper.assertTrue(walking >= 7, "only " + walking + " of nine nearby zombies passed the checkpoint");
+        });
+    }
+
     @GameTest(template = "empty5x5")
     public static void arrowHitGivesTheZombieAPhysicalBody(GameTestHelper helper) {
         Zombie zombie = zombieOnFloor(helper);

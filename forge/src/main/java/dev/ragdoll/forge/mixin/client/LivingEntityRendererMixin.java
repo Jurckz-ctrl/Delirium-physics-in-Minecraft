@@ -30,7 +30,7 @@ public abstract class LivingEntityRendererMixin {
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
         ResourceLocation texture = self.getTextureLocation(entity);
-        VertexConsumer vc = buffers.getBuffer(RenderType.entityCutoutNoCull(texture));
+        VertexConsumer vc = buffers.getBuffer(RenderType.entityCutout(texture));
         int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0f);
         PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, vc, light, overlay);
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);

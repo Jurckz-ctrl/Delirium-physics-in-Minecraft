@@ -267,17 +267,37 @@ class NmBodyTest {
             a.startWalking();
             b.startWalking();
             boolean met = false;
+            boolean hardImpact = false;
             for (int i = 0; i < 16; i++) {
                 BodyContacts.resolve(List.of(a, b));
                 if (a.hasPendingBodyContact() != b.hasPendingBodyContact()) {
                     throw new AssertionError("contact pushed only one body");
                 }
                 met |= a.hasPendingBodyContact();
+                hardImpact |= a.hasPendingBodyImpact() && b.hasPendingBodyImpact();
                 run(a, 1, 0);
                 run(b, 1, 0);
                 if (a.hipsMc()[2] > b.hipsMc()[2]) throw new AssertionError("the bodies passed through each other");
             }
-            if (!met) throw new AssertionError("the front-facing bodies did not make contact");
+            if (!met || !hardImpact) throw new AssertionError("fast, front-facing bodies did not register an impact");
+        } finally {
+            a.destroy();
+            b.destroy();
+        }
+    }
+
+    @Test
+    void crowdContactsStillPushWithoutTakingOverWalking() {
+        NmBody a = stand(0), b = NmBody.takeOver(nm(), new double[]{0.85, 64, 0.5}, 0, 0, 0, 0, new double[3], floor());
+        try {
+            b.startWalking();
+            BodyContacts.resolve(List.of(a, b));
+            if (!a.hasPendingBodyContact() || !b.hasPendingBodyContact()) {
+                throw new AssertionError("the close bodies did not register physical contact");
+            }
+            if (a.hasPendingBodyImpact() || b.hasPendingBodyImpact()) {
+                throw new AssertionError("ordinary crowd contact interrupted navigation");
+            }
         } finally {
             a.destroy();
             b.destroy();
@@ -427,7 +447,7 @@ class NmBodyTest {
                 if (!b.shouldGetUp(1.0f)) continue;
                 b.startGetUp(new double[]{b.hipsMc()[0], 64, b.hipsMc()[2]});
                 run(b, 15, 0); // interrupt during the weight shift
-                b.cancelGetUp();
+                if (b.interruptGetUpForHit()) throw new AssertionError("the early get-up had not reached its feet");
                 if (b.phase != NmBody.Phase.ACTIVE) throw new AssertionError("get-up stayed keyframed");
                 double[] before = b.hipsMc();
                 b.shove(null, new double[]{100, 0, 0}, null);
@@ -438,6 +458,34 @@ class NmBodyTest {
             throw new AssertionError("the living, low-health body never got up");
         } finally {
             b.destroy();
+        }
+    }
+
+    @Test
+    void hitNearEndOfGetUpStaggersWithoutWeakLegs() {
+        for (int direction : new int[]{-1, 1}) {
+            NmBody b = stand(0);
+            try {
+                run(b, 20, 0);
+                b.shove(null, new double[]{0, 0, direction * 250}, null);
+                run(b, 45, 0);
+                if (!b.fallen()) throw new AssertionError("test body stayed standing");
+                double[] hips = b.hipsMc();
+                b.startGetUp(new double[]{hips[0], 64, hips[2]}, 0);
+                run(b, 34, 0); // 34 of 36 ticks
+                if (!b.interruptGetUpForHit()) throw new AssertionError("upright get-up did not resume balance: " + line(b));
+                double[] chest = b.chestMc();
+                b.shot(M.add(chest, new double[]{3, 0, 0}), new double[]{-1, 0, 0}, 160, 42, true);
+                double x = b.hipsMc()[0], travel = 0;
+                for (int i = 0; i < 26; i++) {
+                    run(b, 1, 0);
+                    travel = Math.max(travel, x - b.hipsMc()[0]);
+                    if (b.fallen()) throw new AssertionError("light hit collapsed the standing legs: " + line(b));
+                }
+                if (travel < 0.08 || !b.uprightAt(64)) throw new AssertionError("hit did not produce an upright stagger");
+            } finally {
+                b.destroy();
+            }
         }
     }
 
@@ -576,6 +624,208 @@ class NmBodyTest {
             b.stopWalking();
             double[] end = b.hipsMc();
             if (end[2] - start[2] < 1.4 || b.fallen()) throw new AssertionError("stick did not produce a standing walk");
+        } finally {
+            b.destroy();
+        }
+    }
+
+    static double facingDeg(NmBody b, double x, double z) {
+        double[] f = b.facingMc();
+        return Math.toDegrees(Math.acos(M.clamp((f[0] * x + f[1] * z) / Math.hypot(x, z), -1, 1)));
+    }
+
+    static void turnsInPlace(double x, double z, String name) {
+        NmBody b = stand(0);
+        try {
+            run(b, 30, 0);
+            double[] h = b.hipsMc();
+            System.out.printf("[%s] start off by %.0f deg%n", name, facingDeg(b, x, z));
+            b.faceToward(new double[]{h[0] + x * 4, 65.5, h[2] + z * 4});
+            for (int i = 1; i <= 80; i++) {
+                run(b, 1, 0);
+                if (i % 10 == 0) System.out.printf("[%s] t=%d off %.0f deg  %s%n", name, i, facingDeg(b, x, z), line(b));
+            }
+            double off = facingDeg(b, x, z);
+            if (b.fallen()) throw new AssertionError(name + ": fell turning");
+            if (off > 25) throw new AssertionError(name + ": still " + Math.round(off) + " deg off");
+        } finally {
+            b.destroy();
+        }
+    }
+
+    @Test
+    void standingTurnsToFaceASideTarget() { turnsInPlace(1, 0, "turn90"); }
+
+    @Test
+    void standingTurnsToFaceATargetBehind() { turnsInPlace(0, -1, "turn180"); }
+
+    @Test
+    void archerTurnsToAimAtATargetBehindItsSide() {
+        NmBody b = stand(0);
+        try {
+            run(b, 30, 0);
+            double[] h = b.hipsMc();
+            double[] target = {h[0] + 8, 66.0, h[2] - 3};   // to the right and a little behind
+            for (int i = 1; i <= 90; i++) {
+                b.aimAt(target);
+                b.faceToward(target);
+                run(b, 1, 0);
+                if (i % 15 == 0) System.out.printf("[archer] t=%d off %.0f deg aiming=%s  %s%n", i,
+                        facingDeg(b, target[0] - b.hipsMc()[0], target[2] - b.hipsMc()[2]), b.aiming(), line(b));
+            }
+            double[] now = b.hipsMc();
+            double off = facingDeg(b, target[0] - now[0], target[2] - now[2]);
+            if (b.fallen() || !b.aiming()) throw new AssertionError("archer fell or dropped its aim: " + line(b));
+            if (off > 25) throw new AssertionError("archer still " + Math.round(off) + " deg off its target");
+        } finally {
+            b.destroy();
+        }
+    }
+
+    /**
+     * A skeleton's bow attack: it strafes (sideways, back and forth, no path) while aiming, so the host guides the
+     * body along vanilla's position (followNavigation, as BodyManager.moveWithLocomotion does) and faces the target.
+     */
+    @Test
+    void strafingArcherKeepsItsFeet() { strafe(true, true); }
+
+
+    static void strafe(boolean face, boolean physical) {
+        NmBody b = stand(0);
+        try {
+            run(b, 30, 0);
+            double[] feet = {0.5, 64, 0.5};
+            double hipHeight = Math.max(0.65, Math.min(0.79, b.hipsMc()[1] - 64));
+            double[] target = {6.5, 66.0, 8.5};   // ahead and to the right
+            // strafe pattern: left, back, right, forward-right... ~1.2 blocks/s, switching every second
+            double[][] moves = {{-1, 0}, {0, -1}, {1, 0}, {1, 1}, {-1, 0}, {0, -1}, {1, 0}, {-1, -1}};
+            int tick = 0;
+            for (double[] m : moves) {
+                double len = Math.hypot(m[0], m[1]);
+                for (int i = 0; i < 20; i++, tick++) {
+                    double vx = m[0] / len * 1.2, vz = m[1] / len * 1.2;
+                    double[] hips = b.hipsMc();
+                    // the host lets the mob follow the pelvis, then moves it on by vanilla's step
+                    feet = new double[]{hips[0] + vx * 0.05, 64, hips[2] + vz * 0.05};
+                    b.aimAt(target);
+                    if (face) b.faceToward(target);
+                    if (physical) b.strafe(vx, vz, 1.2);
+                    else b.followNavigation(new double[]{feet[0], 64 + hipHeight, feet[2]}, new double[]{vx, 0, vz});
+                    run(b, 1, 0);
+                    if (b.fallen()) throw new AssertionError("strafing archer fell at tick " + tick + ": " + line(b));
+                }
+                double[] h = b.hipsMc();
+                System.out.printf("[strafe] t=%d off %.0f deg turnStick=%s %s%n", tick,
+                        facingDeg(b, target[0] - h[0], target[2] - h[2]), b.turningOnTheSpot(), line(b));
+            }
+        } finally {
+            b.destroy();
+        }
+    }
+
+    /** How far an explosion 1.5 blocks off throws a body: alive, killed by it (die() right after, as the host does), a corpse. */
+    @Test
+    void explosionThrowExperiment() {
+        for (int mode = 0; mode < 5; mode++) {
+            NmBody b = stand(0);
+            try {
+                run(b, 20, 0);
+                if (mode == 2) { b.die(); run(b, 30, 0); }
+                double[] h0 = b.hipsMc();
+                b.explosion(new double[]{h0[0] - 1.5, h0[1] - 0.5, h0[2]}, 5, 15);
+                if (mode == 1 || mode == 4) b.die();
+                if (mode >= 3) b.gunShot(new double[]{h0[0] - 3, h0[1] + 0.4, h0[2]}, new double[]{1, 0, 0}, mode == 4 ? 0 : 150, 40, "POWERFUL_WEAPON", 500, mode == 3);
+                double top = h0[1];
+                for (int i = 0; i < 30; i++) { run(b, 1, 0); top = Math.max(top, b.hipsMc()[1]); }
+                double[] h = b.hipsMc();
+                System.out.printf("[blast] %s: moved %.2f, rose %.2f%n", new String[]{"alive", "killed", "corpse", "alive+shot", "killed+shot"}[mode],
+                        Math.hypot(h[0] - h0[0], h[2] - h0[2]), top - h0[1]);
+            } finally {
+                b.destroy();
+            }
+        }
+    }
+
+    /**
+     * A shotgun's killing blast lands on the fresh corpse: pellet pushes alone barely move a limp body (each flings
+     * only the limb it strikes); the host's whole-body kick (BodyManager.applyGunBatch: 8 x 22 N s -> about 3 m/s)
+     * carries it off.
+     */
+    @Test
+    void killingShotgunBlastThrowsTheCorpse() {
+        double[] pushes = {0, 22, 22};
+        double[] kicks = {0, 0, 2.9};
+        double[] moved = new double[pushes.length];
+        for (int mode = 0; mode < pushes.length; mode++) {
+            NmBody b = stand(0);
+            try {
+                run(b, 20, 0);
+                double[] h0 = b.hipsMc();
+                b.die();
+                List<double[]> pellets = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    double dy = 0.25 + 0.08 * (i % 4), dz = (i / 4 - 0.5) * 0.12;
+                    pellets.add(new double[]{h0[0] - 3, h0[1] + dy, h0[2] + dz, 1, 0, 0});
+                }
+                b.gunShotgun(pellets, 0, pushes[mode], "POWERFUL_WEAPON", 68, false);
+                if (kicks[mode] > 0) b.kick(new double[]{kicks[mode], kicks[mode] * 0.15, 0});
+                run(b, 25, 0);
+                double[] h = b.hipsMc();
+                moved[mode] = h[0] - h0[0];
+                System.out.printf("[shotgun kill] push %.0f/pellet kick %.1f: moved %.2f along the shot, fallen %s%n",
+                        pushes[mode], kicks[mode], moved[mode], b.fallen());
+            } finally {
+                b.destroy();
+            }
+        }
+        if (moved[2] < moved[0] + 1.0) throw new AssertionError("the killing blast doesn't carry the corpse off");
+    }
+
+    @Test
+    void nativeBalanceWalksAcrossUnevenTerrain() {
+        for (double rise : new double[]{NmBody.BALANCE_STEP_UP, -NmBody.BALANCE_STEP_DOWN}) {
+            double near = 64 + Math.max(0, -rise), far = near + rise;
+            NmBody b = NmBody.takeOver(nm(), new double[]{0.5, near, 0.5}, 0, 0, 0, 0, new double[3],
+                    List.of(new double[]{-4, 63, -5, 4, near, 2}, new double[]{-4, 63, 2, 4, far, 8}));
+            try {
+                if (Math.abs(b.groundHeight(0.5, 1.5, 63.9, 64.6) - near) > 1e-5
+                        || Math.abs(b.groundHeight(0.5, 2.5, 63.9, 64.6) - far) > 1e-5
+                        || Double.isFinite(b.groundHeight(4.5, 2.5, 63.9, 64.6))) {
+                    throw new AssertionError("native probes did not distinguish the two treads and the drop");
+                }
+                b.startWalking();
+                run(b, 20, 0);
+                for (int i = 0; i < 110 && b.hipsMc()[2] < 3.5; i++) {
+                    b.walk(0, 1, 1.15);
+                    b.tick(false);
+                    if (b.fallen()) throw new AssertionError("balancer fell on a " + rise + " block step");
+                }
+                double[] hips = b.hipsMc();
+                if (hips[2] < 3.5 || Math.abs(hips[1] - (far + 0.72)) > 0.15) {
+                    throw new AssertionError("balancer did not reach the second tread: " + line(b));
+                }
+            } finally {
+                b.destroy();
+            }
+        }
+    }
+
+    @Test
+    void walkingTurnsWithTheStick() {
+        NmBody b = stand(0);
+        try {
+            run(b, 15, 0);
+            b.startWalking();
+            for (int i = 0; i < 20; i++) { b.walk(0, 1, 1.5); run(b, 1, 0); }
+            for (int i = 1; i <= 50; i++) {
+                b.walk(1, 0, 1.5);
+                run(b, 1, 0);
+                if (i % 10 == 0) System.out.printf("[walkturn] t=%d off %.0f deg  %s%n", i, facingDeg(b, 1, 0), line(b));
+            }
+            double off = facingDeg(b, 1, 0);
+            b.stopWalking();
+            if (b.fallen()) throw new AssertionError("fell turning while walking");
+            if (off > 30) throw new AssertionError("walk did not turn: " + Math.round(off) + " deg off");
         } finally {
             b.destroy();
         }

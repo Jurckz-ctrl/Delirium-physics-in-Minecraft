@@ -26,6 +26,7 @@ public interface NmLib extends Library {
     int nm_world_add_floor(Pointer w, float x, float y, float z, float half);
     int nm_world_set_walls(Pointer w, float[] boxes, int count);
     int nm_world_set_mesh(Pointer w, int id, float[] positions, int vertices, int[] triangles, int count, byte[] materials);
+    int nm_world_raycast(Pointer w, float[] from, float[] direction, float length, float[] distance, float[] normal);
     /** Moving boxes: 13 floats each (centre, quaternion x y z w, half size, velocity), set before each step. */
     int nm_world_set_boxes(Pointer w, float[] boxes, int count);
     int nm_world_set_box_kinds(Pointer w, int[] kinds, int count);
