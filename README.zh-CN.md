@@ -1,8 +1,34 @@
-# Delirium Physics in Minecraft
+<h1 align="center">Delirium Physics in Minecraft</h1>
+
+<p align="center"><b>把 GTA IV 的 Euphoria 物理搬进 Minecraft</b> · Forge 1.20.1 · <a href="README.md">English</a></p>
+
+<p align="center">
+  <img src="docs/media/hero.gif" width="560" alt="僵尸被推下墙，伸手抓住边缘挂住，然后落地">
+  <br>
+  <sub>被推下墙时，它会伸手抓住边缘挂住。全程没有一帧动画。</sub>
+</p>
 
 给 Minecraft 的人形生物加上主动布娃娃物理，由 [Delirium Physics](https://github.com/PVCPC/delirium-physics) 驱动。Delirium 是 GTA IV 里 Euphoria 角色物理的移植版。身体不靠动画，而是靠肌肉站着：推它、打它、用箭射它、炸它时，僵尸会自己保持平衡、踉跄、伸手撑、抓住边缘、摔倒，然后再爬起来。
 
-[English](README.md)
+<table>
+  <tr>
+    <td width="33%"><img src="docs/media/shotgun.gif" width="100%" alt="霰弹枪"><br><sub><b>霰弹枪</b>：所有弹丸合成一次冲击</sub></td>
+    <td width="33%"><img src="docs/media/rifle.gif" width="100%" alt="步枪"><br><sub><b>步枪</b>：按枪种使用 GTA IV 原版中弹反应</sub></td>
+    <td width="33%"><img src="docs/media/pistol.gif" width="100%" alt="手枪"><br><sub><b>手枪</b>：踉跄、硬撑、最后倒下</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub><b>TNT</b>：一群僵尸被炸向四面八方</sub></td>
+    <td width="33%"><img src="docs/media/golem.gif" width="100%" alt="铁傀儡"><br><sub><b>铁傀儡</b>：一拳把僵尸抡飞</sub></td>
+    <td width="33%"><img src="docs/media/shove.gif" width="100%" alt="推搡"><br><sub><b>推搡</b>：被推后迈步找回平衡</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/media/arrows.gif" width="100%" alt="射箭"><br><sub><b>射箭</b>：箭留在命中的位置</sub></td>
+    <td width="33%"><img src="docs/media/stairs.gif" width="100%" alt="楼梯"><br><sub><b>楼梯</b>：在楼梯口中箭，一路滚下去</sub></td>
+    <td width="33%"><img src="docs/media/fire.gif" width="100%" alt="火烧"><br><sub><b>火烧</b>：着火后挣扎、倒地</sub></td>
+  </tr>
+</table>
+
+<sub>枪械来自 <a href="https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero">TACZ</a>（可选）。均为游戏内实录，只做了剪辑和缩小。</sub>
 
 > [!IMPORTANT]
 > **需要你自己有一份 PC 版《侠盗猎车手 IV：完整版》**（Steam，1.2.0.59 版本）。Delirium 会从你的游戏里读取数值和角色数据。本模组不附带任何 GTA IV 的内容；你从自己的游戏里导出的文件只能在自己电脑上用，不要分享给别人。

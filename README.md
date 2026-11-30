@@ -1,11 +1,37 @@
-# Delirium Physics in Minecraft
+<h1 align="center">Delirium Physics in Minecraft</h1>
+
+<p align="center"><b>GTA IV's Euphoria physics for Minecraft's mobs</b> · Forge 1.20.1 · <a href="README.zh-CN.md">中文说明</a></p>
+
+<p align="center">
+  <img src="docs/media/hero.gif" width="560" alt="A zombie pushed off a wall grabs the edge, hangs on, then drops and lands">
+  <br>
+  <sub>Pushed off a wall, it reaches for the edge and hangs on. None of this is animated.</sub>
+</p>
 
 Active ragdolls for Minecraft's humanoid mobs, driven by [Delirium Physics](https://github.com/PVCPC/delirium-physics)
 (a port of the Euphoria character physics as it runs in GTA IV). The body isn't animated: its muscles keep it standing,
 so a zombie balances, stumbles, braces, grabs a ledge, falls and gets back up on its own when you push it, hit it,
 shoot it with an arrow or blow it up.
 
-[中文说明](README.zh-CN.md)
+<table>
+  <tr>
+    <td width="33%"><img src="docs/media/shotgun.gif" width="100%" alt="Shotgun"><br><sub><b>Shotgun</b>: every pellet lands as one blast</sub></td>
+    <td width="33%"><img src="docs/media/rifle.gif" width="100%" alt="Rifle"><br><sub><b>Rifle</b>: GTA IV's own reaction for the gun type</sub></td>
+    <td width="33%"><img src="docs/media/pistol.gif" width="100%" alt="Pistol"><br><sub><b>Pistol</b>: it staggers, fights to stay up, falls</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub><b>TNT</b>: a crowd thrown in every direction</sub></td>
+    <td width="33%"><img src="docs/media/golem.gif" width="100%" alt="Iron golem"><br><sub><b>Iron golem</b>: zombies launched by its swings</sub></td>
+    <td width="33%"><img src="docs/media/shove.gif" width="100%" alt="Shove"><br><sub><b>Shove</b>: it steps to catch its balance</sub></td>
+  </tr>
+  <tr>
+    <td width="33%"><img src="docs/media/arrows.gif" width="100%" alt="Arrows"><br><sub><b>Arrows</b>: they stay stuck where they hit</sub></td>
+    <td width="33%"><img src="docs/media/stairs.gif" width="100%" alt="Stairs"><br><sub><b>Stairs</b>: shot at the top, it tumbles down</sub></td>
+    <td width="33%"><img src="docs/media/fire.gif" width="100%" alt="Fire"><br><sub><b>Fire</b>: burning bodies flail and collapse</sub></td>
+  </tr>
+</table>
+
+<sub>Guns from <a href="https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero">TACZ</a> (optional). Recorded in game, cut and scaled down only.</sub>
 
 > [!IMPORTANT]
 > **You need your own copy of Grand Theft Auto IV: The Complete Edition for PC** (Steam, version 1.2.0.59). Delirium
