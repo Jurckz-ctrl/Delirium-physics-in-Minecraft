@@ -9,10 +9,11 @@
 
 > [!NOTE]
 > **本项目几乎 100% 由 AI 编写**（[Claude Code](https://claude.com/claude-code) 和 Codex）。作者本人不会编程，只负责提需求、进游戏测试和反馈问题。难免有粗糙的地方。
+> 会写代码的朋友非常欢迎来帮忙：修 bug、整理代码、加新功能，都欢迎直接提 PR。
 
 ## 当前进度
 
-早期实验版本（0.2.1）。仅支持 Fabric、Minecraft 1.20.1、Windows x64。
+早期实验版本（0.2.1）。支持 Minecraft 1.20.1 的 Fabric 和 Forge，仅限 Windows x64。
 
 已经能用的（通过了无头测试，游戏内的实际手感还在试）：
 
@@ -23,14 +24,15 @@
 - 假人、活僵尸、尸体之间按身体部位互相碰撞
 - 四肢渲染成可平滑弯曲的网格；手持物品和盔甲跟着物理身体走
 - 导出一次数值文件后，就可以不再依赖 GTA IV 本体运行（见 [docs/install.md](docs/install.md)）
+- 仅 Forge：装了 [永恒枪械工坊：零](https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero)（TACZ，可选）时，枪械命中会按枪种（手枪、冲锋枪、步枪、狙击枪）使用 GTA IV 原版的中弹反应；霰弹枪的弹丸合成一次冲击；爆头会打在头上；倒在地上的身体也能被打中
 
 还没做好 / 已知问题：
 
 - 目前只接管**僵尸**，其他人形生物需要单独调身体参数
 - 僵尸被打后经常用手捂脖子（GTA IV 的“捂伤口”反应），之后可能会减弱
-- 布娃娃交还给原版动画时，手臂会从垂下瞬间跳到僵尸的前伸姿势
 - 顶着布娃娃一直走，会像推土机一样推着它走
-- SDK 里已有但还没接进来的：摔倒时撑地、高处坠落、受惊缩身、扑倒、被载具撞（矿车、船）、霰弹枪命中、玩家自己被撞的反应
+- TACZ 的中弹反应只做了无头调参，也只用 TACZ 1.2.0 测过，游戏内手感还在试
+- SDK 里已有但还没接进来的：摔倒时撑地、高处坠落、受惊缩身、扑倒、被载具撞（矿车、船）、玩家自己被撞的反应
 - 有一个无头测试（`standingWoundedZombieCanStepAfterAHeadHit`）在用 release 配置编译的 SDK 跑整套测试时偶尔失败；dev 配置编译的版本能通过
 
 ## 游玩
@@ -48,5 +50,5 @@
 
 ## 许可证
 
-GPL-3.0-only，见 [LICENSE](LICENSE)。Delirium、Fabric、JNA 及相关游戏的说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+GPL-3.0-only，见 [LICENSE](LICENSE)。Delirium、Fabric、Forge、JNA 及相关游戏的说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 本项目与 Rockstar Games、Take-Two Interactive、NaturalMotion、Mojang、Microsoft 均无关联，也未获得其认可。

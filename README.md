@@ -15,10 +15,11 @@ shoot it with an arrow or blow it up.
 > [!NOTE]
 > **This project is almost 100% written by AI** ([Claude Code](https://claude.com/claude-code) and Codex). The author
 > doesn't program: they decide what it should do, test it in the game and report back. Expect rough edges.
+> If you can code, help is very welcome: pull requests for fixes, cleanups or new features are gladly accepted.
 
 ## Status
 
-Early and experimental (0.2.1). Fabric, Minecraft 1.20.1, Windows x64 only.
+Early and experimental (0.2.1). Minecraft 1.20.1 on Fabric or Forge, Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -29,15 +30,18 @@ What works (checked by headless tests; in-game feel still being tried out):
 - Bodies (dummies, living zombies, corpses) colliding with each other by body part
 - Limbs drawn as smooth bending meshes; held items and armour follow the physical body
 - Runs from a small numbers file once exported, so the GTA IV install can go (see [docs/install.md](docs/install.md))
+- Forge only: guns from [Timeless and Classics Zero](https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero)
+  (TACZ, optional) get GTA IV's own weapon reactions by gun type (pistol, SMG, rifle, sniper rifle), a shotgun's
+  pellets land as one blast, headshots hit the head, and a body lying on the ground can still be shot
 
 Not yet / known issues:
 
 - Only **zombies** are taken over for now; other humanoids need their own body tuning
 - A hit zombie often clutches its neck (GTA IV's reach-for-wound reaction): may be toned down
-- Arms snap from hanging to the zombie's forward pose when a body hands back to vanilla animation
 - Walking into a ragdoll pushes it like a bulldozer
+- The TACZ reactions are tuned headlessly and with TACZ 1.2.0 only; in-game feel still being tried out
 - Ready in the SDK but not wired up yet: catching yourself on a fall, high falls, flinching, tackles, vehicle hits
-  (minecarts, boats), shotgun hits, the player's own bump reaction
+  (minecarts, boats), the player's own bump reaction
 - One headless test (`standingWoundedZombieCanStepAfterAHeadHit`) sometimes fails in the full suite with a
   release-profile SDK build; the dev-profile build passes
 
@@ -61,5 +65,5 @@ In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength
 
 ## Licence
 
-GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
+GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, Forge, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
 Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, NaturalMotion, Mojang or Microsoft.

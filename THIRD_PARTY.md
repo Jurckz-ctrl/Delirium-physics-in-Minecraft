@@ -17,9 +17,11 @@ The `delirium_physics.dll` in this mod's releases is Delirium **0.9.3 with one p
 https://github.com/SpringBridgee/delirium-physics. Delirium is a reverse-engineered port of NaturalMotion's Euphoria as
 it runs in GTA IV; see its own README.
 
-## Fabric and JNA
+## Fabric, Forge and JNA
 
 - **Fabric Loader** and **Fabric API** (https://fabricmc.net), Apache License 2.0
+- **Minecraft Forge** (https://minecraftforge.net), LGPL 2.1, for the Forge build (`active-ragdoll-forge-<version>.jar`)
+- **Timeless and Classics Zero** (TACZ) is optional and reached at run time only: nothing of it comes with this mod
 - **JNA** (https://github.com/java-native-access/jna), Apache License 2.0 / LGPL 2.1; the copy that comes with
   Minecraft is used
 
