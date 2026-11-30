@@ -1,37 +1,75 @@
 <h1 align="center">Delirium Physics in Minecraft</h1>
 
-<p align="center"><b>GTA IV's Euphoria physics for Minecraft's mobs</b> · Forge 1.20.1 · <a href="README.zh-CN.md">中文说明</a></p>
+<p align="center">
+  <b>GTA IV's Euphoria physics for Minecraft's mobs.</b><br>
+  <sub>Bodies driven by muscles, not animations: they balance, stagger, grab ledges and fall on their own.</sub>
+</p>
 
 <p align="center">
-  <img src="docs/media/hero.gif" width="560" alt="A zombie pushed off a wall grabs the edge, hangs on, then drops and lands">
-  <br>
-  <sub>Pushed off a wall, it reaches for the edge and hangs on. None of this is animated.</sub>
+  <a href="https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/releases/latest"><img src="https://img.shields.io/github/v/release/SpringBridgee/Delirium-physics-in-Minecraft?label=release&color=2ea44f" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Minecraft-1.20.1-62b47a" alt="Minecraft 1.20.1">
+  <img src="https://img.shields.io/badge/Forge-47.2%2B-e04e14" alt="Forge 47.2+">
+  <img src="https://img.shields.io/badge/Windows-x64-0078d4" alt="Windows x64">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/SpringBridgee/Delirium-physics-in-Minecraft?color=blue" alt="License"></a>
 </p>
+
+<p align="center">
+  <a href="https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/releases/latest"><b>Download</b></a>
+  &nbsp;·&nbsp; <a href="docs/install.md"><b>Install guide</b></a>
+  &nbsp;·&nbsp; <a href="#status">What works</a>
+  &nbsp;·&nbsp; <a href="README.zh-CN.md">中文说明</a>
+</p>
+
+<p align="center">
+  <img src="docs/media/hero.gif" width="640" alt="A zombie pushed off a wall grabs the edge, hangs on, then drops and lands">
+  <br>
+  <sub>Pushed off a wall, it reaches for the edge, hangs on, lets go. Not one frame of it is animated.</sub>
+</p>
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/arrows.gif" width="100%" alt="A zombie hit by arrows staggers and fights to stay up">
+      <br><b>Hit where it hurts</b>
+      <br><sub>Each arrow pushes the part it strikes. It staggers, fights to stay up, and the arrows stay in.</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/stairs.gif" width="100%" alt="A zombie shot at the top of the stairs tumbles down them">
+      <br><b>Down the stairs</b>
+      <br><sub>Shot at the top, it loses its footing and tumbles down every step.</sub>
+    </td>
+  </tr>
+</table>
+
+<h3 align="center">Guns</h3>
+
+<p align="center"><sub>With <a href="https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero">TACZ</a> (optional add-on): GTA IV's own reaction for each gun type, headshots on the head, and a body on the ground can still be hit.</sub></p>
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/shotgun.gif" width="100%" alt="Shotgun"><br><sub><b>Shotgun</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/rifle.gif" width="100%" alt="Rifle"><br><sub><b>Rifle</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/pistol.gif" width="100%" alt="Pistol"><br><sub><b>Pistol</b></sub></td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td width="25%" align="center"><img src="docs/media/shove.gif" width="100%" alt="Shove"><br><sub>Shove</sub></td>
+    <td width="25%" align="center"><img src="docs/media/fire.gif" width="100%" alt="Fire"><br><sub>Fire</sub></td>
+    <td width="25%" align="center"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub>TNT</sub></td>
+    <td width="25%" align="center"><img src="docs/media/golem.gif" width="100%" alt="Iron golem"><br><sub>Iron golem</sub></td>
+  </tr>
+</table>
+
+<p align="center"><sub>All clips recorded in game; only cut and scaled down.</sub></p>
+
+---
 
 Active ragdolls for Minecraft's humanoid mobs, driven by [Delirium Physics](https://github.com/PVCPC/delirium-physics)
 (a port of the Euphoria character physics as it runs in GTA IV). The body isn't animated: its muscles keep it standing,
 so a zombie balances, stumbles, braces, grabs a ledge, falls and gets back up on its own when you push it, hit it,
 shoot it with an arrow or blow it up.
-
-<table>
-  <tr>
-    <td width="33%"><img src="docs/media/shotgun.gif" width="100%" alt="Shotgun"><br><sub><b>Shotgun</b>: every pellet lands as one blast</sub></td>
-    <td width="33%"><img src="docs/media/rifle.gif" width="100%" alt="Rifle"><br><sub><b>Rifle</b>: GTA IV's own reaction for the gun type</sub></td>
-    <td width="33%"><img src="docs/media/pistol.gif" width="100%" alt="Pistol"><br><sub><b>Pistol</b>: it staggers, fights to stay up, falls</sub></td>
-  </tr>
-  <tr>
-    <td width="33%"><img src="docs/media/tnt.gif" width="100%" alt="TNT"><br><sub><b>TNT</b>: a crowd thrown in every direction</sub></td>
-    <td width="33%"><img src="docs/media/golem.gif" width="100%" alt="Iron golem"><br><sub><b>Iron golem</b>: zombies launched by its swings</sub></td>
-    <td width="33%"><img src="docs/media/shove.gif" width="100%" alt="Shove"><br><sub><b>Shove</b>: it steps to catch its balance</sub></td>
-  </tr>
-  <tr>
-    <td width="33%"><img src="docs/media/arrows.gif" width="100%" alt="Arrows"><br><sub><b>Arrows</b>: they stay stuck where they hit</sub></td>
-    <td width="33%"><img src="docs/media/stairs.gif" width="100%" alt="Stairs"><br><sub><b>Stairs</b>: shot at the top, it tumbles down</sub></td>
-    <td width="33%"><img src="docs/media/fire.gif" width="100%" alt="Fire"><br><sub><b>Fire</b>: burning bodies flail and collapse</sub></td>
-  </tr>
-</table>
-
-<sub>Guns from <a href="https://www.curseforge.com/minecraft/mc-mods/timeless-and-classics-zero">TACZ</a> (optional). Recorded in game, cut and scaled down only.</sub>
 
 > [!IMPORTANT]
 > **You need your own copy of Grand Theft Auto IV: The Complete Edition for PC** (Steam, version 1.2.0.59). Delirium
