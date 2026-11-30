@@ -1,0 +1,118 @@
+package dev.ragdoll.forge.net;
+
+import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.physics.Skeleton;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.fml.DistExecutor;
+import net.minecraftforge.network.NetworkDirection;
+import net.minecraftforge.network.NetworkEvent;
+import net.minecraftforge.network.NetworkRegistry;
+import net.minecraftforge.network.PacketDistributor;
+import net.minecraftforge.network.simple.SimpleChannel;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Supplier;
+
+/** The three server-to-client messages: a body's pose, "draw it with vanilla again", stuck arrows. */
+public final class Net {
+    private Net() {}
+
+    private static final String VERSION = "1";
+    // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
+    public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
+            new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
+            v -> v.equals(VERSION) || v.equals(NetworkRegistry.ABSENT.version()) || v.equals(NetworkRegistry.ACCEPTVANILLA),
+            v -> v.equals(VERSION) || v.equals(NetworkRegistry.ABSENT.version()) || v.equals(NetworkRegistry.ACCEPTVANILLA));
+
+    private static boolean registered;
+
+    public static void register() {
+        if (registered) return;
+        registered = true;
+        int id = 0;
+        CHANNEL.registerMessage(id++, State.class, State::write, State::read, State::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, Drop.class, Drop::write, Drop::read, Drop::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, Wounds.class, Wounds::write, Wounds::read, Wounds::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+    }
+
+    public static void toTracking(Entity e, Object msg) {
+        CHANNEL.send(PacketDistributor.TRACKING_ENTITY.with(() -> e), msg);
+    }
+
+    public static void toPlayer(ServerPlayer p, Object msg) {
+        CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), msg);
+    }
+
+    /** Render state: 7 numbers per drawn box (position as doubles, rotation as floats). */
+    public record State(int id, double[] state) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            for (int i = 0; i < Skeleton.PARTS * 7; i++) {
+                if (i % 7 < 3) buf.writeDouble(state[i]);
+                else buf.writeFloat((float) state[i]);
+            }
+        }
+
+        static State read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            double[] s = new double[Skeleton.PARTS * 7];
+            for (int i = 0; i < s.length; i++) s[i] = i % 7 < 3 ? buf.readDouble() : buf.readFloat();
+            return new State(id, s);
+        }
+
+        static void handle(State msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    public record Drop(int id) {
+        void write(FriendlyByteBuf buf) { buf.writeVarInt(id); }
+
+        static Drop read(FriendlyByteBuf buf) { return new Drop(buf.readVarInt()); }
+
+        static void handle(Drop msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.drop(msg.id)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /** Arrows stuck in an entity: part, point (model px), direction (model space). */
+    public record Wounds(int id, List<float[]> arrows) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeVarInt(arrows.size());
+            for (float[] a : arrows) {
+                buf.writeByte((int) a[0]);
+                for (int k = 1; k < 7; k++) buf.writeFloat(a[k]);
+            }
+        }
+
+        static Wounds read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            int n = buf.readVarInt();
+            List<float[]> arrows = new ArrayList<>();
+            for (int i = 0; i < n; i++) {
+                float[] a = new float[7];
+                a[0] = buf.readByte();
+                for (int k = 1; k < 7; k++) a[k] = buf.readFloat();
+                arrows.add(a);
+            }
+            return new Wounds(id, arrows);
+        }
+
+        static void handle(Wounds msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.wounds(msg.id, msg.arrows)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+}

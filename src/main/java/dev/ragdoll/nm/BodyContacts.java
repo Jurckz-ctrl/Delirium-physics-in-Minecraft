@@ -1,8 +1,8 @@
 package dev.ragdoll.nm;
 
-import net.minecraft.util.math.Box;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.util.math.Vec3d;
+import dev.ragdoll.pose.Bounds;
+import dev.ragdoll.pose.M;
+import dev.ragdoll.pose.V3;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -36,15 +36,15 @@ public final class BodyContacts {
 
     private static final class Snapshot {
         final NmBody body;
-        final Vec3d hips;
-        final Box bounds;
+        final V3 hips;
+        final Bounds bounds;
         private Part[] parts;
 
         Snapshot(NmBody body) {
             this.body = body;
             hips = vector(body.hipsMc());
-            Vec3d travel = vector(body.motionMc()).multiply(NmBody.DT);
-            bounds = new Box(hips, hips).expand(1.35).stretch(travel);
+            V3 travel = vector(body.motionMc()).multiply(NmBody.DT);
+            bounds = new Bounds(hips, hips).expand(1.35).stretch(travel);
         }
 
         Part[] parts() {
@@ -55,11 +55,11 @@ public final class BodyContacts {
 
     static final class Part {
         final int index;
-        final Vec3d center, axis, linear, angular;
+        final V3 center, axis, linear, angular;
         final NmSystem.PartShape shape;
-        final Box bounds;
+        final Bounds bounds;
 
-        Part(int index, Vec3d center, Vec3d axis, Vec3d linear, Vec3d angular, NmSystem.PartShape shape) {
+        Part(int index, V3 center, V3 axis, V3 linear, V3 angular, NmSystem.PartShape shape) {
             this.index = index;
             this.center = center;
             this.axis = axis;
@@ -67,26 +67,26 @@ public final class BodyContacts {
             this.linear = linear;
             this.angular = angular;
             double reach = Math.min(0.2, axis.length() * angular.length() * NmBody.DT);
-            bounds = new Box(center.subtract(axis), center.add(axis)).expand(shape.radius() + SLOP + reach)
+            bounds = new Bounds(center.subtract(axis), center.add(axis)).expand(shape.radius() + SLOP + reach)
                     .stretch(linear.multiply(NmBody.DT));
         }
 
-        Vec3d velocityAt(Vec3d point) {
+        V3 velocityAt(V3 point) {
             return linear.add(angular.crossProduct(point.subtract(center)));
         }
 
-        double inverseEffectiveMass(Vec3d point, Vec3d direction, double inverseBodyMass) {
+        double inverseEffectiveMass(V3 point, V3 direction, double inverseBodyMass) {
             double torque = point.subtract(center).crossProduct(direction).lengthSquared();
             double local = shape.inverseMass() + torque * shape.inverseInertia();
-            return MathHelper.lerp(LOCAL_IMPULSE_SHARE, inverseBodyMass, local);
+            return M.lerp(inverseBodyMass, local, LOCAL_IMPULSE_SHARE);
         }
     }
 
-    private record Contact(Part a, Part b, Vec3d pointA, Vec3d pointB, Vec3d impulse) {}
+    private record Contact(Part a, Part b, V3 pointA, V3 pointB, V3 impulse) {}
 
     private static void resolvePair(Snapshot a, Snapshot b) {
         Part[] partsA = a.parts(), partsB = b.parts();
-        Vec3d separation = a.hips.subtract(b.hips);
+        V3 separation = a.hips.subtract(b.hips);
         double inverseMassA = a.body.inverseContactMass(), inverseMassB = b.body.inverseContactMass();
         List<Contact> contacts = new ArrayList<>();
         for (Part left : partsA) {
@@ -111,33 +111,33 @@ public final class BodyContacts {
         }
     }
 
-    private static Contact contact(Part a, Part b, Vec3d separation, double inverseMassA, double inverseMassB) {
+    private static Contact contact(Part a, Part b, V3 separation, double inverseMassA, double inverseMassB) {
         Closest closest = closestSegments(a.center.subtract(a.axis), a.axis.multiply(2),
                 b.center.subtract(b.axis), b.axis.multiply(2));
-        Vec3d difference = closest.a.subtract(closest.b);
+        V3 difference = closest.a.subtract(closest.b);
         double distance = difference.length();
-        Vec3d normal = distance > 1e-6 ? difference.multiply(1 / distance) : a.center.subtract(b.center).normalize();
+        V3 normal = distance > 1e-6 ? difference.multiply(1 / distance) : a.center.subtract(b.center).normalize();
         if (normal.lengthSquared() < 1e-6) normal = separation.normalize();
-        if (normal.lengthSquared() < 1e-6) normal = new Vec3d(1, 0, 0);
+        if (normal.lengthSquared() < 1e-6) normal = new V3(1, 0, 0);
 
-        Vec3d pointA = closest.a.subtract(normal.multiply(a.shape.radius()));
-        Vec3d pointB = closest.b.add(normal.multiply(b.shape.radius()));
-        Vec3d relative = a.velocityAt(pointA).subtract(b.velocityAt(pointB));
+        V3 pointA = closest.a.subtract(normal.multiply(a.shape.radius()));
+        V3 pointB = closest.b.add(normal.multiply(b.shape.radius()));
+        V3 relative = a.velocityAt(pointA).subtract(b.velocityAt(pointB));
         double approach = relative.dotProduct(normal);
         double depth = a.shape.radius() + b.shape.radius() - distance;
         // A separated pair can close its gap during this tick. Correct the predicted overlap,
         // or let an already overlapping pair separate with a small, capped bias.
         double targetSpeed = depth < 0 ? depth / NmBody.DT
-                : MathHelper.clamp((depth - SLOP) * 0.32 / NmBody.DT, 0, 1.5);
+                : M.clamp((depth - SLOP) * 0.32 / NmBody.DT, 0, 1.5);
         double correction = targetSpeed - approach;
         if (correction <= 0.04) return null;
         double effectiveMass = a.inverseEffectiveMass(pointA, normal, inverseMassA)
                 + b.inverseEffectiveMass(pointB, normal, inverseMassB);
         double limit = MAX_PART_SPEED_CHANGE / (LOCAL_IMPULSE_SHARE * Math.max(a.shape.inverseMass(), b.shape.inverseMass()));
         double magnitude = Math.min(limit, correction / effectiveMass);
-        Vec3d impulse = normal.multiply(magnitude);
+        V3 impulse = normal.multiply(magnitude);
 
-        Vec3d tangent = relative.subtract(normal.multiply(approach));
+        V3 tangent = relative.subtract(normal.multiply(approach));
         double slip = tangent.length();
         if (slip > 0.04) {
             tangent = tangent.multiply(1 / slip);
@@ -148,12 +148,12 @@ public final class BodyContacts {
         return new Contact(a, b, pointA, pointB, impulse);
     }
 
-    private record Closest(Vec3d a, Vec3d b) {}
+    private record Closest(V3 a, V3 b) {}
 
     /** Closest points on two finite segments, including zero-length capsules such as the feet. */
-    private static Closest closestSegments(Vec3d startA, Vec3d deltaA, Vec3d startB, Vec3d deltaB) {
+    private static Closest closestSegments(V3 startA, V3 deltaA, V3 startB, V3 deltaB) {
         double lengthA = deltaA.lengthSquared(), lengthB = deltaB.lengthSquared();
-        Vec3d diff = startA.subtract(startB);
+        V3 diff = startA.subtract(startB);
         double offsetB = deltaB.dotProduct(diff);
         double s = 0, t = 0;
         if (lengthA > 1e-10) {
@@ -161,21 +161,21 @@ public final class BodyContacts {
             if (lengthB > 1e-10) {
                 double cross = deltaA.dotProduct(deltaB);
                 double denominator = lengthA * lengthB - cross * cross;
-                if (denominator > 1e-10) s = MathHelper.clamp((cross * offsetB - offsetA * lengthB) / denominator, 0, 1);
+                if (denominator > 1e-10) s = M.clamp((cross * offsetB - offsetA * lengthB) / denominator, 0, 1);
                 t = (cross * s + offsetB) / lengthB;
                 if (t < 0 || t > 1) {
-                    t = MathHelper.clamp(t, 0, 1);
-                    s = MathHelper.clamp((cross * t - offsetA) / lengthA, 0, 1);
+                    t = M.clamp(t, 0, 1);
+                    s = M.clamp((cross * t - offsetA) / lengthA, 0, 1);
                 }
             } else {
-                s = MathHelper.clamp(-offsetA / lengthA, 0, 1);
+                s = M.clamp(-offsetA / lengthA, 0, 1);
             }
         } else if (lengthB > 1e-10) {
-            t = MathHelper.clamp(offsetB / lengthB, 0, 1);
+            t = M.clamp(offsetB / lengthB, 0, 1);
         }
         return new Closest(startA.add(deltaA.multiply(s)), startB.add(deltaB.multiply(t)));
     }
 
-    private static Vec3d vector(double[] v) { return new Vec3d(v[0], v[1], v[2]); }
+    private static V3 vector(double[] v) { return new V3(v[0], v[1], v[2]); }
 }
 

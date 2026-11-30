@@ -1,0 +1,256 @@
+package dev.ragdoll.forge.entity;
+
+import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.body.BodyIO;
+import dev.ragdoll.forge.body.BodyManager;
+import dev.ragdoll.forge.body.Wounds;
+import dev.ragdoll.forge.compat.Tacz;
+import dev.ragdoll.forge.mixin.ArrowAccessor;
+import dev.ragdoll.nm.NmBody;
+import dev.ragdoll.nm.NmSystem;
+import dev.ragdoll.physics.Skeleton;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientGamePacketListener;
+import net.minecraft.network.syncher.EntityDataAccessor;
+import net.minecraft.network.syncher.EntityDataSerializers;
+import net.minecraft.network.syncher.SynchedEntityData;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.network.NetworkHooks;
+import org.joml.Quaternionf;
+
+import java.util.EnumMap;
+import java.util.Map;
+
+/**
+ * A Delirium body without a mob brain: a corpse (a host that died) or a test dummy (/ragdoll)
+ * that stands, staggers when hit or shoved, falls, and gets back up with the get-up clip.
+ */
+public class RagdollEntity extends Entity implements PoseSource {
+    public static final int CORPSE_LIFETIME = 20 * 60;
+    public static final int STATE_FLOATS = Skeleton.PARTS * 7;
+
+    private static final EntityDataAccessor<Boolean> LEFT_HANDED =
+            SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final Map<EquipmentSlot, EntityDataAccessor<ItemStack>> EQUIPMENT = new EnumMap<>(EquipmentSlot.class);
+
+    static {
+        for (EquipmentSlot slot : EquipmentSlot.values()) {
+            EQUIPMENT.put(slot, SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.ITEM_STACK));
+        }
+    }
+
+    // ---- server ----
+    private NmBody body;
+    private boolean dead;
+    private int terrainTimer;
+    private double[] lastState;
+
+    // ---- client ----
+    private final double[] netState = new double[STATE_FLOATS];
+    private final double[] curState = new double[STATE_FLOATS];
+    private final double[] prevState = new double[STATE_FLOATS];
+    private boolean hasState;
+
+    public RagdollEntity(EntityType<? extends RagdollEntity> type, Level level) {
+        super(type, level);
+        this.noPhysics = true;
+    }
+
+    /** A standing test dummy; false when Delirium isn't available. */
+    public boolean initDummy(double x, double y, double z, float yaw) {
+        NmSystem nm = BodyManager.nm();
+        if (nm == null) return false;
+        double[] feet = {x, y, z};
+        NmBody dummy = NmBody.takeOver(nm, feet, yaw, 0, 0, 0, new double[]{0, 0, 0}, BodyIO.collectTerrain(level(), feet));
+        dummy.shove(null, new double[]{0, 0, 0}, null);   // stand: the balance task
+        initFromBody(dummy, false);
+        return true;
+    }
+
+    /** Takes over the body of a host that just died. */
+    public void initFromBody(NmBody b, boolean isDead) {
+        body = b;
+        dead = isDead;
+        lastState = b.renderState();
+        double[] h = b.hipsMc();
+        setPos(h[0], h[1], h[2]);
+        setBoundingBox(BodyIO.bounds(lastState));
+    }
+
+    public NmBody physicsBody() { return body; }
+
+    public boolean isCorpse() { return dead; }
+
+    /** Called after vanilla drops and clears the slots that produced item entities. */
+    public void captureEquipment(LivingEntity host) {
+        entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
+        for (var entry : EQUIPMENT.entrySet()) {
+            ItemStack stack = host.getItemBySlot(entry.getKey());
+            if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) {
+                entityData.set(entry.getValue(), stack.copy());
+            }
+        }
+    }
+
+    public ItemStack equipment(EquipmentSlot slot) { return entityData.get(EQUIPMENT.get(slot)); }
+
+    public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
+
+    @Override
+    protected void defineSynchedData() {
+        entityData.define(LEFT_HANDED, false);
+        for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
+    }
+
+    @Override protected void readAdditionalSaveData(CompoundTag tag) {}
+    @Override protected void addAdditionalSaveData(CompoundTag tag) {}
+    @Override public boolean shouldBeSaved() { return false; }
+    @Override public Packet<ClientGamePacketListener> getAddEntityPacket() { return NetworkHooks.getEntitySpawningPacket(this); }
+    @Override public boolean isPickable() { return !this.isRemoved(); }
+    @Override public boolean canBeHitByProjectile() { return false; }
+    @Override public boolean isPushable() { return false; }
+    @Override public boolean canBeCollidedWith() { return false; }
+
+    @Override
+    public void remove(RemovalReason reason) {
+        super.remove(reason);
+        if (body != null && !level().isClientSide) {
+            body.destroy();
+            body = null;
+        }
+    }
+
+    @Override
+    public void tick() {
+        super.tick();
+        if (level().isClientSide) {
+            clientTick();
+            return;
+        }
+        if (body == null || (dead && this.tickCount > CORPSE_LIFETIME)) discard();
+    }
+
+    /** Stepped alongside the live hosts, after resolving all their pairs. */
+    public void tickPhysics(ServerLevel level) {
+        if (isRemoved() || body == null) return;
+        try {
+            handleArrows();
+            BodyManager.catchBullets(level, this, lastState);
+            boolean refreshMesh = terrainTimer-- <= 0;
+            BodyIO.refreshTerrain(level, body, refreshMesh);
+            if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
+            body.setMovers(BodyManager.playerBoxes(level, getBoundingBox().inflate(1.5)));
+            body.tick();
+            if (!body.finite()) { discard(); return; }
+            if (!dead) {
+                if (body.shouldGetUp(1.0f)) body.startGetUp();
+                if (body.getUpDone()) body.finishGetUpAndBalance();
+            }
+            lastState = body.renderState();
+            double[] h = body.hipsMc();
+            setPos(h[0], h[1], h[2]);
+            setBoundingBox(BodyIO.bounds(lastState));
+            BodyIO.sendState(this, lastState);
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Ragdoll {} failed, removing it", getId(), e);
+            discard();
+        }
+    }
+
+    private void handleArrows() {
+        AABB area = getBoundingBox().inflate(4.0);
+        for (AbstractArrow arrow : level().getEntitiesOfClass(AbstractArrow.class, area, Entity::isAlive)) {
+            if (((ArrowAccessor) arrow).activeragdoll$isInGround()) continue;
+            Vec3 v = arrow.getDeltaMovement();
+            if (v.lengthSqr() < 0.01) continue;
+            // the arrow's path this tick against the drawn body boxes
+            if (Wounds.entry(lastState, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()},
+                    new double[]{v.x, v.y, v.z}, v.length() + 0.3) == null) continue;
+            body.cancelGetUp();
+            BodyManager.projectileHit(this, body, arrow, dead ? 0 : 150);
+            level().playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ARROW_HIT, SoundSource.NEUTRAL, 1.0f, 1.1f);
+            arrow.discard();
+        }
+    }
+
+    @Override
+    public boolean hurt(DamageSource source, float amount) {
+        if (level().isClientSide || body == null || isInvulnerableTo(source)) return false;
+        if (source.getDirectEntity() instanceof AbstractArrow) return false; // handleArrows
+        if (!Tacz.isBullet(source.getDirectEntity())) body.cancelGetUp();   // bullets: with this tick's others
+        BodyManager.applyHit(this, body, source, amount, dead ? 0 : 180);
+        return true;
+    }
+
+    /** Debug shove; returns true if applied. */
+    public boolean shove(double[] impulse, double[] lookAt) {
+        if (body == null || body.phase == NmBody.Phase.GETUP) return false;
+        body.shove(null, impulse, lookAt);
+        return true;
+    }
+
+    @Override
+    public void setDeltaMovement(Vec3 velocity) {
+        super.setDeltaMovement(Vec3.ZERO);
+    }
+
+    @Override
+    public void startSeenByPlayer(ServerPlayer player) {
+        super.startSeenByPlayer(player);
+        if (lastState != null) BodyIO.sendState(getId(), lastState, player);
+    }
+
+    // ------------------------------------------------------------------ client side
+
+    public void receiveState(double[] state) {
+        System.arraycopy(state, 0, netState, 0, STATE_FLOATS);
+        if (!hasState) {
+            System.arraycopy(state, 0, curState, 0, STATE_FLOATS);
+            System.arraycopy(state, 0, prevState, 0, STATE_FLOATS);
+            hasState = true;
+            setBoundingBox(BodyIO.bounds(curState));
+        }
+    }
+
+    private void clientTick() {
+        if (!hasState) return;
+        System.arraycopy(curState, 0, prevState, 0, STATE_FLOATS);
+        System.arraycopy(netState, 0, curState, 0, STATE_FLOATS);
+        setBoundingBox(BodyIO.bounds(curState));
+    }
+
+    public boolean hasState() {
+        return hasState;
+    }
+
+    @Override
+    public void lerpPart(int part, float tickDelta, double[] tOut, Quaternionf qOut) {
+        int o = part * 7;
+        for (int i = 0; i < 3; i++) tOut[i] = prevState[o + i] + (curState[o + i] - prevState[o + i]) * tickDelta;
+        Quaternionf a = new Quaternionf((float) prevState[o + 3], (float) prevState[o + 4], (float) prevState[o + 5], (float) prevState[o + 6]);
+        Quaternionf b = new Quaternionf((float) curState[o + 3], (float) curState[o + 4], (float) curState[o + 5], (float) curState[o + 6]);
+        a.slerp(b, tickDelta, qOut);
+    }
+
+    @Override
+    public boolean shouldRenderAtSqrDistance(double distance) {
+        return distance < 64 * 64 * getViewScale();
+    }
+}

@@ -633,4 +633,66 @@ class NmBodyTest {
         run(b, 80, 10);
         b.destroy();
     }
+
+    /** Hips travel and whether it went down, `ticks` after a gun hit applied by `hit`. */
+    private static double[] afterGunHit(String name, java.util.function.Consumer<NmBody> hit, int ticks) {
+        NmBody b = stand(90);   // facing -x, shot from the front (-x side)
+        try {
+            run(b, 30, 0);
+            double[] start = b.hipsMc();
+            hit.accept(b);
+            boolean wentDown = false;
+            for (int i = 0; i < ticks; i++) {
+                b.tick();
+                if (!b.finite()) throw new AssertionError(name + ": NaN");
+                wentDown |= b.fallen() || b.headMc()[1] - b.hipsMc()[1] < 0.40;
+                if (i % 20 == 0) System.out.println("[" + name + "] " + line(b));
+            }
+            double[] end = b.hipsMc();
+            double travel = Math.hypot(end[0] - start[0], end[2] - start[2]);
+            System.out.printf("[%s] travel %.2f m, went down %s, last hit %s%n", name, travel, wentDown, Arrays.toString(b.lastHit));
+            return new double[]{travel, wentDown ? 1 : 0};
+        } finally {
+            b.destroy();
+        }
+    }
+
+    @Test
+    void gunHitsReactByWeapon() {
+        double[] pistol = afterGunHit("pistol", b -> {
+            double[] c = b.chestMc();
+            int part = b.gunShot(new double[]{c[0] - 10, c[1], c[2]}, new double[]{1, 0, 0}, 180, 30, "PISTOL_WEAPON", 400, true);
+            System.out.println("[pistol] struck NM part " + part);
+        }, 80);
+        double[] rifle = afterGunHit("rifle", b -> {
+            double[] c = b.chestMc();
+            b.gunShot(new double[]{c[0] - 10, c[1], c[2]}, new double[]{1, 0, 0}, 160, 40, "POWERFUL_WEAPON", 600, true);
+        }, 80);
+        double[] head = afterGunHit("headshot", b -> {
+            double[] h = b.headMc();
+            int part = b.gunShot(new double[]{h[0] - 10, h[1], h[2]}, new double[]{1, 0, 0}, 160, 30, "POWERFUL_WEAPON", 500, true);
+            System.out.println("[headshot] struck NM part " + part + " (head " + NmBody.HEAD_PART + ")");
+            if (part != NmBody.HEAD_PART) throw new AssertionError("a ray at the head struck part " + part);
+        }, 80);
+        double[] shotgun = afterGunHit("shotgun", b -> {
+            double[] c = b.chestMc();
+            List<double[]> pellets = new ArrayList<>();
+            java.util.Random r = new java.util.Random(7);
+            for (int i = 0; i < 8; i++) {
+                pellets.add(new double[]{c[0] - 4, c[1] + (r.nextDouble() - 0.5) * 0.5, c[2] + (r.nextDouble() - 0.5) * 0.5, 1, 0, 0});
+            }
+            System.out.println("[shotgun] pellets struck " + b.gunShotgun(pellets, 120, 0, "POWERFUL_WEAPON", 60, true));
+        }, 100);
+        double[] corpse = afterGunHit("corpse", b -> {
+            b.die();
+            double[] c = b.chestMc();
+            b.gunShot(new double[]{c[0] - 10, c[1], c[2]}, new double[]{1, 0, 0}, 0, 40, "POWERFUL_WEAPON", 600, false);
+        }, 60);
+        if (pistol[1] > 0) throw new AssertionError("a healthy body went down from one pistol round");
+        if (shotgun[1] == 0) throw new AssertionError("a close shotgun blast to the chest did not knock it down");
+        for (double[] r : new double[][]{pistol, rifle, head, shotgun, corpse}) {
+            if (r[0] > 4) throw new AssertionError("a gun hit threw the body " + r[0] + " m");
+        }
+        if (corpse[0] < 0.05) throw new AssertionError("a shot corpse did not move");
+    }
 }

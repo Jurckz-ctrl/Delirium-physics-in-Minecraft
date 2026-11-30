@@ -445,7 +445,7 @@ public final class BodyManager {
         if (!lowStep && b.finishStepSupport()) {
             h.lowStepUntil = 0;
             if (bodyContact) b.startWalking();
-            else b.resumeFromStairs(movement);
+            else b.resumeFromStairs(HostEnvironment.v3(movement));
         }
         Vec3d walkingDirection = Vec3d.ZERO;
         if (lowStep) {
@@ -590,7 +590,7 @@ public final class BodyManager {
         }
         if (mob.isOnGround() && (mob.age < h.lowStepUntil
                 || h.body.usingStepSupport() && movement.horizontalLengthSquared() > 0.0001
-                    && !h.body.stairFeetPlanted(mob.getPos()))) return true;
+                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.getPos())))) return true;
         var move = mob.getMoveControl();
         HostEnvironment.Step step = HostEnvironment.stepAhead(world, mob, move.getTargetX(), move.getTargetZ());
         return step == HostEnvironment.Step.UP || step == HostEnvironment.Step.DOWN;
@@ -602,7 +602,7 @@ public final class BodyManager {
         Vec3d forward = movement.multiply(1, 0, 1);
         Vec3d direction = forward.lengthSquared() > 0.0004 ? forward.normalize()
                 : mob.getRotationVector().multiply(1, 0, 1).normalize();
-        h.body.stepSupport(feet, direction, forward.horizontalLength(), mob.bodyYaw,
+        h.body.stepSupport(HostEnvironment.v3(feet), HostEnvironment.v3(direction), forward.horizontalLength(), mob.bodyYaw,
                 (x, z) -> HostEnvironment.treadHeight(world, mob, x, z));
         h.walking = true;
         h.guided = false;

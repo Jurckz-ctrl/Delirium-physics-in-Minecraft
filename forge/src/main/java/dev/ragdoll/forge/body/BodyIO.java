@@ -1,0 +1,80 @@
+package dev.ragdoll.forge.body;
+
+import dev.ragdoll.forge.net.Net;
+import dev.ragdoll.nm.NmBody;
+import dev.ragdoll.physics.Skeleton;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.shapes.VoxelShape;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Shared helpers: block collision around a body, network sync of the render boxes. */
+public final class BodyIO {
+    private BodyIO() {}
+
+    /** Solid block boxes around a point (the static level the NM body collides with). */
+    public static List<double[]> collectTerrain(Level level, double[] center) {
+        return collectTerrain(level, terrainAround(center));
+    }
+
+    /** Refresh every tick while falling fast, including after a living body becomes a corpse. */
+    public static void refreshTerrain(Level level, NmBody body, boolean refreshMesh) {
+        double[] motion = body.motionMc();
+        boolean falling = body.needsFallTerrain(motion[1]);
+        if (!refreshMesh && !falling) return;
+        AABB query = terrainAround(body.hipsMc());
+        if (falling) {
+            query = query.expandTowards(Mth.clamp(motion[0] * NmBody.DT, -6, 6),
+                    Mth.clamp(motion[1] * NmBody.DT, -12, 0),
+                    Mth.clamp(motion[2] * NmBody.DT, -6, 6));
+        }
+        List<double[]> terrain = collectTerrain(level, query);
+        body.setTerrain(terrain);
+        body.setFallTerrain(terrain, motion);
+    }
+
+    private static AABB terrainAround(double[] center) {
+        return new AABB(center[0] - 3, center[1] - 2.5, center[2] - 3, center[0] + 3, center[1] + 3, center[2] + 3);
+    }
+
+    private static List<double[]> collectTerrain(Level level, AABB query) {
+        List<double[]> out = new ArrayList<>();
+        for (VoxelShape shape : level.getBlockCollisions(null, query)) {
+            for (AABB b : shape.toAabbs()) out.add(new double[]{b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ});
+        }
+        return out;
+    }
+
+    /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */
+    public static void sendState(Entity entity, double[] state) {
+        Net.toTracking(entity, new Net.State(entity.getId(), state.clone()));
+    }
+
+    public static void sendState(int entityId, double[] state, ServerPlayer player) {
+        Net.toPlayer(player, new Net.State(entityId, state.clone()));
+    }
+
+    /** Tells the players to draw the entity with its own animations again. */
+    public static void sendDrop(Entity entity) {
+        Net.toTracking(entity, new Net.Drop(entity.getId()));
+    }
+
+    /** Axis aligned bounds of the render boxes. */
+    public static AABB bounds(double[] state) {
+        double[] mn = {1e18, 1e18, 1e18}, mx = {-1e18, -1e18, -1e18};
+        for (int p = 0; p < Skeleton.PARTS; p++) {
+            int o = p * 7;
+            double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
+            for (int c = 0; c < Skeleton.CORNERS; c++) {
+                double[] w = dev.ragdoll.pose.M.add(new double[]{state[o], state[o + 1], state[o + 2]}, dev.ragdoll.pose.M.rot(q, Skeleton.BIND[p][c]));
+                for (int i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], w[i]); mx[i] = Math.max(mx[i], w[i]); }
+            }
+        }
+        return new AABB(mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]);
+    }
+}

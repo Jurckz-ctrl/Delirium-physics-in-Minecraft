@@ -292,5 +292,7 @@ final class HostEnvironment {
     static double[] xyz(Vec3d v) { return new double[]{v.x, v.y, v.z}; }
 
     static Vec3d vector(double[] v) { return new Vec3d(v[0], v[1], v[2]); }
+
+    static dev.ragdoll.pose.V3 v3(Vec3d v) { return new dev.ragdoll.pose.V3(v.x, v.y, v.z); }
 }
 

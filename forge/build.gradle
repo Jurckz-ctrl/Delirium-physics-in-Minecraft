@@ -1,0 +1,91 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'net.minecraftforge.gradle' version '[6.0.24,6.2)'
+    id 'org.spongepowered.mixin' version '0.7.+'
+}
+
+version = project.mod_version
+group = project.maven_group
+
+
+// The mod compiles on the JDK running Gradle (17+) for Java 17 (options.release below). ForgeGradle's own
+// Minecraft recompile still needs a JDK 17: pass it with -Porg.gradle.java.installations.paths=<jdk17>
+// (see tools/build-forge.ps1).
+java.toolchain.languageVersion = JavaLanguageVersion.of(JavaVersion.current().majorVersion as int)
+
+base {
+    archivesName = project.archives_base_name
+}
+
+
+minecraft {
+    mappings channel: 'official', version: project.minecraft_version
+    copyIdeResources = true
+    runs {
+        client {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'info'
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            mods { activeragdoll { source sourceSets.main } }
+        }
+        // headless smoke test: loads the mod, applies the mixins, starts Delirium, runs the game tests, stops
+        gameTestServer {
+            workingDirectory project.file('run-test')
+            property 'forge.logging.console.level', 'info'
+            property 'mixin.env.remapRefMap', 'true'
+            property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
+            property 'forge.enabledGameTestNamespaces', 'activeragdoll'
+            mods { activeragdoll { source sourceSets.main } }
+        }
+    }
+}
+
+// The physics core (Delirium bindings, rig, maths) is the Fabric build's own source, shared as is:
+// it has no Minecraft types. Everything Minecraft-facing for Forge lives in dev.ragdoll.forge.
+sourceSets.main.java {
+    srcDir '../src/main/java'
+    include 'dev/ragdoll/nm/**', 'dev/ragdoll/physics/**', 'dev/ragdoll/pose/**', 'dev/ragdoll/entity/PoseSource.java',
+            'dev/ragdoll/forge/**'
+}
+
+mixin {
+    add sourceSets.main, 'activeragdoll.refmap.json'
+    config 'activeragdoll.mixins.json'
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    minecraft "net.minecraftforge:forge:${project.minecraft_version}-${project.forge_version}"
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // TACZ is optional and reached by reflection (dev.ragdoll.forge.compat.Tacz): no compile dependency.
+}
+
+processResources {
+    inputs.property 'version', project.version
+    filesMatching('META-INF/mods.toml') {
+        expand 'version': project.version
+    }
+}
+
+jar {
+    manifest {
+        attributes([
+                'Specification-Title'   : 'activeragdoll',
+                'Implementation-Title'  : project.name,
+                'Implementation-Version': project.version,
+                'MixinConfigs'          : 'activeragdoll.mixins.json'
+        ])
+    }
+}
+
+jar.finalizedBy('reobfJar')
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}

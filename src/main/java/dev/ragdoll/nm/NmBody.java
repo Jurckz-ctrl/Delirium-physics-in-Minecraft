@@ -2,7 +2,7 @@ package dev.ragdoll.nm;
 
 import com.sun.jna.Pointer;
 import dev.ragdoll.pose.M;
-import net.minecraft.util.math.Vec3d;
+import dev.ragdoll.pose.V3;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -187,7 +187,7 @@ public final class NmBody {
 
     public boolean usingStepSupport() { return stairGait != null; }
 
-    public void stepSupport(Vec3d feet, Vec3d direction, double speed, float yaw, DoubleBinaryOperator tread) {
+    public void stepSupport(V3 feet, V3 direction, double speed, float yaw, DoubleBinaryOperator tread) {
         if (stairGait == null) {
             releaseIdleArms();
             stairGait = new StairGait(this, bones, direction);
@@ -203,11 +203,11 @@ public final class NmBody {
         nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(pose)), "guide stair foot placement");
     }
 
-    public boolean stairFeetPlanted(Vec3d feet) {
+    public boolean stairFeetPlanted(V3 feet) {
         return stairGait != null && stairGait.onLevelTread(feet);
     }
 
-    public void resumeFromStairs(Vec3d movement) {
+    public void resumeFromStairs(V3 movement) {
         // Carry the last physical pose and a stable walking velocity into the dynamic balancer.
         double[][] previous = new double[bones.length][];
         double[] motion = dirToNm(new double[]{movement.x, 0, movement.z});
@@ -539,14 +539,14 @@ public final class NmBody {
             double[] axis = dirToMc(M.rot(rotation, new double[]{0, shape.halfLength(), 0}));
             nm.check(L.nm_agent_get_part_velocity(agent, i, linear, angular), "contact velocity");
             parts[i] = new BodyContacts.Part(i, vec(center), vec(axis),
-                    new Vec3d(linear[0], linear[2], -linear[1]), new Vec3d(angular[0], angular[2], -angular[1]), shape);
+                    new V3(linear[0], linear[2], -linear[1]), new V3(angular[0], angular[2], -angular[1]), shape);
         }
         return parts;
     }
 
     double inverseContactMass() { return nm.inverseBodyMass; }
 
-    void applyBodyContact(int part, Vec3d point, Vec3d impulse) {
+    void applyBodyContact(int part, V3 point, V3 impulse) {
         // A jointed part transmits some momentum through the body, even when the contact is on a hand or foot.
         double local = BodyContacts.LOCAL_IMPULSE_SHARE;
         double bulk = (1 - local) * nm.inverseBodyMass;
@@ -559,7 +559,7 @@ public final class NmBody {
         bodyContact = true;
     }
 
-    private static Vec3d vec(double[] v) { return new Vec3d(v[0], v[1], v[2]); }
+    private static V3 vec(double[] v) { return new V3(v[0], v[1], v[2]); }
 
     // ------------------------------------------------------------------ state
 
@@ -902,6 +902,102 @@ public final class NmBody {
         if (phase != Phase.DEAD) L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(dir)), reactionHealth);
         L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(dir, imp(pushNs)))));
         return part;
+    }
+
+    // ------------------------------------------------------------------ guns (GTA IV's weapon reactions)
+
+    /** Delirium's head part (a hit there is a headshot). */
+    public static final int HEAD_PART = 12;
+
+    private static boolean shotForceMissing, shotgunMissing;
+
+    /** The reaction health for a hit: a living host on its feet never reacts as if dying. */
+    private float reactionHealth(double health, boolean livingHost, double minimumStanding) {
+        if (phase == Phase.DEAD || health <= 0) return (float) Math.max(0, health);
+        boolean standing = !fallen() && headMc()[1] - hipsMc()[1] > 0.55;
+        return (float) Math.max(livingHost && standing ? minimumStanding : 50, health);
+    }
+
+    /**
+     * One bullet: GTA IV's shot reaction with the weapon's taskparams set (PISTOL_WEAPON, SMG_WEAPON,
+     * POWERFUL_WEAPON, "*") and bullet force (weaponinfo's, GTA's default 400), plus the bullet's push
+     * `pushNs` on the struck part. A dead body only takes the push.
+     */
+    public int gunShot(double[] fromMc, double[] dirMc, double health, double pushNs, String set, double force,
+                       boolean livingHost) {
+        double[] at = new double[3];
+        int part = aim(fromMc, dirMc, at);
+        double[] dir = M.norm(dirMc);
+        this.health = health;
+        if (phase != Phase.DEAD) {
+            float h = reactionHealth(health, livingHost, 120);
+            float[] nAt = f(toNm(at)), nDir = f(dirToNm(dir));
+            if (!shotForceMissing) {
+                try {
+                    L.nm_agent_task_shot_force(agent, world, set, part, nAt, nDir, h, (float) Math.max(1, force));
+                } catch (UnsatisfiedLinkError e) {
+                    shotForceMissing = true;
+                }
+            }
+            if (shotForceMissing) L.nm_agent_task_shot(agent, world, set, part, nAt, nDir, h);
+        }
+        L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(dir, imp(pushNs)))));
+        return part;
+    }
+
+    /**
+     * A shotgun blast (or any pellets arriving in one tick): each pellet {fromX, fromY, fromZ, dirX, dirY, dirZ}
+     * (MC world) on the part it strikes, as one reaction (GTA IV's TaskNMShotgun), each pellet pushing
+     * `pushNsPerPellet`. Returns how many pellets struck a part.
+     */
+    public int gunShotgun(List<double[]> pellets, double health, double pushNsPerPellet, String set, double force,
+                          boolean livingHost) {
+        if (pellets.isEmpty()) return 0;
+        if (pellets.size() == 1 || shotgunMissing || phase == Phase.DEAD) {
+            for (double[] p : pellets) {
+                double[] from = {p[0], p[1], p[2]}, dir = {p[3], p[4], p[5]};
+                if (phase == Phase.DEAD || pellets.size() == 1) gunShot(from, dir, health, pushNsPerPellet, set, force, livingHost);
+                else {
+                    double[] at = new double[3];
+                    aim(from, dir, at);
+                    L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(M.norm(dir), imp(pushNsPerPellet)))));
+                }
+            }
+            if (phase != Phase.DEAD && pellets.size() > 1) {
+                double[] p = pellets.get(pellets.size() - 1);
+                gunShot(new double[]{p[0], p[1], p[2]}, new double[]{p[3], p[4], p[5]}, health, 0, set, force, livingHost);
+            }
+            return pellets.size();
+        }
+        this.health = health;
+        float[] hits = new float[pellets.size() * 7];
+        double[] at = new double[3];
+        for (int i = 0; i < pellets.size(); i++) {
+            double[] p = pellets.get(i);
+            double[] from = {p[0], p[1], p[2]}, dir = M.norm(new double[]{p[3], p[4], p[5]});
+            int part = aim(from, dir, at);
+            double[] nAt = toNm(at), nDir = dirToNm(dir);
+            int o = i * 7;
+            hits[o] = part;
+            for (int k = 0; k < 3; k++) {
+                hits[o + 1 + k] = (float) nAt[k];
+                hits[o + 4 + k] = (float) nDir[k];
+            }
+        }
+        float h = reactionHealth(health, livingHost, 120);
+        try {
+            nm.check(L.nm_agent_task_shotgun(agent, world, set, hits, pellets.size(), h, (float) Math.max(1, force)), "shotgun blast");
+        } catch (UnsatisfiedLinkError e) {
+            shotgunMissing = true;
+            return gunShotgun(pellets, health, pushNsPerPellet, set, force, livingHost);
+        }
+        for (int i = 0; i < pellets.size(); i++) {
+            int o = i * 7;
+            float[] nAt = {hits[o + 1], hits[o + 2], hits[o + 3]};
+            double[] dir = dirToMc(new double[]{hits[o + 4], hits[o + 5], hits[o + 6]});
+            L.nm_agent_apply_push(agent, nAt, f(dirToNm(M.mul(dir, imp(pushNsPerPellet)))));
+        }
+        return pellets.size();
     }
 
     /** A shove (or a body bump) at a point, then the game's balance task so it staggers on its own. */

@@ -24,3 +24,10 @@ activeragdoll.properties
 tools/local.ps1
 HANDOFF.md
 backup-before-numbers/
+
+# Forge build
+forge/build/
+forge/run/
+forge/.gradle/
+forge/libs/
+forge/run-test/

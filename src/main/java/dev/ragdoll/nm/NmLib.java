@@ -83,6 +83,8 @@ public interface NmLib extends Library {
 
     void nm_set_headshot_kills(int enabled);
     int nm_agent_task_shot(Pointer a, Pointer w, String set, int part, float[] at, float[] dir, float health);
+    int nm_agent_task_shot_force(Pointer a, Pointer w, String set, int part, float[] at, float[] dir, float health, float force);
+    int nm_agent_task_shotgun(Pointer a, Pointer w, String set, float[] hits, int count, float health, float force);
     int nm_agent_task_balance(Pointer a, Pointer w, String set, float[] look);
     int nm_agent_task_melee_hit(Pointer a, Pointer w, float[] at, float[] impulse, float[] head, int passive);
     int nm_agent_task_explosion(Pointer a, Pointer w, float[] at, float radius, float speed);

@@ -1,0 +1,1163 @@
+package dev.ragdoll.forge.body;
+
+import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.compat.Tacz;
+import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.forge.mixin.ArrowAccessor;
+import dev.ragdoll.nm.BodyContacts;
+import dev.ragdoll.nm.NmBody;
+import dev.ragdoll.nm.NmSystem;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.DamageTypeTags;
+import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.projectile.AbstractArrow;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.loading.FMLPaths;
+
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+
+/** Drives living humanoids with Delirium, retaining the mob's vanilla goals, health and lifecycle. */
+public final class BodyManager {
+    private BodyManager() {}
+
+    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE);
+    // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
+    public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
+    public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
+    public static final double BUMP_IMPULSE = 30, BUMP_MIN_SPEED = 2.5;
+    public static final int BUMP_COOLDOWN = 50, TERRAIN_INTERVAL = 5;
+    private static final int RECOVERY_STILL_TICKS = 35;
+    private static final int LEDGE_REACH_TICKS = 10, LEDGE_HANG_TICKS = 22;
+    private static final int ATTACK_SWING_TICKS = 6, ATTACK_BALANCE_TICKS = 15;
+    private static final double CORPSE_LAUNCH_VERTICAL = 0.48, CORPSE_LAUNCH_HORIZONTAL = 0.28;
+    private static final int HEALTHY_GETUP_WAIT_TICKS = 32, WOUNDED_GETUP_WAIT_TICKS = 56;
+    /** How far ahead (blocks) to look for TACZ bullets about to cross a body: their speed per tick. */
+    private static final double BULLET_LOOKOUT = 48;
+
+    private enum Air { NONE, LAUNCHED, HIGH_FALL, REACHING, HANGING, CATCH_FALL }
+
+    static final class Host {
+        final Mob mob;
+        final NmBody body;
+        int terrainTimer, reactionTick, stableTicks, slowWalkTicks, airTick, braceTick, vehicleHitTick = -20;
+        int walkResumeAt, downSince = -1, playerContactUntil, lowStepUntil;
+        int handSupportUntil, handSupportReadyAt;
+        int attackSwingUntil, attackBalanceUntil;
+        boolean locomotion, walking, guided, airborneGuidance, burning, bracing, triedGrab;
+        double guidedHipHeight;
+        double launchHipHeight = Double.NaN;
+        Vec3 lastFeet;
+        Vec3 riseFeet;
+        Air air = Air.NONE;
+        HostEnvironment.Ledge ledge;
+        HostEnvironment.HandSupport handSupport;
+        Entity vehicle;
+
+        Host(Mob mob, NmBody body) {
+            this.mob = mob;
+            this.body = body;
+            lastFeet = mob.position();
+        }
+
+        void releaseHandSupport() {
+            if (handSupport == null) return;
+            body.releaseGrab();
+            handSupport = null;
+        }
+
+        void releaseLedge() {
+            if (ledge == null) return;
+            body.releaseGrab();
+            ledge = null;
+        }
+
+        void stopAttackSwing() {
+            if (attackSwingUntil == 0) return;
+            body.stopAttackSwing();
+            attackSwingUntil = 0;
+        }
+
+        void react() {
+            stopAttackSwing();
+            attackBalanceUntil = 0;
+            releaseHandSupport();
+            if (ledge != null) {
+                releaseLedge();
+                air(Air.HIGH_FALL);
+            }
+            body.finishStepSupport();
+            lowStepUntil = 0;
+            body.cancelNavigationLanding();
+            body.cancelGetUp();
+            riseFeet = null;
+            stableTicks = 0;
+            downSince = -1;
+            mob.getNavigation().stop();
+            stopMovementInput(mob);
+            if (walking) {
+                body.stopWalking();
+                walking = false;
+            }
+            locomotion = false;
+            guided = false;
+            airborneGuidance = false;
+            reactionTick = body.ticks;
+        }
+
+        boolean followingLaunch() { return Double.isFinite(launchHipHeight); }
+
+        void air(Air next) {
+            air = next;
+            airTick = body.ticks;
+        }
+    }
+
+    private static final Map<Mob, Host> ACTIVE = new IdentityHashMap<>();
+    // The golem adds its vertical velocity after the damage call has already spawned the corpse.
+    private static final Map<Mob, RagdollEntity> GOLEM_CORPSES = new WeakHashMap<>();
+    private static final Map<Entity, Integer> LAST_BUMP = new WeakHashMap<>();
+    private static final Map<Mob, Integer> WALK_RETRY = new WeakHashMap<>();
+
+    public static Path configDir() {
+        return FMLPaths.CONFIGDIR.get().resolve("activeragdoll");
+    }
+
+    /** Delirium, or null (and logged once) when it can't run here. */
+    public static NmSystem nm() {
+        if (NmSystem.failure() != null) return null;
+        try {
+            return NmSystem.get(configDir());
+        } catch (RuntimeException | LinkageError e) {
+            RagdollForge.LOG.error("Delirium Physics could not start - ragdolls are off. Check config/activeragdoll", e);
+            return null;
+        }
+    }
+
+    public static void register(IEventBus bus) {
+        bus.addListener((EntityLeaveLevelEvent event) -> {
+            if (event.getLevel().isClientSide()) return;
+            if (event.getEntity() instanceof Mob m) {
+                GOLEM_CORPSES.remove(m);
+                Host h = ACTIVE.remove(m);
+                if (h != null) h.body.destroy();
+            }
+        });
+        bus.addListener((TickEvent.LevelTickEvent event) -> {
+            if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) tickWorld(level);
+        });
+        bus.addListener((PlayerEvent.StartTracking event) -> {
+            Entity entity = event.getTarget();
+            if (!(event.getEntity() instanceof ServerPlayer player)) return;
+            if (Wounds.has(entity)) Wounds.send(entity, player);
+            if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
+                try {
+                    Host h = ensure(mob, player.serverLevel(), true);
+                    if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player);
+                } catch (RuntimeException e) {
+                    RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
+                }
+            }
+        });
+    }
+
+    static boolean isHost(Entity e) {
+        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isBaby() && !m.isPassenger();
+    }
+
+    /** Moving carts and boats normally seat a mob the instant they touch it. */
+    public static boolean blocksVehicleMount(Entity rider, Entity vehicle) {
+        if (!(rider instanceof Mob mob) || !isHost(mob) || rider.level().isClientSide
+                || !HostEnvironment.isVehicle(vehicle) || nm() == null) return false;
+        Host h = ACTIVE.get(mob);
+        HostEnvironment.Vehicle box = HostEnvironment.vehicle(vehicle);
+        return box.approaching(mob.getBoundingBox()) || (h != null && h.vehicle == vehicle);
+    }
+
+    public static boolean pauseAi(Mob mob) {
+        if (mob.level().isClientSide) return false;
+        Host h = ACTIVE.get(mob);
+        if (h == null || h.locomotion) return false;
+        stopMovementInput(mob);
+        return true;
+    }
+
+    public static boolean walkingOnStairs(Mob mob) {
+        Host h = ACTIVE.get(mob);
+        return h != null && h.body.usingStepSupport();
+    }
+
+    public static boolean walkInsteadOfJump(Mob mob, double x, double y, double z) {
+        Host h = ACTIVE.get(mob);
+        if (h == null || !h.locomotion || !(mob.level() instanceof ServerLevel level)
+                || mob.isInWater() || mob.isInLava() || mob.onClimbable()) return false;
+        HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, x, z);
+        // MoveControl also tests the highest part of the current block, even on an open lower tread.
+        return step == HostEnvironment.Step.UP
+                || (step != HostEnvironment.Step.BLOCKED && y - mob.getY() <= HostEnvironment.lowStepHeight(mob)
+                    && HostEnvironment.onStairTread(level, mob));
+    }
+
+    private static void stopMovementInput(Mob mob) {
+        mob.setJumping(false);
+        mob.setZza(0);
+        mob.setXxa(0);
+        mob.setYya(0);
+    }
+
+    /** The host's actual health, scaled to Delirium's range. */
+    private static double nmHealth(LivingEntity e) {
+        return 200.0 * Math.max(0, e.getHealth()) / Math.max(1, e.getMaxHealth());
+    }
+
+    /** The mob's physical body, creating it if needed for the reaction. */
+    static Host ensure(Mob mob, ServerLevel level) {
+        return ensure(mob, level, false);
+    }
+
+    private static Host ensure(Mob mob, ServerLevel level, boolean locomotion) {
+        Host h = ACTIVE.get(mob);
+        if (h != null) return h;
+        NmSystem nm = nm();
+        if (nm == null) return null;
+        double[] feet = {mob.getX(), mob.getY(), mob.getZ()};
+        Vec3 v = mob.getDeltaMovement();
+        double armPitch = !locomotion && mob instanceof Zombie ? -1.4 : 0;
+        double vy = mob.onGround() ? 0 : v.y;
+        NmBody body = NmBody.takeOver(nm, feet, mob.yBodyRot, mob.walkAnimation.position(),
+                locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
+                BodyIO.collectTerrain(level, feet));
+        body.health = nmHealth(mob);
+        body.setStrength(1 + 0.6 * mob.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
+        h = new Host(mob, body);
+        h.locomotion = locomotion;
+        if (locomotion) body.startWalking();
+        h.terrainTimer = TERRAIN_INTERVAL;
+        ACTIVE.put(mob, h);
+        return h;
+    }
+
+    // ------------------------------------------------------------------ tick
+
+    // A server player's getDeltaMovement() is about zero (the client moves it): measure it from its moves.
+    private static final Map<Player, Vec3> LAST_POS = new WeakHashMap<>();
+    private static final Map<Player, Vec3> PLAYER_VEL = new WeakHashMap<>();
+
+    /** A player's velocity in blocks per tick, from where it was last tick. */
+    public static Vec3 velocity(Player p) {
+        return PLAYER_VEL.getOrDefault(p, Vec3.ZERO);
+    }
+
+    private static void trackPlayers(ServerLevel level) {
+        for (ServerPlayer p : level.players()) {
+            Vec3 now = p.position(), last = LAST_POS.put(p, now);
+            Vec3 d = last == null ? Vec3.ZERO : now.subtract(last);
+            PLAYER_VEL.put(p, d.lengthSqr() > 4 ? Vec3.ZERO : d);   // a teleport isn't a move
+        }
+    }
+
+    /**
+     * Players near `area` as moving boxes for a body's world: {centre, half size, velocity in blocks/s}
+     * (MC world), so walking into a ragdoll pushes it with your body.
+     */
+    public static List<double[]> playerBoxes(ServerLevel level, AABB area) {
+        List<double[]> out = new ArrayList<>();
+        for (ServerPlayer p : level.players()) {
+            if (p.isSpectator() || !p.getBoundingBox().intersects(area)) continue;
+            AABB b = p.getBoundingBox();
+            Vec3 v = velocity(p).scale(20);
+            Vec3 c = b.getCenter();
+            out.add(new double[]{c.x, c.y, c.z, b.getXsize() / 2, b.getYsize() / 2, b.getZsize() / 2, v.x, v.y, v.z});
+        }
+        return out;
+    }
+
+    private static void tickWorld(ServerLevel level) {
+        if (nm() == null) return;
+        trackPlayers(level);
+        applyGunHits(level);
+        discoverHosts(level);
+        bumps(level);
+        List<Host> hosts = new ArrayList<>();
+        List<NmBody> bodies = new ArrayList<>();
+        for (Host h : List.copyOf(ACTIVE.values())) {
+            Mob mob = h.mob;
+            if (mob.level() != level || ACTIVE.get(mob) != h) continue;
+            if (!mob.isAlive() || !isHost(mob) || !level.isPositionEntityTicking(mob.blockPosition())
+                    || mob.position().distanceToSqr(h.lastFeet) > 36) {
+                release(h);
+                continue;
+            }
+            hosts.add(h);
+            bodies.add(h.body);
+        }
+        List<? extends RagdollEntity> ragdolls = level.getEntities(RagdollForge.RAGDOLL.get(),
+                r -> r.isAlive() && r.physicsBody() != null && level.isPositionEntityTicking(r.blockPosition()));
+        for (RagdollEntity ragdoll : ragdolls) bodies.add(ragdoll.physicsBody());
+        try {
+            BodyContacts.resolve(bodies);
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Could not resolve ragdoll contacts", e);
+        }
+
+        // Damage during a tick can transfer the body to a corpse through onDeath.
+        for (Host h : hosts) {
+            Mob mob = h.mob;
+            if (ACTIVE.get(mob) != h) continue;
+            try {
+                if (!tickHost(level, h)) release(h);
+            } catch (RuntimeException e) {
+                RagdollForge.LOG.error("Ragdoll of {} failed", mob, e);
+                release(h);
+            }
+        }
+        for (RagdollEntity ragdoll : ragdolls) ragdoll.tickPhysics(level);
+    }
+
+    /** Physics pairs receive their impulses from the same snapshot at the end of the tick. */
+    public static boolean handlesBodyPush(Entity first, Entity second) {
+        if (first.level().isClientSide) return false;
+        Host left = first instanceof Mob a ? ACTIVE.get(a) : null, right = second instanceof Mob b ? ACTIVE.get(b) : null;
+        if (left != null && right != null) {
+            return first.isAlive() && second.isAlive()
+                    && left.body.acceptsBodyContacts() && right.body.acceptsBodyContacts();
+        }
+        Host host = left != null ? left : right;
+        Entity other = left != null ? second : first;
+        return host != null && host.mob.isAlive() && host.body.acceptsBodyContacts()
+                && other instanceof ServerPlayer player && !player.isSpectator();
+    }
+
+    private static void discoverHosts(ServerLevel level) {
+        for (Zombie mob : level.getEntities(EntityType.ZOMBIE,
+                e -> e.isAlive() && isHost(e) && level.isPositionEntityTicking(e.blockPosition()) && !ACTIVE.containsKey(e))) {
+            try {
+                HostEnvironment.Vehicle threat = HostEnvironment.threat(level, mob);
+                if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
+                    Host h = ensure(mob, level);
+                    if (h != null && threat != null) h.vehicle = threat.entity();
+                } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0) && HostEnvironment.walking(mob)) {
+                    ensure(mob, level, true);
+                }
+            } catch (RuntimeException e) {
+                RagdollForge.LOG.error("Could not take over {}", mob, e);
+                WALK_RETRY.put(mob, mob.tickCount + 60);
+            }
+        }
+    }
+
+    /** Take over before vanilla clamps the movement on impact and resets the fall distance. */
+    public static void beforeFallMove(Mob mob, double downwardSpeed) {
+        if (!(mob.level() instanceof ServerLevel level) || !mob.isAlive() || !isHost(mob)) return;
+        Host h = ACTIVE.get(mob);
+        if (h != null && (h.body.phase != NmBody.Phase.ACTIVE || (h.air != Air.NONE && h.air != Air.HIGH_FALL))) return;
+        if ((h == null || h.air == Air.NONE) && !longFall(level, mob, downwardSpeed)) return;
+        try {
+            if (h == null) h = ensure(mob, level);
+            if (h == null) return;
+            if (h.air == Air.NONE) beginFall(h);
+            tryLedge(level, h, downwardSpeed);
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Could not start a fall reaction for {}", mob, e);
+            if (h != null) release(h);
+        }
+    }
+
+    private static boolean longFall(ServerLevel level, Mob mob, double verticalSpeed) {
+        if (verticalSpeed > -0.16 || mob.onGround() || mob.isInWater() || mob.isInLava() || mob.onClimbable()) {
+            return false;
+        }
+        // The drop must exceed a regular jump or a single-block step, including the distance already fallen.
+        double remaining = 1.5 - mob.fallDistance;
+        return remaining <= 0 || HostEnvironment.floorDistance(level, mob, mob.getBoundingBox(), remaining) >= remaining;
+    }
+
+    private static void beginFall(Host h) {
+        h.react();
+        h.air(Air.HIGH_FALL);
+        h.body.startHighFall();
+    }
+
+    private static boolean tryLedge(ServerLevel level, Host h, double downwardSpeed) {
+        Mob mob = h.mob;
+        if (h.triedGrab || h.burning || downwardSpeed > -0.15 || mob.onGround()
+                || mob.isInWater() || mob.isInLava() || mob.onClimbable()) return false;
+        NmBody b = h.body;
+        Vec3 shoulders = HostEnvironment.vector(b.shoulderMc(true)).lerp(HostEnvironment.vector(b.shoulderMc(false)), 0.5);
+        // Look ahead through the next fraction of the drop. At speed the shoulders can skip the reach window in one tick.
+        Vec3 projected = shoulders.add(0, Math.max(-0.33, downwardSpeed * 1.4), 0);
+        HostEnvironment.Ledge ledge = HostEnvironment.ledge(level, mob, projected);
+        if (ledge == null) return false;
+        h.react();
+        h.launchHipHeight = Double.NaN;
+        h.ledge = ledge;
+        h.triedGrab = true;
+        h.air(Air.REACHING);
+        b.turnForLedge(HostEnvironment.xyz(ledge.outward()));
+        b.approachLedge(HostEnvironment.xyz(ledge.centre()), HostEnvironment.xyz(ledge.outward()));
+        b.grab(HostEnvironment.xyz(ledge.left()), HostEnvironment.xyz(ledge.right()),
+                HostEnvironment.xyz(ledge.outward()), 1.2f);
+        return true;
+    }
+
+    /** One server tick using vanilla health and vertical collision on the live mob. */
+    private static boolean tickHost(ServerLevel level, Host h) {
+        Mob mob = h.mob;
+        NmBody b = h.body;
+        Vec3 vanillaFeet = mob.position();
+        Vec3 movement = vanillaFeet.subtract(h.lastFeet);
+        boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
+        BodyIO.refreshTerrain(level, b, refreshMesh);
+        if (refreshMesh) h.terrainTimer = TERRAIN_INTERVAL;
+        if (!h.locomotion || h.walking || movement.lengthSqr() > 0.0004) catchArrows(level, h);
+        if (ACTIVE.get(mob) != h) return false;
+        if (Tacz.loaded() && !h.locomotion) catchBullets(level, h);
+        if (ACTIVE.get(mob) != h) return false;
+
+        b.updateLivingHealth(nmHealth(mob));
+        if (h.riseFeet != null && !HostEnvironment.canStandAt(level, mob, h.riseFeet)) h.react();
+        if (b.phase == NmBody.Phase.ACTIVE) {
+            updateFire(h);
+            updateFall(level, h);
+        }
+        HostEnvironment.Vehicle vehicle = updateVehicle(level, h);
+
+        double[] previousPose = b.renderState();
+        AABB bodyBounds = BodyIO.bounds(previousPose);
+        List<double[]> players = playerBoxes(level, bodyBounds.inflate(1.5));
+        if (HostEnvironment.movingPlayerContact(players, bodyBounds)) h.playerContactUntil = mob.tickCount + 5;
+        boolean bodyContact = b.hasPendingBodyContact() || mob.tickCount < h.playerContactUntil;
+        if (h.attackSwingUntil != 0 && (b.ticks >= h.attackSwingUntil || h.air != Air.NONE)) h.stopAttackSwing();
+        boolean attackBalance = h.attackBalanceUntil > b.ticks && mob.onGround() && h.air == Air.NONE;
+        updateHandSupport(level, h, bodyContact);
+        boolean lowStep = h.locomotion && !bodyContact && walkingLowStep(level, h, movement);
+        boolean followBalance = bodyContact || (attackBalance && !lowStep);
+        if (!lowStep && b.finishStepSupport()) {
+            h.lowStepUntil = 0;
+            if (bodyContact) b.startWalking();
+            else b.resumeFromStairs(HostEnvironment.v3(movement));
+        }
+        Vec3 walkingDirection = Vec3.ZERO;
+        if (lowStep) {
+            guideLowStep(level, h, vanillaFeet, movement);
+        } else if (h.locomotion) {
+            if (followBalance && mob.onGround() && !h.airborneGuidance && !b.navigationLanding()) {
+                // Keep the balancer active and let the contact choose the next step.
+                if (h.walking) b.stopWalking();
+                h.walking = false;
+            } else {
+                walkingDirection = prepareLocomotion(h, movement);
+            }
+        }
+        boolean landing = b.navigationLanding();
+        if (landing) b.guideNavigationLanding(HostEnvironment.xyz(vanillaFeet), mob.yBodyRot);
+        boolean idle = h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
+                && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
+                && movement.lengthSqr() < 1e-6 && vehicle == null;
+        if (idle && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
+        b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
+        b.tick(idle);
+        if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
+
+        if (vehicle != null && b.phase == NmBody.Phase.ACTIVE) {
+            int agility = mob.getAttributeValue(Attributes.MOVEMENT_SPEED) < 0.20 ? 2 : 3;
+            double damage = b.vehicleImpact(agility);
+            if (damage > 0) {
+                h.react();
+                h.bracing = false;
+                h.vehicleHitTick = b.ticks;
+                mob.hurt(level.damageSources().flyIntoWall(), (float) (damage * mob.getMaxHealth() / 200));
+                if (ACTIVE.get(mob) != h) return false;
+            }
+        }
+
+        if (h.followingLaunch()) b.followLaunchHeight(vanillaFeet.y + h.launchHipHeight, mob.getDeltaMovement().y * 20);
+        Vec3 hips = HostEnvironment.vector(b.hipsMc());
+        if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.onGround()
+                && (b.fallen() || b.headMc()[1] - hips.y < 0.40)) {
+            h.react();
+        }
+        if (h.locomotion) {
+            if (!landing && !lowStep) moveWithLocomotion(level, h, vanillaFeet, movement, hips, walkingDirection, followBalance);
+        } else {
+            mob.getNavigation().stop();
+            double y = h.riseFeet != null ? h.riseFeet.y : mob.getY();
+            double vy = h.riseFeet != null ? -0.08 : mob.getDeltaMovement().y;
+            if (h.air == Air.REACHING && b.grabbed()) {
+                h.air(Air.HANGING);
+                mob.fallDistance = 0;
+            }
+            Vec3 feet = new Vec3(hips.x, y, hips.z);
+            if (h.ledge != null && h.air != Air.NONE) {
+                feet = h.ledge.keepOutside(feet, mob.getBbWidth() / 2 + 0.02);
+            }
+            if (h.air == Air.HANGING) {
+                feet = new Vec3(feet.x, hips.y - 0.75, feet.z);
+                mob.fallDistance = 0;
+                vy = b.verticalSpeed() / 20;
+            } else if (h.air != Air.NONE && !mob.onGround() && !h.followingLaunch()) {
+                vy = Math.min(-0.08, b.verticalSpeed() / 20);
+            }
+            mob.setDeltaMovement(0, vy, 0);
+            mob.setPos(feet.x, feet.y, feet.z);
+            if (h.riseFeet != null) mob.setOnGround(true);
+        }
+        updateRecovery(level, h, hips);
+        h.lastFeet = mob.position();
+        BodyIO.sendState(mob, b.renderState());
+        return true;
+    }
+
+    private static void updateRecovery(ServerLevel level, Host h, Vec3 hips) {
+        NmBody b = h.body;
+        Mob mob = h.mob;
+        if (b.phase == NmBody.Phase.GETUP) {
+            if (!b.getUpDone()) return;
+            Vec3 feet = h.riseFeet;
+            float yaw = b.getUpMcYaw();
+            b.finishGetUpAndBalance();
+            mob.setPos(feet.x, feet.y, feet.z);
+            mob.setYRot(yaw);
+            mob.setYBodyRot(yaw);
+            mob.setYHeadRot(yaw);
+            mob.setDeltaMovement(0, -0.08, 0);
+            mob.setOnGround(true);
+            h.riseFeet = null;
+            h.reactionTick = b.ticks;
+            return;
+        }
+        if (h.locomotion || h.burning || h.air != Air.NONE || h.bracing || h.handSupport != null) {
+            h.downSince = -1;
+            return;
+        }
+        Vec3 feet = HostEnvironment.standingSpot(level, mob, hips);
+        if (feet == null) {
+            h.stableTicks = 0;
+            h.downSince = -1;
+            return;
+        }
+        int recovering = b.ticks - h.reactionTick;
+        boolean upright = b.uprightAt(feet.y);
+        boolean lyingStill = !upright && b.movingSlowly(0.75);
+        // Count from the first settled tick on a usable surface, after the actual fall or slide.
+        if (upright) h.downSince = -1;
+        else if (lyingStill && h.downSince < 0) h.downSince = b.ticks;
+        boolean ready = upright && b.balancing()
+                && (b.settledStanding() || !b.taskRunning() && b.movingSlowly(1.0));
+        h.stableTicks = ready ? h.stableTicks + 1 : 0;
+        if (recovering >= 8 && h.stableTicks >= 4) {
+            mob.setPos(feet.x, feet.y, feet.z);
+            mob.setOnGround(true);
+            h.locomotion = true;
+        } else if (lyingStill && b.ticks - h.downSince >= getUpWaitTicks(b.healthRatio())) {
+            h.riseFeet = feet;
+            h.downSince = -1;
+            LivingEntity target = mob.getTarget();
+            Vec3 toward = target != null && target.isAlive() ? target.position().subtract(feet) : Vec3.ZERO;
+            float facing = toward.horizontalDistanceSqr() < 0.25 ? Float.NaN
+                    : (float) Math.toDegrees(Math.atan2(-toward.x, toward.z));
+            b.startGetUp(HostEnvironment.xyz(feet), facing);
+        } else if (upright && recovering >= RECOVERY_STILL_TICKS && !b.taskRunning()
+                && !b.balancing() && b.movingSlowly(0.75)) {
+            b.resumeWalking();
+        }
+    }
+
+    private static int getUpWaitTicks(double healthRatio) {
+        return (int) Math.round(Mth.lerp(healthRatio, WOUNDED_GETUP_WAIT_TICKS, HEALTHY_GETUP_WAIT_TICKS));
+    }
+
+    private static boolean walkingLowStep(ServerLevel level, Host h, Vec3 movement) {
+        Mob mob = h.mob;
+        if (h.airborneGuidance || h.body.navigationLanding() || mob.getDeltaMovement().y > 0.1
+                || mob.isInWater() || mob.isInLava() || mob.onClimbable() || mob.getNavigation().isDone()) return false;
+        double maxStep = HostEnvironment.lowStepHeight(mob);
+        if (movement.y > 0.02) return movement.y <= maxStep && HostEnvironment.canStandAt(level, mob, mob.position());
+        if (movement.y < -0.02) {
+            double remaining = maxStep - mob.fallDistance;
+            return mob.onGround() ? movement.y >= -maxStep : remaining > 0
+                    && HostEnvironment.floorDistance(level, mob, mob.getBoundingBox(), remaining) < remaining;
+        }
+        if (mob.onGround() && (mob.tickCount < h.lowStepUntil
+                || h.body.usingStepSupport() && movement.horizontalDistanceSqr() > 0.0001
+                    && !h.body.stairFeetPlanted(HostEnvironment.v3(mob.position())))) return true;
+        var move = mob.getMoveControl();
+        HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, move.getWantedX(), move.getWantedZ());
+        return step == HostEnvironment.Step.UP || step == HostEnvironment.Step.DOWN;
+    }
+
+    private static void guideLowStep(ServerLevel level, Host h, Vec3 feet, Vec3 movement) {
+        Mob mob = h.mob;
+        if (Math.abs(movement.y) > 0.02) h.lowStepUntil = mob.tickCount + 5;
+        Vec3 forward = movement.multiply(1, 0, 1);
+        Vec3 direction = forward.lengthSqr() > 0.0004 ? forward.normalize()
+                : mob.getLookAngle().multiply(1, 0, 1).normalize();
+        h.body.stepSupport(HostEnvironment.v3(feet), HostEnvironment.v3(direction), forward.horizontalDistance(), mob.yBodyRot,
+                (x, z) -> HostEnvironment.treadHeight(level, mob, x, z));
+        h.walking = true;
+        h.guided = false;
+        h.slowWalkTicks = 0;
+    }
+
+    private static Vec3 prepareLocomotion(Host h, Vec3 movement) {
+        NmBody b = h.body;
+        if (!h.mob.onGround()) {
+            b.cancelNavigationLanding();
+            h.airborneGuidance = true;
+        } else if (h.airborneGuidance) {
+            h.airborneGuidance = false;
+            b.startNavigationLanding();
+            h.guidedHipHeight = 0.75;
+        }
+        if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt && HostEnvironment.walking(h.mob)) {
+            Vec3 direction = h.mob.getNavigation().getPath().getNextEntityPos(h.mob)
+                    .subtract(h.lastFeet).multiply(1, 0, 1).normalize();
+            if (direction.horizontalDistanceSqr() > 0.5) {
+                if (!h.walking) b.resumeWalking();
+                h.walking = true;
+                h.guided = false;
+                b.walk(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75, 2.4));
+                return direction;
+            }
+        }
+        beginGuidance(h);
+        return Vec3.ZERO;
+    }
+
+    private static void beginGuidance(Host h) {
+        if (h.guided) return;
+        if (h.walking) h.body.stopWalking();
+        h.slowWalkTicks = 0;
+        h.walking = false;
+        h.guided = true;
+        h.guidedHipHeight = Mth.clamp(h.body.hipsMc()[1] - h.lastFeet.y, 0.65, 0.79);
+    }
+
+    private static void moveWithLocomotion(ServerLevel level, Host h, Vec3 feet, Vec3 movement,
+                                           Vec3 hips, Vec3 walkingDirection, boolean followBalance) {
+        Vec3 next = new Vec3(hips.x, feet.y, hips.z);
+        if (followBalance && h.mob.onGround()) {
+            h.slowWalkTicks = 0;
+            Vec3 root = HostEnvironment.safeWalk(level, h.mob, next) ? next : h.lastFeet;
+            h.mob.setPos(root.x, feet.y, root.z);
+            return;
+        }
+        if (h.walking) {
+            double progress = next.subtract(h.lastFeet).dot(walkingDirection);
+            h.slowWalkTicks = progress < 0.02 ? h.slowWalkTicks + 1 : 0;
+            if (!h.body.fallen() && h.slowWalkTicks <= 12 && HostEnvironment.safeWalk(level, h.mob, next)) {
+                h.mob.setPos(next.x, next.y, next.z);
+                return;
+            }
+            beginGuidance(h);
+            h.walkResumeAt = h.body.ticks + 10;
+        }
+        // Vanilla is standing still: the balancer's own steps move the body, and the mob goes with the pelvis.
+        // Pinning the pelvis to the mob here leaves it stepping on the spot, never regaining its balance.
+        if (h.mob.onGround() && movement.horizontalDistanceSqr() < 1e-6
+                && next.subtract(feet).horizontalDistanceSqr() < 0.25 && HostEnvironment.safeWalk(level, h.mob, next)) {
+            h.mob.setPos(next.x, feet.y, next.z);
+            return;
+        }
+        Vec3 target = feet.add(0, h.guidedHipHeight, 0);
+        if (hips.distanceToSqr(target) > 0.0004 || movement.lengthSqr() > 0.0004) {
+            Vec3 motion = movement.scale(20);
+            if (h.mob.onGround()) motion = motion.multiply(1, 0, 1);
+            h.body.followNavigation(HostEnvironment.xyz(target), HostEnvironment.xyz(motion));
+        }
+    }
+
+    private static void updateFire(Host h) {
+        boolean onFire = h.mob.isOnFire();
+        if (onFire && !h.burning) h.react();
+        if (onFire || h.burning) h.body.setBurning(onFire);
+        h.burning = onFire;
+    }
+
+    private static void updateFall(ServerLevel level, Host h) {
+        Mob mob = h.mob;
+        NmBody b = h.body;
+        int elapsed = b.ticks - h.airTick;
+        if (h.air == Air.LAUNCHED) {
+            if (mob.getDeltaMovement().y > 0 && !mob.isInWater() && !mob.onClimbable()) return;
+            h.air(Air.HIGH_FALL);
+            if (!mob.onGround()) b.startHighFall();
+        }
+        if (h.air == Air.HANGING && elapsed < LEDGE_HANG_TICKS && h.ledge.remains(level, mob)
+                && (elapsed < 8 || b.holdingLedge())) {
+            b.supportHangingWeight(h.ledge.centre().y);
+            return;
+        }
+        if (h.air != Air.NONE && (mob.onGround() || mob.isInWater() || mob.onClimbable())) {
+            h.releaseLedge();
+            if (h.air != Air.CATCH_FALL) b.catchFall();
+            h.triedGrab = false;
+            h.launchHipHeight = Double.NaN;
+            h.air(Air.NONE);
+            return;
+        }
+        if (h.air == Air.NONE && longFall(level, mob, mob.getDeltaMovement().y)) beginFall(h);
+        if (h.air == Air.HIGH_FALL && tryLedge(level, h, mob.getDeltaMovement().y)) return;
+        if (h.air == Air.REACHING && elapsed < LEDGE_REACH_TICKS && h.ledge.remains(level, mob)) {
+            if (elapsed > 0) {
+                b.turnForLedge(HostEnvironment.xyz(h.ledge.outward()));
+                b.approachLedge(HostEnvironment.xyz(h.ledge.centre()), HostEnvironment.xyz(h.ledge.outward()));
+            }
+            return;
+        }
+        if (h.air == Air.HANGING || h.air == Air.REACHING) {
+            h.releaseLedge();
+            h.air(Air.HIGH_FALL);
+            b.startHighFall();
+        }
+        if (h.air == Air.HIGH_FALL) {
+            Vec3 feet = HostEnvironment.vector(b.hipsMc()).add(0, -0.7, 0);
+            double depth = Mth.clamp(-b.verticalSpeed() * 0.10, 0.45, 5.0);
+            if (HostEnvironment.nearLanding(level, mob, feet, depth)) {
+                b.catchFall();
+                h.air(Air.CATCH_FALL);
+            }
+        }
+    }
+
+    private static void updateHandSupport(ServerLevel level, Host h, boolean bodyContact) {
+        NmBody b = h.body;
+        Mob mob = h.mob;
+        if (h.air != Air.NONE || h.burning || h.bracing || h.attackSwingUntil != 0 || b.phase != NmBody.Phase.ACTIVE || !mob.onGround()) {
+            h.releaseHandSupport();
+            return;
+        }
+        if (h.handSupport != null) {
+            if (b.ticks >= h.handSupportUntil || !h.handSupport.remains(level, mob)) h.releaseHandSupport();
+            return;
+        }
+        boolean staggering = !h.locomotion && b.ticks - h.reactionTick <= 18;
+        if ((staggering || bodyContact) && b.ticks >= h.handSupportReadyAt) {
+            HostEnvironment.HandSupport support = HostEnvironment.handSupport(level, mob, b);
+            if (support == null) return;
+            b.braceHand(HostEnvironment.xyz(support.point()), HostEnvironment.xyz(support.normal()), support.left());
+            h.handSupport = support;
+            h.handSupportUntil = b.ticks + 10;
+            h.handSupportReadyAt = b.ticks + 22;
+        }
+    }
+
+    private static HostEnvironment.Vehicle updateVehicle(ServerLevel level, Host h) {
+        AABB box = h.mob.getBoundingBox();
+        HostEnvironment.Vehicle vehicle;
+        if (h.vehicle != null && h.vehicle.isAlive() && h.vehicle.level() == level
+                && h.vehicle.getBoundingBox().intersects(box.inflate(4))) {
+            vehicle = HostEnvironment.vehicle(h.vehicle);
+        } else {
+            vehicle = HostEnvironment.threat(level, h.mob);
+            h.vehicle = vehicle == null ? null : vehicle.entity();
+        }
+        boolean approaching = vehicle != null && vehicle.approaching(box)
+                && h.body.phase == NmBody.Phase.ACTIVE && h.air == Air.NONE && !h.burning
+                && h.body.ticks - h.vehicleHitTick >= 20;
+        if (approaching) {
+            if (!h.bracing) {
+                h.react();
+                h.bracing = true;
+                h.body.startBrace();
+            }
+            h.body.controlBrace(HostEnvironment.xyz(vehicle.center()),
+                    HostEnvironment.xyz(vehicle.velocity().multiply(1, 0, 1).normalize()),
+                    HostEnvironment.xyz(box.getCenter()));
+            h.braceTick = h.body.ticks;
+        } else if (h.bracing && h.body.ticks - h.braceTick > 5) {
+            h.body.stopBrace();
+            h.bracing = false;
+        }
+        return vehicle;
+    }
+
+    private static void release(Host h) {
+        if (!ACTIVE.remove(h.mob, h)) return;
+        BodyIO.sendDrop(h.mob);
+        h.body.destroy();
+    }
+
+    /** Walking into a standing mob shoves it (the guide's "Bumps": past 2.5 m/s, within 0.7 m, moving toward it). */
+    private static void bumps(ServerLevel level) {
+        for (ServerPlayer p : level.players()) {
+            if (p.isSpectator()) continue;
+            Vec3 pv = velocity(p);
+            double speed = Math.hypot(pv.x, pv.z) * 20;
+            if (speed < BUMP_MIN_SPEED) continue;
+            for (Mob mob : level.getEntitiesOfClass(Mob.class, p.getBoundingBox().inflate(0.5, 0, 0.5), BodyManager::isHost)) {
+                Vec3 to = mob.position().subtract(p.position()).multiply(1, 0, 1);
+                if (to.length() > 1.0 || to.length() < 1e-3) continue;
+                if (to.normalize().dot(new Vec3(pv.x, 0, pv.z).normalize()) < 0.5) continue;
+                // Tracked zombies and dummies already get the same player-box impulse.
+                if (ACTIVE.containsKey(mob)) continue;
+                Integer last = LAST_BUMP.get(mob);
+                if (last != null && mob.tickCount - last < BUMP_COOLDOWN) continue;
+                LAST_BUMP.put(mob, mob.tickCount);
+                Host h = ensure(mob, level);
+                if (h == null || h.body.phase != NmBody.Phase.ACTIVE) continue;
+                h.react();
+                double k = BUMP_IMPULSE * Math.min(2.0, speed / 4.3);
+                Vec3 dir = new Vec3(pv.x, 0, pv.z).normalize().scale(k);
+                h.body.shove(null, new double[]{dir.x, dir.y, dir.z}, new double[]{p.getX(), p.getEyeY(), p.getZ()});
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ hits
+
+    /** Animate a successful vanilla attack on the attacker's rig. The hit has already been applied. */
+    public static void meleeAttack(Mob attacker, Entity target) {
+        if (!attacker.isAlive() || !isHost(attacker) || !(attacker.level() instanceof ServerLevel level)) return;
+        Host h = ACTIVE.get(attacker);
+        try {
+            if (h == null) h = ensure(attacker, level, true);
+            if (h == null) return;
+            NmBody b = h.body;
+            if (!h.locomotion || h.air != Air.NONE || b.phase != NmBody.Phase.ACTIVE || b.navigationLanding()
+                    || b.fallen() || h.burning || attacker.isInWater() || attacker.onClimbable()) return;
+
+            Vec3 point = target.getBoundingBox().getCenter().add(0, target.getBbHeight() * 0.14, 0);
+            Vec3 toward = point.subtract(HostEnvironment.vector(b.hipsMc())).multiply(1, 0, 1).normalize();
+            if (toward.horizontalDistanceSqr() < 0.5) return;
+            h.releaseHandSupport();
+            boolean lunge = attacker.onGround() && !b.usingStepSupport();
+            if (lunge) {
+                b.resumeWalking();
+                b.stopWalking();
+                h.walking = false;
+                h.guided = false;
+                h.attackBalanceUntil = b.ticks + ATTACK_BALANCE_TICKS;
+            }
+            boolean left = attacker.getMainArm() == HumanoidArm.LEFT && !attacker.getMainHandItem().isEmpty();
+            b.attackSwing(HostEnvironment.xyz(point), HostEnvironment.xyz(toward), lunge, left);
+            h.attackSwingUntil = b.ticks + ATTACK_SWING_TICKS;
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Could not animate the physical attack for {}", attacker, e);
+            if (h != null) release(h);
+        }
+    }
+
+    public static void golemLaunch(Entity target) {
+        if (!(target instanceof Zombie zombie) || !(target.level() instanceof ServerLevel) || !isHost(zombie)) return;
+        Vec3 speed = zombie.getDeltaMovement();
+        RagdollEntity corpse = GOLEM_CORPSES.remove(zombie);
+        if (speed.y <= 0.04) return;
+        Host h = ACTIVE.get(zombie);
+        try {
+            if (corpse != null) {
+                if (!corpse.isRemoved() && corpse.physicsBody() != null) {
+                    // Tune against the vanilla throw since corpses use Delirium gravity and damping.
+                    Vec3 throwSpeed = speed.multiply(CORPSE_LAUNCH_HORIZONTAL, CORPSE_LAUNCH_VERTICAL,
+                            CORPSE_LAUNCH_HORIZONTAL).scale(20);
+                    corpse.physicsBody().launch(HostEnvironment.xyz(throwSpeed));
+                }
+                return;
+            }
+            if (h == null || !zombie.isAlive()) return;
+            h.react();
+            h.triedGrab = false;
+            h.air(Air.LAUNCHED);
+            h.launchHipHeight = Mth.clamp(h.body.hipsMc()[1] - zombie.getY(), 0.18, 0.82);
+            h.body.launch(HostEnvironment.xyz(speed.scale(20)));
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Could not launch the physics body for {}", zombie, e);
+            if (h != null) release(h);
+        }
+    }
+
+    public static void damageApplied(Mob mob, DamageSource source, float amount) {
+        if (amount <= 0 || !isHost(mob) || !(mob.level() instanceof ServerLevel level)) return;
+        Host h = ACTIVE.get(mob);
+        boolean rising = h != null && h.body.phase == NmBody.Phase.GETUP;
+        boolean physical = isPhysicalHit(source);
+        if (!physical && !rising) return;
+        try {
+            if (h == null) h = ensure(mob, level);
+            if (h == null) return;
+            h.react();
+            if (physical) {
+                applyHit(mob, h.body, source, amount, nmHealth(mob));
+            } else {
+                Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
+                        : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();
+                Vec3 impulse = direction.scale(18 + 3 * amount);
+                h.body.shove(null, HostEnvironment.xyz(impulse), null);
+                h.body.catchFall();
+            }
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Could not apply a physical hit to {}", mob, e);
+            if (h != null) release(h);
+        }
+    }
+
+    static boolean isPhysicalHit(DamageSource s) {
+        return s.is(DamageTypeTags.IS_EXPLOSION) || s.getDirectEntity() instanceof Projectile
+                || (s.getEntity() != null && s.getEntity() == s.getDirectEntity());
+    }
+
+    /** A damage source on a body: the right GTA IV reaction on the right part. */
+    public static void applyHit(Entity owner, NmBody b, DamageSource source, float amount, double health) {
+        Entity direct = source.getDirectEntity();
+        Entity attacker = source.getEntity();
+        b.health = health;
+        if (source.is(DamageTypeTags.IS_EXPLOSION)) {
+            Vec3 pos = source.getSourcePosition() != null ? source.getSourcePosition() : (direct != null ? direct.position() : null);
+            if (pos != null) b.explosion(new double[]{pos.x, pos.y, pos.z}, 5, 15);
+        } else if (Tacz.isBullet(direct)) {
+            // applied with the rest of this tick's bullets (a shotgun's pellets as one blast)
+            GunHits.add(owner, direct, amount, attacker instanceof LivingEntity l ? l.getEyePosition() : null);
+        } else if (direct instanceof Projectile proj) {
+            projectileHit(owner, b, proj, health);
+        } else if (attacker != null && attacker == direct) {
+            Vec3 eye = attacker.getEyePosition();
+            Vec3 look = attacker.getViewVector(1.0f);
+            if (attacker instanceof IronGolem && isHost(owner)) {
+                Vec3 chest = HostEnvironment.vector(b.chestMc());
+                eye = new Vec3(attacker.getX(), chest.y - 0.32, attacker.getZ());
+                look = chest.subtract(eye).normalize();
+            }
+            double k = PUNCH_BASE + PUNCH_PER_DAMAGE * amount;
+            if (attacker instanceof Player p && p.isSprinting()) k += SPRINT_BONUS;
+            double[] e = {eye.x, eye.y, eye.z}, l = {look.x, look.y, look.z};
+            double[] state = b.renderState();
+            b.melee(e, l, k);
+            if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4);
+        }
+    }
+
+    /** A projectile on a body: the shot reaction on the struck part, the arrow stuck where it went in, blood. */
+    public static void projectileHit(Entity owner, NmBody b, Projectile proj, double health) {
+        Vec3 v = proj.getDeltaMovement().scale(20);
+        if (v.lengthSqr() < 1e-6) return;
+        Vec3 back = proj.position().subtract(v.normalize().scale(3));
+        double[] from = {back.x, back.y, back.z}, dir = {v.x, v.y, v.z};
+        double[] state = b.renderState();
+        b.shot(from, dir, health, v.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
+        if (proj instanceof AbstractArrow arrow && arrow.getPierceLevel() == 0) {
+            Wounds.addArrow(owner, state, from, dir);
+        }
+        if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, from, dir, b.lastHit, 1.0);
+    }
+
+    // ------------------------------------------------------------------ guns (TACZ)
+
+    /** This tick's bullets on each body, as GTA IV's weapon reactions; before the bodies step. */
+    private static void applyGunHits(ServerLevel level) {
+        for (Map.Entry<Entity, GunHits.Batch> entry : GunHits.drain().entrySet()) {
+            Entity target = entry.getKey();
+            GunHits.Batch batch = entry.getValue();
+            if (target.level() != level || target.isRemoved() || batch.pellets.isEmpty()) continue;
+            NmBody body;
+            double health;
+            boolean living;
+            Host h = target instanceof Mob m ? ACTIVE.get(m) : null;
+            if (h != null) {
+                if (!h.mob.isAlive()) continue;
+                h.react();
+                body = h.body;
+                health = nmHealth(h.mob);
+                living = true;
+            } else if (target instanceof RagdollEntity r && r.physicsBody() != null) {
+                body = r.physicsBody();
+                body.cancelGetUp();
+                health = r.isCorpse() ? 0 : 150;
+                living = false;
+            } else {
+                continue;
+            }
+            try {
+                applyGunBatch(level, body, batch, health, living);
+            } catch (RuntimeException e) {
+                RagdollForge.LOG.error("Could not apply gun hits to {}", target, e);
+                if (h != null) release(h);
+            }
+        }
+    }
+
+    private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living) {
+        Tacz.Profile gun = batch.profile;
+        double[] state = body.renderState();
+        List<double[]> rays = new ArrayList<>();
+        for (GunHits.Pellet p : batch.pellets) {
+            double[] dir = p.dir();
+            // TACZ judged a headshot on its own upright head box: aim the reaction at the physical head
+            if (p.headshot() && body.phase != NmBody.Phase.DEAD && !body.fallen()) {
+                dir = dev.ragdoll.pose.M.norm(dev.ragdoll.pose.M.sub(body.headMc(), p.from()));
+            }
+            rays.add(new double[]{p.from()[0], p.from()[1], p.from()[2], dir[0], dir[1], dir[2]});
+        }
+        if (gun.shotgun() && rays.size() > 1) {
+            // GTA IV's shotgun task pushes each pellet itself; its force is tuned to this body's size
+            double force = Mth.clamp(20 + 6 * rays.size(), 40, 90);
+            body.gunShotgun(rays, health, 0, gun.set(), force, living);
+        } else {
+            for (int i = 0; i < rays.size(); i++) {
+                double[] r = rays.get(i);
+                body.gunShot(new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, health,
+                        gun.pushFor(batch.pellets.get(i).damage()), gun.set(), gun.force(), living);
+            }
+        }
+        double strength = gun.shotgun() ? 0.35 : 0.8;
+        for (double[] r : rays) {
+            Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, body.lastHit, strength);
+        }
+    }
+
+    /**
+     * TACZ bullets about to cross a ragdolled host's drawn body but miss its vanilla hitbox (an upright
+     * box at the hips while the body lies on the ground): hit it with the bullet's own damage.
+     */
+    private static void catchBullets(ServerLevel level, Host h) {
+        double[] state = h.body.renderState();
+        AABB body = BodyIO.bounds(state);
+        for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
+                e -> e.isAlive() && Tacz.isBullet(e))) {
+            Entity owner = bullet.getOwner();
+            if (owner == h.mob || GunHits.has(h.mob, bullet)) continue;
+            Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
+            double len = v.length();
+            if (len < 0.1) continue;
+            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.3);
+            if (e == null) continue;
+            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
+            if (h.mob.getBoundingBox().inflate(0.3).clip(from, from.add(v)).isPresent()) continue;   // TACZ takes it
+            if (blocked(level, bullet, from, at)) continue;
+            float damage = Tacz.damage(bullet, at, 4f);
+            h.mob.invulnerableTime = 0;
+            h.mob.hurt(level.damageSources().thrown(bullet, owner), damage);
+            bullet.discard();
+            if (!h.mob.isAlive() || ACTIVE.get(h.mob) != h) return;
+        }
+    }
+
+    /** The same for a corpse or dummy: no damage, only the hit. */
+    public static void catchBullets(ServerLevel level, RagdollEntity ragdoll, double[] state) {
+        if (!Tacz.loaded() || state == null) return;
+        AABB body = BodyIO.bounds(state);
+        for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
+                e -> e.isAlive() && Tacz.isBullet(e))) {
+            if (GunHits.has(ragdoll, bullet)) continue;
+            Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
+            double len = v.length();
+            if (len < 0.1) continue;
+            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.3);
+            if (e == null) continue;
+            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
+            if (blocked(level, bullet, from, at)) continue;
+            GunHits.add(ragdoll, bullet, Tacz.damage(bullet, at, 4f), null);
+            bullet.discard();
+        }
+    }
+
+    private static boolean blocked(ServerLevel level, Entity bullet, Vec3 from, Vec3 to) {
+        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bullet))
+                .getType() == HitResult.Type.BLOCK;
+    }
+
+    /**
+     * Arrows that cross a ragdolled host's drawn body but miss its vanilla hitbox (which stays an
+     * upright box at the hips while the body lies on the ground): hit it through the normal damage path.
+     */
+    private static void catchArrows(ServerLevel level, Host h) {
+        double[] state = h.body.renderState();
+        AABB area = BodyIO.bounds(state).inflate(4);
+        for (AbstractArrow arrow : level.getEntitiesOfClass(AbstractArrow.class, area, Entity::isAlive)) {
+            if (((ArrowAccessor) arrow).activeragdoll$isInGround()) continue;
+            if (arrow.getOwner() == h.mob) continue;
+            Vec3 v = arrow.getDeltaMovement();
+            double len = v.length();
+            if (len < 0.1) continue;
+            Wounds.Entry e = Wounds.entry(state, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()}, new double[]{v.x, v.y, v.z}, len + 0.3);
+            if (e == null) continue;
+            if (h.mob.getBoundingBox().inflate(0.3).clip(arrow.position(), arrow.position().add(v)).isPresent()) continue; // vanilla takes it
+            float dmg = (float) Math.ceil(Mth.clamp(len * arrow.getBaseDamage(), 0, Integer.MAX_VALUE));
+            h.mob.hurt(level.damageSources().arrow(arrow, arrow.getOwner()), dmg);
+            level.playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ARROW_HIT, SoundSource.NEUTRAL, 1.0f, 1.1f);
+            arrow.discard();
+            if (!h.mob.isAlive()) return;
+        }
+    }
+
+    /** Debug: shove every host mob / dummy near a point. */
+    public static int shoveNear(ServerLevel level, Vec3 at, Vec3 dir, double strength, Vec3 lookAt) {
+        int n = 0;
+        double[] imp = {dir.x * strength, dir.y * strength, dir.z * strength};
+        double[] look = {lookAt.x, lookAt.y, lookAt.z};
+        for (Mob mob : level.getEntitiesOfClass(Mob.class, new AABB(at, at).inflate(6), BodyManager::isHost)) {
+            Host h = ensure(mob, level);
+            if (h != null && h.body.phase == NmBody.Phase.ACTIVE) {
+                h.react();
+                h.body.shove(null, imp, look);
+                n++;
+            }
+        }
+        for (RagdollEntity r : level.getEntities(RagdollForge.RAGDOLL.get(), e -> e.position().distanceToSqr(at) < 36)) {
+            if (r.shove(imp, look)) n++;
+        }
+        return n;
+    }
+
+    // ------------------------------------------------------------------ death
+
+    /** The mob died: its body (taken over now if it had none) goes limp and becomes a corpse entity. */
+    public static boolean onDeath(LivingEntity host, DamageSource source, ServerLevel level) {
+        if (!(host instanceof Mob mob)) return false;
+        Host h = ACTIVE.remove(mob);
+        if (h == null) {
+            h = ensure(mob, level);
+            if (h == null) return false;
+            ACTIVE.remove(mob);
+            if (isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
+        }
+        h.body.finishStepSupport();
+        h.body.die();
+        RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
+        r.initFromBody(h.body, true);
+        r.captureEquipment(host);
+        if (!level.addFreshEntity(r)) {
+            h.body.destroy();
+            BodyIO.sendDrop(mob);
+            return false;
+        }
+        Wounds.transfer(mob, r);
+        GunHits.transfer(mob, r);   // the killing shot lands on the corpse
+        if (source.getDirectEntity() instanceof IronGolem) GOLEM_CORPSES.put(mob, r);
+        return true;
+    }
+
+    public static List<Host> active() {
+        return List.copyOf(ACTIVE.values());
+    }
+
+    /** Whether Delirium drives this mob now (for tests). */
+    public static boolean hasBody(Mob mob) {
+        return ACTIVE.containsKey(mob);
+    }
+}

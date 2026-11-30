@@ -67,3 +67,24 @@ next to this one (`../delirium-physics`). Run `.\tools\getup-export\build-and-ru
 
 Nothing exported from GTA IV goes into the jar, the repository or a release: `.gitignore` keeps out `*.kv`, `*.xrt`,
 the `nm` files, the SDK library and `activeragdoll.properties`. Each player exports their own.
+
+## Forge build (`forge/`)
+
+A second Gradle build for Forge 1.20.1 (47.2.x). The physics core (`nm/`, `physics/`, `pose/`, `entity/PoseSource`)
+is the Fabric build's own source, compiled into both: keep it free of Minecraft types (`pose/V3`, `pose/Bounds`
+stand in for `Vec3d` / `Box`). Everything Minecraft-facing for Forge is in `forge/src/main/java/dev/ragdoll/forge`,
+in Mojang's names.
+
+- **Build:** `.\tools\build-forge.ps1` (`-Install` copies the jar to `ACTIVERAGDOLL_FORGE_MODS`). Needs
+  `ACTIVERAGDOLL_JDK17` (a full JDK 17: ForgeGradle recompiles Minecraft with it) and, with a non-ASCII user folder,
+  `ACTIVERAGDOLL_GRADLE_HOME` (an ASCII path, e.g. a junction to `.gradle`): Java 17's launcher reads the worker
+  classpath in the system code page.
+- **Game tests:** `gradlew -p forge runGameTestServer -x downloadAssets` with your config folder copied to
+  `forge/run-test/config/activeragdoll`.
+- **TACZ** (Timeless and Classics Zero, optional, reached by reflection in `compat/Tacz`): a bullet's damage goes
+  through the usual damage hook, then `body/GunHits` gathers the tick's bullets per body and applies GTA IV's weapon
+  reaction before the bodies step: the gun type picks the taskparams set, push and bullet force
+  (`NmBody.gunShot`); a shotgun's pellets become one `nm_agent_task_shotgun` blast (`NmBody.gunShotgun`, force
+  40-90: at GTA's 400 the pellets throw this body tens of metres). TACZ's headshot verdict aims the reaction at the
+  physical head. Bullets crossing a lying body (or a corpse) that miss the upright vanilla hitbox are caught by
+  `BodyManager.catchBullets`. The killing shot lands on the corpse.
