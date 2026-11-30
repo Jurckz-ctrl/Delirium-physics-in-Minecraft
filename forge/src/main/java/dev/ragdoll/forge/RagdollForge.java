@@ -71,7 +71,7 @@ public class RagdollForge {
 
     /** From LivingEntity.die, after vanilla dropped the loot (as Fabric's AFTER_DEATH). */
     public static void onDeath(LivingEntity entity, DamageSource source) {
-        if (!BodyManager.HOST_TYPES.contains(entity.getType()) || entity.isBaby()) return;
+        if (!BodyManager.HOST_TYPES.contains(entity.getType())) return;
         if (!(entity.level() instanceof ServerLevel level)) return;
 
         // the body keeps falling from exactly where it was, as a corpse

@@ -2,6 +2,7 @@ package dev.ragdoll.forge.body;
 
 import dev.ragdoll.forge.mixin.EntityStepAccessor;
 import dev.ragdoll.nm.NmBody;
+import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.V3;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
@@ -112,10 +113,11 @@ final class HostEnvironment {
         Vec3 probe = toward.scale(Math.min(0.8, distance + 0.10) / distance);
         Vec3 moved = ((EntityStepAccessor) mob).activeragdoll$resolveStep(probe.add(0, -0.02, 0));
         double maxStep = lowStepHeight(mob);
+        double bodyScale = (mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT).body;
         Vec3 feet = mob.position().add(moved);
         if (moved.y > 0.02) {
             return moved.y <= maxStep && moved.horizontalDistanceSqr() > 0.0004 && canStandAt(level, mob, feet)
-                    ? (NmBody.canBalanceStep(moved.y) ? Step.BALANCE_UP : Step.UP) : Step.BLOCKED;
+                    ? (NmBody.canBalanceStep(moved.y, bodyScale) ? Step.BALANCE_UP : Step.UP) : Step.BLOCKED;
         }
         if (moved.subtract(probe).horizontalDistanceSqr() >= 0.0025) return Step.BLOCKED;
         // Check near the centre so an overlap with the old tread at the back of the hitbox doesn't hide a drop.
@@ -123,7 +125,7 @@ final class HostEnvironment {
         double drop = floorDistance(level, mob, centre, maxStep);
         if (drop >= maxStep) return Step.BLOCKED;
         if (drop <= 0.02) return Step.LEVEL;
-        return NmBody.canBalanceStep(-drop) ? Step.BALANCE_DOWN : Step.DOWN;
+        return NmBody.canBalanceStep(-drop, bodyScale) ? Step.BALANCE_DOWN : Step.DOWN;
     }
 
     static boolean onStairTread(ServerLevel level, Mob mob) {
@@ -152,12 +154,13 @@ final class HostEnvironment {
     }
 
     static Vec3 standingSpot(ServerLevel level, Mob mob, Vec3 hips) {
-        AABB area = new AABB(hips.add(-0.45, -0.95, -0.45), hips.add(0.45, 0.22, 0.45));
+        double scale = (mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT).body;
+        AABB area = new AABB(hips.add(-0.45, -0.95 * scale, -0.45), hips.add(0.45, 0.22 * scale, 0.45));
         Vec3 nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;
         for (var shape : level.getBlockCollisions(mob, area)) {
             for (AABB block : shape.toAabbs()) {
-                if (block.maxY > hips.y + 0.20) continue;
+                if (block.maxY > hips.y + 0.20 * scale) continue;
                 double marginX = Math.min(0.10, block.getXsize() / 2);
                 double marginZ = Math.min(0.10, block.getZsize() / 2);
                 Vec3 spot = new Vec3(Mth.clamp(hips.x, block.minX + marginX, block.maxX - marginX), block.maxY,

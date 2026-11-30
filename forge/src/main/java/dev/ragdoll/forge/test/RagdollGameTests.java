@@ -3,6 +3,7 @@ package dev.ragdoll.forge.test;
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.physics.BipedSize;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -87,6 +88,33 @@ public final class RagdollGameTests {
         helper.succeedWhen(() -> {
             long walking = zombies.stream().filter(zombie -> zombie.getZ() > checkpoint && BodyManager.hasBody(zombie)).count();
             helper.assertTrue(walking >= 7, "only " + walking + " of nine nearby zombies passed the checkpoint");
+        });
+    }
+
+    @GameTest(template = "empty5x5")
+    public static void babyZombieWalksAndLeavesABabyCorpse(GameTestHelper helper) {
+        for (int x = 0; x < 5; x++) {
+            for (int z = 0; z < 10; z++) helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+        }
+        Zombie baby = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(2, 1, 1));
+        baby.setBaby(true);
+        baby.setYRot(0);
+        helper.walkTo(baby, new BlockPos(2, 1, 8), 1.0f);
+        BlockPos start = helper.absolutePos(new BlockPos(2, 1, 1));
+        helper.runAfterDelay(45, () -> {
+            helper.assertTrue(BodyManager.hasBody(baby) && baby.getZ() > start.getZ() + 1.35,
+                    "the baby zombie did not walk with its physical body");
+            double chestHeight = BodyManager.drawnChest(baby).y - baby.getY();
+            helper.assertTrue(chestHeight > 0.30 && chestHeight < 0.85, "the living baby has the wrong height");
+            baby.hurt(helper.getLevel().damageSources().generic(), 1000);
+            AABB area = new AABB(baby.position(), baby.position()).inflate(1.5);
+            var corpses = helper.getLevel().getEntitiesOfClass(RagdollEntity.class, area, RagdollEntity::isCorpse);
+            helper.assertTrue(corpses.size() == 1, "the baby zombie did not leave a corpse");
+            RagdollEntity corpse = corpses.get(0);
+            helper.assertTrue(corpse.size() == BipedSize.BABY && corpse.physicsBody().size() == BipedSize.BABY,
+                    "the corpse lost its baby size");
+            helper.assertTrue(corpse.getBoundingBox().getYsize() < 1.35, "the baby corpse uses adult render bounds");
+            helper.succeed();
         });
     }
 

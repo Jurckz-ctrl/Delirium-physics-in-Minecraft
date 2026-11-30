@@ -7,6 +7,7 @@ import dev.ragdoll.mixin.PersistentProjectileAccessor;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
 import dev.ragdoll.physics.Skeleton;
+import dev.ragdoll.physics.BipedSize;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
 import net.minecraft.entity.Entity;
 import net.minecraft.entity.EntityType;
@@ -55,6 +56,8 @@ public class RagdollEntity extends Entity implements PoseSource {
         }
     }
 
+    private static final TrackedData<Boolean> BABY = DataTracker.registerData(RagdollEntity.class, TrackedDataHandlerRegistry.BOOLEAN);
+
     // ---- server ----
     private NmBody body;
     private boolean dead;
@@ -87,10 +90,11 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void initFromBody(NmBody b, boolean isDead) {
         body = b;
         dead = isDead;
+        dataTracker.set(BABY, b.size() == BipedSize.BABY);
         lastState = b.renderState();
         double[] h = b.hipsMc();
         setPosition(h[0], h[1], h[2]);
-        setBoundingBox(BodyIO.bounds(lastState));
+        setBoundingBox(BodyIO.bounds(lastState, size()));
     }
 
     public NmBody physicsBody() { return body; }
@@ -113,6 +117,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     @Override
     protected void initDataTracker() {
         dataTracker.startTracking(LEFT_HANDED, false);
+        dataTracker.startTracking(BABY, false);
         for (TrackedData<ItemStack> tracked : EQUIPMENT.values()) dataTracker.startTracking(tracked, ItemStack.EMPTY);
     }
     @Override protected void readCustomDataFromNbt(NbtCompound nbt) {}
@@ -161,7 +166,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             lastState = body.renderState();
             double[] h = body.hipsMc();
             setPosition(h[0], h[1], h[2]);
-            setBoundingBox(BodyIO.bounds(lastState));
+            setBoundingBox(BodyIO.bounds(lastState, size()));
             BodyIO.sendState(getId(), lastState, PlayerLookup.tracking(this));
         } catch (RuntimeException e) {
             RagdollMod.LOG.error("Ragdoll {} failed, removing it", getId(), e);
@@ -177,7 +182,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             if (v.lengthSquared() < 0.01) continue;
             // the arrow's path this tick against the drawn body boxes
             if (dev.ragdoll.body.Wounds.entry(lastState, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()},
-                    new double[]{v.x, v.y, v.z}, v.length() + 0.3) == null) continue;
+                    new double[]{v.x, v.y, v.z}, v.length() + 0.3, size()) == null) continue;
             body.cancelGetUp();
             BodyManager.projectileHit(this, body, arrow, dead ? 0 : 150);
             getWorld().playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ENTITY_ARROW_HIT, SoundCategory.NEUTRAL, 1.0f, 1.1f);
@@ -220,7 +225,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             System.arraycopy(state, 0, curState, 0, STATE_FLOATS);
             System.arraycopy(state, 0, prevState, 0, STATE_FLOATS);
             hasState = true;
-            setBoundingBox(BodyIO.bounds(curState));
+            setBoundingBox(BodyIO.bounds(curState, size()));
         }
     }
 
@@ -228,12 +233,15 @@ public class RagdollEntity extends Entity implements PoseSource {
         if (!hasState) return;
         System.arraycopy(curState, 0, prevState, 0, STATE_FLOATS);
         System.arraycopy(netState, 0, curState, 0, STATE_FLOATS);
-        setBoundingBox(BodyIO.bounds(curState));
+        setBoundingBox(BodyIO.bounds(curState, size()));
     }
 
     public boolean hasState() {
         return hasState;
     }
+
+    @Override
+    public BipedSize size() { return dataTracker.get(BABY) ? BipedSize.BABY : BipedSize.ADULT; }
 
     @Override
     public void lerpPart(int part, float tickDelta, double[] tOut, Quaternionf qOut) {

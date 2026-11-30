@@ -1,5 +1,8 @@
 package dev.ragdoll.forge.mixin.client;
 
+import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.physics.BipedSize;
+
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.forge.client.ClientBodies;
@@ -23,8 +26,9 @@ public abstract class LivingEntityRendererMixin {
             at = @At("HEAD"), cancellable = true)
     private void activeragdoll$renderBody(LivingEntity entity, float yaw, float partialTick, PoseStack poseStack,
                                           MultiBufferSource buffers, int light, CallbackInfo ci) {
-        ClientBodies.Pose pose = ClientBodies.get(entity.getId());
-        if (pose == null) return;
+        ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
+        if (tracked == null) return;
+        PoseSource pose = PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
         ci.cancel();
         if (entity.isInvisible()) return;
         @SuppressWarnings("unchecked")

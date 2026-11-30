@@ -139,9 +139,10 @@ public final class LimbMesh {
             double[] tU = t.clone(), qU = {qf.x, qf.y, qf.z, qf.w};
             pose.lerpPart(l.lower, tickDelta, t, qf);
             double[] tL = t.clone(), qL = {qf.x, qf.y, qf.z, qf.w};
-            double[] jL = toL(l.joint[0], l.joint[1], l.joint[2]);
+            double scale = pose.size().body;
+            double[] jL = toL(l.joint[0], l.joint[1], l.joint[2], scale);
             double[] jU = M.add(tU, M.rot(qU, jL)), jLo = M.add(tL, M.rot(qL, jL));
-            Skin skin = new Skin(tU, qU, tL, qL, jL, jU, jLo, l.joint[1], ex, ey, ez);
+            Skin skin = new Skin(tU, qU, tL, qL, jL, jU, jLo, l.joint[1], ex, ey, ez, scale);
             for (C[] q : mesh[n]) {
                 double[][] p = new double[4][];
                 for (int i = 0; i < 4; i++) p[i] = skin.apply(q[i].x, q[i].y, q[i].z);
@@ -166,19 +167,21 @@ public final class LimbMesh {
         double[] tU = t.clone(), qU = {qf.x, qf.y, qf.z, qf.w};
         pose.lerpPart(l.lower, 0, t, qf);
         double[] tL = t.clone(), qL = {qf.x, qf.y, qf.z, qf.w};
-        double[] jL = toL(l.joint[0], l.joint[1], l.joint[2]);
-        return new Skin(tU, qU, tL, qL, jL, M.add(tU, M.rot(qU, jL)), M.add(tL, M.rot(qL, jL)), l.joint[1], 0, 0, 0).apply(mx, my, mz);
+        double scale = pose.size().body;
+        double[] jL = toL(l.joint[0], l.joint[1], l.joint[2], scale);
+        return new Skin(tU, qU, tL, qL, jL, M.add(tU, M.rot(qU, jL)), M.add(tL, M.rot(qL, jL)),
+                l.joint[1], 0, 0, 0, scale).apply(mx, my, mz);
     }
 
-    private static double[] toL(double mx, double my, double mz) {
-        return new double[]{-mx / 16.0, -my / 16.0, mz / 16.0};
+    private static double[] toL(double mx, double my, double mz, double scale) {
+        return new double[]{-mx * scale / 16, -my * scale / 16, mz * scale / 16};
     }
 
     /** Linear-in-rotation skinning about the joint: rings near it take a blend of both segments' turn. */
     private record Skin(double[] tU, double[] qU, double[] tL, double[] qL, double[] jL, double[] jU, double[] jLo,
-                        double jy, double ex, double ey, double ez) {
+                         double jy, double ex, double ey, double ez, double scale) {
         double[] apply(double mx, double my, double mz) {
-            double[] l = toL(mx, my, mz);
+            double[] l = toL(mx, my, mz, scale);
             double w = M.smoothstep(jy - BEND, jy + BEND, my);
             double[] w0;
             if (w <= 0) w0 = M.add(tU, M.rot(qU, l));

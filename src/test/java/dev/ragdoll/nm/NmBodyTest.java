@@ -1,5 +1,6 @@
 package dev.ragdoll.nm;
 
+import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.pose.M;
 import org.junit.jupiter.api.Test;
@@ -810,6 +811,42 @@ class NmBodyTest {
             }
         }
         if (moved[2] < moved[0] + 1.0) throw new AssertionError("the killing blast doesn't carry the corpse off");
+    }
+
+    @Test
+    void babyZombieFitsWalksAndGetsUpAtItsOwnScale() {
+        NmSystem system = nm();
+        NmSystem.FittedBody baby = system.body(BipedSize.BABY);
+        if (Math.abs(baby.scale() / system.scale - 0.5) > 0.015
+                || system.lib.nm_build_get_weight(baby.build()) >= system.lib.nm_build_get_weight(system.build) * 0.5) {
+            throw new AssertionError("the native fit did not shrink the world scale and mass");
+        }
+        NmBody body = NmBody.takeOver(system, new double[]{0.5, 64, 0.5}, 0, 0, 0, 0, new double[3],
+                floor(), BipedSize.BABY);
+        try {
+            body.startWalking();
+            run(body, 20, 0);
+            if (!body.uprightAt(64) || body.headMc()[1] > 65) throw new AssertionError("baby did not stand at baby height: " + line(body));
+            double start = body.hipsMc()[2];
+            for (int i = 0; i < 40; i++) {
+                body.walk(0, 1, 1.2);
+                body.tick(false);
+            }
+            if (body.fallen() || body.hipsMc()[2] - start < 1.0) throw new AssertionError("baby did not walk: " + line(body));
+            body.stopWalking();
+            body.shove(null, new double[]{240, 0, 0}, null);
+            run(body, 55, 0);
+            if (body.uprightAt(64)) throw new AssertionError("baby did not fall after a strong shove");
+            double[] h = body.hipsMc();
+            body.startGetUp(new double[]{h[0], 64, h[2]});
+            run(body, 42, 0);
+            if (!body.getUpDone()) throw new AssertionError("baby get-up did not finish");
+            body.finishGetUpAndBalance();
+            run(body, 15, 0);
+            if (!body.uprightAt(64) || body.headMc()[1] > 65) throw new AssertionError("baby did not recover at its own height: " + line(body));
+        } finally {
+            body.destroy();
+        }
     }
 
     @Test

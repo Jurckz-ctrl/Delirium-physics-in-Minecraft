@@ -65,7 +65,7 @@ public class RagdollMod implements ModInitializer {
     }
 
     private static void onDeath(LivingEntity entity, DamageSource source) {
-        if (!BodyManager.HOST_TYPES.contains(entity.getType()) || entity.isBaby()) return;
+        if (!BodyManager.HOST_TYPES.contains(entity.getType())) return;
         if (!(entity.getWorld() instanceof ServerWorld world)) return;
 
         // the body keeps falling from exactly where it was, as a corpse

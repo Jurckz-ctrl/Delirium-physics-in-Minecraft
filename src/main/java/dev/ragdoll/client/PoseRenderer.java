@@ -38,7 +38,8 @@ public final class PoseRenderer {
             matrices.push();
             matrices.translate(t[0] - ex, t[1] - ey, t[2] - ez);
             matrices.multiply(q);
-            matrices.scale(-1f, -1f, 1f);
+            float scale = (float) pose.size().part(p);
+            matrices.scale(-scale, -scale, scale);
             drawPart(parts[p], PIVOTS[p], matrices, vc, light, overlay);
             if (p == Skeleton.HEAD) drawPart(HumanoidModel.hat(), PIVOTS[p], matrices, vc, light, overlay);
             matrices.pop();
@@ -62,7 +63,8 @@ public final class PoseRenderer {
             matrices.push();
             matrices.translate(t[0] - ex, t[1] - ey, t[2] - ez);
             matrices.multiply(q);
-            matrices.scale(-1f, -1f, 1f);   // now in the box's absolute model space (/16)
+            float scale = (float) pose.size().part((int) a[0]);
+            matrices.scale(-scale, -scale, scale);
             ClientWounds.drawArrow(matrices, vcp, light, entity, a, tickDelta);
             matrices.pop();
         }

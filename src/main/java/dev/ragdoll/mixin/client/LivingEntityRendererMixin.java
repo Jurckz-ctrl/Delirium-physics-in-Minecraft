@@ -1,5 +1,8 @@
 package dev.ragdoll.mixin.client;
 
+import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.physics.BipedSize;
+
 import dev.ragdoll.client.ClientBodies;
 import dev.ragdoll.client.EquipmentRenderer;
 import dev.ragdoll.client.PoseRenderer;
@@ -22,8 +25,9 @@ public abstract class LivingEntityRendererMixin {
             at = @At("HEAD"), cancellable = true)
     private void activeragdoll$renderBody(LivingEntity entity, float yaw, float tickDelta, MatrixStack matrices,
                                           VertexConsumerProvider vertexConsumers, int light, CallbackInfo ci) {
-        ClientBodies.Pose pose = ClientBodies.get(entity.getId());
-        if (pose == null) return;
+        ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
+        if (tracked == null) return;
+        PoseSource pose = PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
         ci.cancel();
         if (entity.isInvisible()) return;
         @SuppressWarnings("unchecked")

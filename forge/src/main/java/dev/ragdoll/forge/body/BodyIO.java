@@ -3,6 +3,7 @@ package dev.ragdoll.forge.body;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
+import dev.ragdoll.physics.BipedSize;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
@@ -66,12 +67,17 @@ public final class BodyIO {
 
     /** Axis aligned bounds of the render boxes. */
     public static AABB bounds(double[] state) {
+        return bounds(state, BipedSize.ADULT);
+    }
+
+    public static AABB bounds(double[] state, BipedSize size) {
         double[] mn = {1e18, 1e18, 1e18}, mx = {-1e18, -1e18, -1e18};
         for (int p = 0; p < Skeleton.PARTS; p++) {
             int o = p * 7;
             double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
             for (int c = 0; c < Skeleton.CORNERS; c++) {
-                double[] w = dev.ragdoll.pose.M.add(new double[]{state[o], state[o + 1], state[o + 2]}, dev.ragdoll.pose.M.rot(q, Skeleton.BIND[p][c]));
+                double[] corner = dev.ragdoll.pose.M.mul(Skeleton.BIND[p][c], size.part(p));
+                double[] w = dev.ragdoll.pose.M.add(new double[]{state[o], state[o + 1], state[o + 2]}, dev.ragdoll.pose.M.rot(q, corner));
                 for (int i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], w[i]); mx[i] = Math.max(mx[i], w[i]); }
             }
         }

@@ -159,6 +159,7 @@ public final class EquipmentRenderer {
         pose.lerpPart(part, tickDelta, t, q);
         matrices.translate(t[0] - x, t[1] - y, t[2] - z);
         matrices.multiply(q);
-        matrices.scale(-1, -1, 1);
+        float scale = (float) pose.size().part(part);
+        matrices.scale(-scale, -scale, scale);
     }
 }

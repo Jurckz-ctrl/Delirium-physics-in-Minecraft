@@ -45,7 +45,8 @@ public final class PoseRenderer {
             poseStack.pushPose();
             poseStack.translate(t[0] - ex, t[1] - ey, t[2] - ez);
             poseStack.mulPose(q);
-            poseStack.scale(-1f, -1f, 1f);
+            float scale = (float) pose.size().part(p);
+            poseStack.scale(-scale, -scale, scale);
             drawPart(parts[p], PIVOTS[p], poseStack, vc, light, overlay);
             if (p == Skeleton.HEAD) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
             poseStack.popPose();
@@ -69,7 +70,8 @@ public final class PoseRenderer {
             poseStack.pushPose();
             poseStack.translate(t[0] - ex, t[1] - ey, t[2] - ez);
             poseStack.mulPose(q);
-            poseStack.scale(-1f, -1f, 1f);   // now in the box's absolute model space (/16)
+            float scale = (float) pose.size().part((int) a[0]);
+            poseStack.scale(-scale, -scale, scale);
             ClientWounds.drawArrow(poseStack, buffers, light, entity, a, tickDelta);
             poseStack.popPose();
         }

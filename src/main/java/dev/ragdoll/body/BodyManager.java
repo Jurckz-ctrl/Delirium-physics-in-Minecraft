@@ -5,6 +5,7 @@ import dev.ragdoll.entity.RagdollEntity;
 import dev.ragdoll.nm.BodyContacts;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
+import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.M;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -176,7 +177,7 @@ public final class BodyManager {
     }
 
     static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof MobEntity m && !m.isBaby() && !m.hasVehicle();
+        return HOST_TYPES.contains(e.getType()) && e instanceof MobEntity m && !m.hasVehicle();
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -240,7 +241,7 @@ public final class BodyManager {
         double vy = mob.isOnGround() ? 0 : v.y;
         NmBody body = NmBody.takeOver(nm, feet, mob.bodyYaw, mob.limbAnimator.getPos(),
                 locomotion ? 0 : mob.limbAnimator.getSpeed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
-                BodyIO.collectTerrain(world, feet));
+                BodyIO.collectTerrain(world, feet), mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
         body.health = nmHealth(mob);
         body.setStrength(1 + 0.6 * mob.getAttributeValue(EntityAttributes.GENERIC_KNOCKBACK_RESISTANCE));
         h = new Host(mob, body);
@@ -434,7 +435,7 @@ public final class BodyManager {
         HostEnvironment.Vehicle vehicle = updateVehicle(world, h);
 
         double[] previousPose = b.renderState();
-        Box bodyBounds = BodyIO.bounds(previousPose);
+        Box bodyBounds = BodyIO.bounds(previousPose, b.size());
         List<double[]> players = playerBoxes(world, bodyBounds.expand(1.5));
         if (HostEnvironment.movingPlayerContact(players, bodyBounds)) h.playerContactUntil = mob.age + 5;
         boolean playerContact = mob.age < h.playerContactUntil;
@@ -488,7 +489,7 @@ public final class BodyManager {
         if (h.followingLaunch()) b.followLaunchHeight(vanillaFeet.y + h.launchHipHeight, mob.getVelocity().y * 20);
         Vec3d hips = HostEnvironment.vector(b.hipsMc());
         if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.isOnGround()
-                && (b.fallen() || b.headMc()[1] - hips.y < 0.40)) {
+                && (b.fallen() || b.headMc()[1] - hips.y < 0.40 * b.size().body)) {
             h.react();
         }
         if (h.locomotion) {
@@ -507,7 +508,7 @@ public final class BodyManager {
                 feet = h.ledge.keepOutside(feet, mob.getWidth() / 2 + 0.02);
             }
             if (h.air == Air.HANGING) {
-                feet = new Vec3d(feet.x, hips.y - 0.75, feet.z);
+                feet = new Vec3d(feet.x, hips.y - b.standingHipHeight(), feet.z);
                 mob.fallDistance = 0;
                 vy = b.verticalSpeed() / 20;
             } else if (h.air != Air.NONE && !mob.isOnGround() && !h.followingLaunch()) {
@@ -587,7 +588,7 @@ public final class BodyManager {
         double maxStep = HostEnvironment.lowStepHeight(mob);
         if (movement.y > 0.02) {
             if (movement.y > maxStep || !HostEnvironment.canStandAt(world, mob, mob.getPos())) return StepWalk.NONE;
-            return canBalance && NmBody.canBalanceStep(movement.y) ? StepWalk.BALANCE : StepWalk.GUIDED;
+            return canBalance && NmBody.canBalanceStep(movement.y, h.body.size().body) ? StepWalk.BALANCE : StepWalk.GUIDED;
         }
         if (movement.y < -0.02) {
             double travelled = Math.max(-movement.y, mob.fallDistance);
@@ -595,7 +596,7 @@ public final class BodyManager {
             double remaining = maxStep - travelled;
             double below = mob.isOnGround() ? 0 : HostEnvironment.floorDistance(world, mob, mob.getBoundingBox(), remaining);
             if (!mob.isOnGround() && below >= remaining) return StepWalk.NONE;
-            return canBalance && NmBody.canBalanceStep(-travelled - below) ? StepWalk.BALANCE : StepWalk.GUIDED;
+            return canBalance && NmBody.canBalanceStep(-travelled - below, h.body.size().body) ? StepWalk.BALANCE : StepWalk.GUIDED;
         }
         if (mob.isOnGround() && (mob.age < h.lowStepUntil
                 || h.body.usingStepSupport() && movement.horizontalLengthSquared() > 0.0001
@@ -630,7 +631,7 @@ public final class BodyManager {
         } else if (h.airborneGuidance) {
             h.airborneGuidance = false;
             b.startNavigationLanding();
-            h.guidedHipHeight = 0.75;
+            h.guidedHipHeight = b.standingHipHeight();
         }
         if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
                 && (balanceStep || HostEnvironment.walking(h.mob))) {
@@ -655,7 +656,8 @@ public final class BodyManager {
         h.slowWalkTicks = 0;
         h.walking = false;
         h.guided = true;
-        h.guidedHipHeight = MathHelper.clamp(h.body.hipsMc()[1] - h.lastFeet.y, 0.65, 0.79);
+        double scale = h.body.size().body;
+        h.guidedHipHeight = MathHelper.clamp(h.body.hipsMc()[1] - h.lastFeet.y, 0.65 * scale, 0.79 * scale);
     }
 
     private static void moveWithLocomotion(ServerWorld world, Host h, Vec3d feet, Vec3d movement,
@@ -673,9 +675,10 @@ public final class BodyManager {
             Vec3d root = next;
             if (balanceStep) {
                 // Put the host hitbox on the terrain under the physical root as the feet cross the edge.
-                double height = h.body.groundHeight(hips.x, hips.z, h.lastFeet.y - NmBody.BALANCE_STEP_DOWN - 0.02,
-                        h.lastFeet.y + NmBody.BALANCE_STEP_UP + 0.02);
-                root = Double.isFinite(height) && NmBody.canBalanceStep(height - h.lastFeet.y)
+                double scale = h.body.size().body;
+                double height = h.body.groundHeight(hips.x, hips.z, h.lastFeet.y - NmBody.BALANCE_STEP_DOWN * scale - 0.02,
+                        h.lastFeet.y + NmBody.BALANCE_STEP_UP * scale + 0.02);
+                root = Double.isFinite(height) && NmBody.canBalanceStep(height - h.lastFeet.y, scale)
                         ? new Vec3d(hips.x, height, hips.z) : null;
             }
             boolean safe = root != null && HostEnvironment.safeWalk(world, h.mob, root);
@@ -753,7 +756,7 @@ public final class BodyManager {
             b.startHighFall();
         }
         if (h.air == Air.HIGH_FALL) {
-            Vec3d feet = HostEnvironment.vector(b.hipsMc()).add(0, -0.7, 0);
+            Vec3d feet = HostEnvironment.vector(b.hipsMc()).add(0, -0.7 * b.size().body, 0);
             double depth = MathHelper.clamp(-b.verticalSpeed() * 0.10, 0.45, 5.0);
             if (HostEnvironment.nearLanding(world, mob, feet, depth)) {
                 b.catchFall();
@@ -962,7 +965,7 @@ public final class BodyManager {
             double[] e = {eye.x, eye.y, eye.z}, l = {look.x, look.y, look.z};
             double[] state = b.renderState();
             b.melee(e, l, k);
-            if (owner.getWorld() instanceof ServerWorld sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4);
+            if (owner.getWorld() instanceof ServerWorld sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4, b.size());
         }
     }
 
@@ -975,9 +978,9 @@ public final class BodyManager {
         double[] state = b.renderState();
         b.shot(from, dir, health, v.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
         if (proj instanceof net.minecraft.entity.projectile.PersistentProjectileEntity arrow && arrow.getPierceLevel() == 0) {
-            Wounds.addArrow(owner, state, from, dir);
+            Wounds.addArrow(owner, state, from, dir, b.size());
         }
-        if (owner.getWorld() instanceof ServerWorld sw) Wounds.bleedAt(sw, state, from, dir, b.lastHit, 1.0);
+        if (owner.getWorld() instanceof ServerWorld sw) Wounds.bleedAt(sw, state, from, dir, b.lastHit, 1.0, b.size());
     }
 
     /**
@@ -986,7 +989,7 @@ public final class BodyManager {
      */
     private static void catchArrows(ServerWorld world, Host h) {
         double[] state = h.body.renderState();
-        Box area = BodyIO.bounds(state).expand(4);
+        Box area = BodyIO.bounds(state, h.body.size()).expand(4);
         for (net.minecraft.entity.projectile.PersistentProjectileEntity arrow :
                 world.getEntitiesByClass(net.minecraft.entity.projectile.PersistentProjectileEntity.class, area, Entity::isAlive)) {
             if (((dev.ragdoll.mixin.PersistentProjectileAccessor) arrow).activeragdoll$isInGround()) continue;
@@ -994,7 +997,8 @@ public final class BodyManager {
             Vec3d v = arrow.getVelocity();
             double len = v.length();
             if (len < 0.1) continue;
-            Wounds.Entry e = Wounds.entry(state, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()}, new double[]{v.x, v.y, v.z}, len + 0.3);
+            Wounds.Entry e = Wounds.entry(state, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()}, new double[]{v.x, v.y, v.z}, len + 0.3,
+                    h.body.size());
             if (e == null) continue;
             if (h.mob.getBoundingBox().expand(0.3).raycast(arrow.getPos(), arrow.getPos().add(v)).isPresent()) continue; // vanilla takes it
             float dmg = (float) Math.ceil(MathHelper.clamp(len * arrow.getDamage(), 0, Integer.MAX_VALUE));

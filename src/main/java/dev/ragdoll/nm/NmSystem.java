@@ -2,6 +2,8 @@ package dev.ragdoll.nm;
 
 import com.sun.jna.Native;
 import com.sun.jna.Pointer;
+import dev.ragdoll.physics.BipedSize;
+import dev.ragdoll.physics.Skeleton;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -21,13 +23,14 @@ public final class NmSystem {
     /** The body fitted to the Minecraft biped's bones. */
     public final Pointer build;
     public final float scale;
-    final PartShape[] contactShapes;
-    final double inverseBodyMass;
+    private final FittedBody adult;
+    private FittedBody baby;
     public final int[] map;
     public final int[] parents = McRig.PARENT.clone();
     public final Path dir;
 
     record PartShape(double radius, double halfLength, double inverseMass, double inverseInertia) {}
+    record FittedBody(Pointer build, float scale, PartShape[] contactShapes, double inverseBodyMass) {}
 
     private static NmSystem instance;
     private static String failure;
@@ -127,8 +130,7 @@ public final class NmSystem {
         scale = lib.nm_build_get_scale(build);
         // the Minecraft head is a 0.5 block cube, twice a person's: a bigger, higher head capsule
         lib.nm_build_set_head(build, 0.06f * scale, 1.9f);
-        contactShapes = loadContactShapes();
-        inverseBodyMass = 1.0 / lib.nm_build_get_weight(build);
+        adult = fittedBody(build, scale, BipedSize.ADULT);
         // a Minecraft body isn't shaped like the game man (short legs, big head): search the game's own
         // balance settings for ones it stands with (cached in tune.txt after the first run)
         long t0 = System.nanoTime();
@@ -139,21 +141,44 @@ public final class NmSystem {
         clips = GetUpClips.load(nmDir.resolve("getup.txt"));
     }
 
-    private PartShape[] loadContactShapes() {
+    synchronized FittedBody body(BipedSize size) {
+        if (size == BipedSize.ADULT) return adult;
+        if (baby == null) {
+            float[] joints = new float[21 * 3];
+            float[] rest = McRig.bindPositions();
+            for (int i = 0; i < rest.length; i++) rest[i] *= (float) size.body;
+            check(lib.nm_rig_joints(McRig.BONES, parents, rest, map.clone(), joints), "map baby zombie joints");
+            Pointer fitted = lib.nm_build_fit_sized(baseBuild, joints, 2 /* NM_SIZE_AUTO */);
+            if (fitted == null) throw new IllegalStateException("fit baby zombie body: " + lastError());
+            try {
+                float fittedScale = lib.nm_build_get_scale(fitted);
+                float headRatio = (float) (size.part(Skeleton.HEAD) / size.body);
+                check(lib.nm_build_set_head(fitted, 0.06f * fittedScale * headRatio, 1.9f * headRatio), "fit baby head");
+                check(lib.nm_build_tune(fitted, 64), "tune baby balance");
+                baby = fittedBody(fitted, fittedScale, size);
+            } catch (RuntimeException e) {
+                lib.nm_build_destroy(fitted);
+                throw e;
+            }
+        }
+        return baby;
+    }
+
+    private FittedBody fittedBody(Pointer build, float scale, BipedSize size) {
         int count = check(lib.nm_build_part_count(build), "body part count");
         PartShape[] shapes = new PartShape[count];
         float[] mass = new float[1], radius = new float[1], halfLength = new float[1];
         for (int i = 0; i < count; i++) {
             check(lib.nm_build_part_info(build, i, mass, radius, halfLength, null), "body part shape");
             // Pad narrow hands and feet toward Minecraft's visible block-shaped limbs.
-            double r = Math.max(0.085, radius[0] * scale);
+            double r = Math.max(0.085 * size.body, radius[0] * scale);
             double h = halfLength[0] * scale;
             double inverseMass = 1 / (mass[0] * Math.pow(scale, 3));
             // The contact torque normal to the capsule's long axis uses its cross-sectional inertia.
             double inverseInertia = inverseMass / (0.4 * r * r + h * h / 3);
             shapes[i] = new PartShape(r, h, inverseMass, inverseInertia);
         }
-        return shapes;
+        return new FittedBody(build, scale, shapes, 1.0 / lib.nm_build_get_weight(build));
     }
 
     /** GTA IV's get-up clips on our rig, or null. */

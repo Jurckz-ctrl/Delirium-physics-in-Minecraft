@@ -2,6 +2,7 @@ package dev.ragdoll.body;
 
 import dev.ragdoll.RagdollMod;
 import dev.ragdoll.physics.Skeleton;
+import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.M;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.PlayerLookup;
@@ -44,6 +45,10 @@ public final class Wounds {
      * @param state render state (7 doubles per box: t, q; world = t + q * L)
      */
     public static Entry entry(double[] state, double[] from, double[] dir, double maxLen) {
+        return entry(state, from, dir, maxLen, BipedSize.ADULT);
+    }
+
+    public static Entry entry(double[] state, double[] from, double[] dir, double maxLen, BipedSize size) {
         if (state == null) return null;
         double[] d = M.norm(dir);
         Entry best = null;
@@ -51,8 +56,10 @@ public final class Wounds {
         for (int p = 0; p < Skeleton.PARTS; p++) {
             int o = p * 7;
             double[] qi = M.qConj(new double[]{state[o + 3], state[o + 4], state[o + 5], state[o + 6]});
-            double[] lo = M.rot(qi, M.sub(from, new double[]{state[o], state[o + 1], state[o + 2]}));
-            double[] ld = M.rot(qi, d);
+            double scale = size.part(p);
+            double[] lo = M.mul(M.rot(qi, M.sub(from, new double[]{state[o], state[o + 1], state[o + 2]})), 1 / scale);
+            double[] localDir = M.rot(qi, d);
+            double[] ld = M.mul(localDir, 1 / scale);
             double s0 = 0, s1 = maxLen;
             boolean miss = false;
             for (int a = 0; a < 3 && !miss; a++) {
@@ -69,15 +76,15 @@ public final class Wounds {
             }
             if (!miss && s0 < bestS) {
                 bestS = s0;
-                best = new Entry(p, M.add(from, M.mul(d, s0)), M.add(lo, M.mul(ld, s0)), ld);
+                best = new Entry(p, M.add(from, M.mul(d, s0)), M.add(lo, M.mul(ld, s0)), localDir);
             }
         }
         return best;
     }
 
     /** Sticks an arrow where its flight line enters the drawn body, its head 1.5 px in. */
-    public static Entry addArrow(Entity owner, double[] state, double[] fromMc, double[] dirMc) {
-        Entry e = entry(state, fromMc, dirMc, 12);
+    public static Entry addArrow(Entity owner, double[] state, double[] fromMc, double[] dirMc, BipedSize size) {
+        Entry e = entry(state, fromMc, dirMc, 12, size);
         if (e == null) return null;
         double[] l = M.add(e.local(), M.mul(e.localDir(), 1.5 / 16));
         double[] ld = e.localDir();
@@ -92,8 +99,9 @@ public final class Wounds {
     }
 
     /** Blood where a blow along `dirMc` from `fromMc` meets the drawn body (or at `fallback`). */
-    public static void bleedAt(ServerWorld world, double[] state, double[] fromMc, double[] dirMc, double[] fallback, double strength) {
-        Entry e = entry(state, fromMc, dirMc, 12);
+    public static void bleedAt(ServerWorld world, double[] state, double[] fromMc, double[] dirMc, double[] fallback,
+                               double strength, BipedSize size) {
+        Entry e = entry(state, fromMc, dirMc, 12, size);
         double[] at = e != null ? M.sub(e.world(), M.mul(M.norm(dirMc), 0.04)) : fallback;
         bleed(world, at, dirMc, strength);
     }

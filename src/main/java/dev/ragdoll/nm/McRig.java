@@ -1,6 +1,7 @@
 package dev.ragdoll.nm;
 
 import dev.ragdoll.pose.M;
+import dev.ragdoll.physics.BipedSize;
 
 import static dev.ragdoll.physics.Skeleton.*;
 
@@ -336,16 +337,26 @@ public final class McRig {
      * world = t + R * L, then R as x y z w) from bone frames in NM space around `origin` (MC world).
      */
     public static double[] renderState(double[][] bones, double[] origin) {
+        return renderState(bones, origin, BipedSize.ADULT);
+    }
+
+    static double[] renderState(double[][] bones, double[] origin, BipedSize size) {
         double[] st = new double[PARTS * 7];
         for (int p = 0; p < PARTS; p++) {
             int b = PART_BONE[p];
             double[] bq = {bones[b][3], bones[b][4], bones[b][5], bones[b][6]};
             double[] bp = {bones[b][0], bones[b][1], bones[b][2]};
             double[] qNm = M.qMul(bq, PART_ROT[p]);
-            double[] cNm = M.add(bp, M.rot(bq, M.sub(PART_CENTER[p], BIND[b])));
+            double partScale = size.part(p);
+            double[] offset = M.mul(M.sub(PART_CENTER[p], BIND[b]), partScale);
+            if (p == HEAD) {
+                // The bigger baby head grows from the neck, where the vanilla model pivots.
+                offset = M.add(offset, M.mul(M.sub(BIND[b], BIND[NECK]), partScale - size.body));
+            }
+            double[] cNm = M.add(M.mul(bp, size.body), M.rot(bq, offset));
             double[] cMc = {cNm[0] + origin[0], cNm[2] + origin[1], -cNm[1] + origin[2]};
             double[] qMc = nmToMcRot(qNm);
-            double[] t = M.sub(cMc, M.rot(qMc, BIND_CENTER[p]));
+            double[] t = M.sub(cMc, M.rot(qMc, M.mul(BIND_CENTER[p], partScale)));
             int o = p * 7;
             st[o] = t[0]; st[o + 1] = t[1]; st[o + 2] = t[2];
             st[o + 3] = qMc[0]; st[o + 4] = qMc[1]; st[o + 5] = qMc[2]; st[o + 6] = qMc[3];

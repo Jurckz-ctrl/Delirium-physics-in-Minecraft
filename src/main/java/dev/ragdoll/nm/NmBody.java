@@ -1,6 +1,7 @@
 package dev.ragdoll.nm;
 
 import com.sun.jna.Pointer;
+import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.M;
 import dev.ragdoll.pose.V3;
 
@@ -28,6 +29,8 @@ public final class NmBody {
 
     private final NmSystem nm;
     private final NmLib L;
+    private final NmSystem.FittedBody fitted;
+    private final BipedSize size;
     private Pointer world, agent, rig;
     /** Minecraft world position of the NM origin. */
     public final double[] origin;
@@ -61,11 +64,17 @@ public final class NmBody {
     private int downSince = -1;
     private double downX, downZ;
 
-    private NmBody(NmSystem nm, double[] origin) {
+    private NmBody(NmSystem nm, double[] origin, BipedSize size) {
         this.nm = nm;
         this.L = nm.lib;
         this.origin = origin;
+        this.size = size;
+        this.fitted = nm.body(size);
     }
+
+    public BipedSize size() { return size; }
+
+    public double standingHipHeight() { return 0.75 * size.body; }
 
     /**
      * Takes a standing / walking biped over without a snap (nm_rig_take from its animated pose).
@@ -76,14 +85,19 @@ public final class NmBody {
      */
     public static NmBody takeOver(NmSystem nm, double[] feetMc, double mcYaw, double limbPos, double limbSpeed,
                                   double armPitch, double[] velMc, List<double[]> terrain) {
-        NmBody b = new NmBody(nm, new double[]{Math.floor(feetMc[0]), Math.floor(feetMc[1]), Math.floor(feetMc[2])});
+        return takeOver(nm, feetMc, mcYaw, limbPos, limbSpeed, armPitch, velMc, terrain, BipedSize.ADULT);
+    }
+
+    public static NmBody takeOver(NmSystem nm, double[] feetMc, double mcYaw, double limbPos, double limbSpeed,
+                                  double armPitch, double[] velMc, List<double[]> terrain, BipedSize size) {
+        NmBody b = new NmBody(nm, new double[]{Math.floor(feetMc[0]), Math.floor(feetMc[1]), Math.floor(feetMc[2])}, size);
         NmLib L = nm.lib;
         b.world = L.nm_world_create();
-        L.nm_world_set_scale(b.world, nm.scale);
+        L.nm_world_set_scale(b.world, b.fitted.scale());
         b.setTerrain(terrain);
-        double[] hips = b.toNm(new double[]{feetMc[0], feetMc[1] + 0.75, feetMc[2]});
+        double[] hips = b.toRig(new double[]{feetMc[0], feetMc[1] + b.standingHipHeight(), feetMc[2]});
         double[][] now = McRig.bipedPose(hips, mcYaw, limbPos, limbSpeed, armPitch);
-        double[] dv = b.dirToNm(velMc);
+        double[] dv = M.mul(b.dirToNm(velMc), 1 / size.body);
         double[][] before = McRig.bipedPose(M.sub(hips, M.mul(dv, DT)), mcYaw, limbPos - limbSpeed, limbSpeed, armPitch);
         try {
             b.createAgent(now, before);
@@ -96,14 +110,14 @@ public final class NmBody {
 
     /** A fresh agent + rig in this world, taken over from bone frames `now` (moving from `before`). */
     private void createAgent(double[][] now, double[][] before) {
-        agent = L.nm_agent_create(nm.build, new float[]{0, 0, 0}, 0, (float) Math.random());
+        agent = L.nm_agent_create(fitted.build(), new float[]{0, 0, 0}, 0, (float) Math.random());
         if (agent == null) throw new IllegalStateException("nm_agent_create: " + nm.lastError());
         // parts exactly on the fitted build's pose (= our bind pose) before making the rig
         float[] pos = new float[3], rot = new float[4], zero = new float[3];
         for (int i = 0; i < 21; i++) {
-            if (L.nm_build_part_frame(nm.build, i, pos, rot) >= 0) {
+            if (L.nm_build_part_frame(fitted.build(), i, pos, rot) >= 0) {
                 // the build's frames are in NM's own (person-sized) metres; the agent takes host units
-                for (int k = 0; k < 3; k++) pos[k] *= nm.scale;
+                for (int k = 0; k < 3; k++) pos[k] *= fitted.scale();
                 L.nm_agent_set_part_state(agent, i, pos, rot, zero, zero);
             }
         }
@@ -113,14 +127,14 @@ public final class NmBody {
         fitShoulderTwist(McRig.R_ARM, zero);
         idleArmTicks = 0;
         aimHeld = false;
-        rig = L.nm_rig_create(agent, McRig.BONES, nm.parents, McRig.bindFrames(), nm.map);
+        rig = L.nm_rig_create(agent, McRig.BONES, nm.parents, nativeRigFrames(McRig.bindFrames()), nm.map);
         if (rig == null) throw new IllegalStateException("nm_rig_create: " + nm.lastError());
         // the hips bone as an offset from the pelvis part (nm_rig_pose's hips place comes back unscaled)
         float[] t = new float[7];
         L.nm_agent_get_part_transforms(agent, t, 1);
         double[] pq = {t[3], t[4], t[5], t[6]};
-        hipsOffset = M.rot(M.qConj(pq), M.sub(McRig.BIND[McRig.HIPS], new double[]{t[0], t[1], t[2]}));
-        L.nm_rig_take(rig, agent, McRig.flatten(now), before != null ? McRig.flatten(before) : null, before != null ? DT : 0);
+        hipsOffset = M.rot(M.qConj(pq), M.sub(M.mul(McRig.BIND[McRig.HIPS], size.body), new double[]{t[0], t[1], t[2]}));
+        L.nm_rig_take(rig, agent, nativeRigFrames(now), before != null ? nativeRigFrames(before) : null, before != null ? DT : 0);
         bones = now;
     }
 
@@ -157,8 +171,10 @@ public final class NmBody {
         double[] turn = M.qAxisAngle(axis, angle);
         float[] position = new float[3], rotation = new float[4];
         for (int part : new int[]{shoulder, forearm, hand}) {
-            nm.check(L.nm_build_part_frame(nm.build, part, position, rotation), "read the arm bind frame");
-            double[] p = M.add(pivot, M.rot(turn, M.sub(new double[]{position[0] * nm.scale, position[1] * nm.scale, position[2] * nm.scale}, pivot)));
+            nm.check(L.nm_build_part_frame(fitted.build(), part, position, rotation), "read the arm bind frame");
+            float scale = fitted.scale();
+            double[] partPosition = {position[0] * scale, position[1] * scale, position[2] * scale};
+            double[] p = M.add(pivot, M.rot(turn, M.sub(partPosition, pivot)));
             double[] q = M.qMul(turn, new double[]{rotation[0], rotation[1], rotation[2], rotation[3]});
             nm.check(L.nm_agent_set_part_state(agent, part, f(p), new float[]{(float) q[0], (float) q[1], (float) q[2], (float) q[3]}, zero, zero),
                     "turn the arm about its length");
@@ -175,11 +191,24 @@ public final class NmBody {
      * people down). A body run at scale s takes host impulses divided by s^3.5 (nm_size_scale), so
      * multiply by s^3.5 to keep that scale for the Minecraft-sized body.
      */
-    private double imp(double ns) { return ns * Math.pow(nm.scale, 3.5); }
-    private double[] imp(double[] v) { return M.mul(v, Math.pow(nm.scale, 3.5)); }
+    private double imp(double ns) { return ns * Math.pow(fitted.scale(), 3.5); }
+    private double[] imp(double[] v) { return M.mul(v, Math.pow(fitted.scale(), 3.5)); }
 
     public double[] toNm(double[] mc) { return new double[]{mc[0] - origin[0], -(mc[2] - origin[2]), mc[1] - origin[1]}; }
     public double[] toMc(double[] nmv) { return new double[]{nmv[0] + origin[0], nmv[2] + origin[1], -nmv[1] + origin[2]}; }
+
+    // Motion clips and FK use the shared adult bone lengths. The SDK always receives world distances.
+    double[] toRig(double[] mc) { return M.mul(toNm(mc), 1 / size.body); }
+    double[] rigToMc(double[] v) { return toMc(M.mul(v, size.body)); }
+
+    private float[] nativeRigFrames(double[][] frames) { return nativeRigFrames(McRig.flatten(frames)); }
+
+    private float[] nativeRigFrames(float[] frames) {
+        for (int i = 0; i < frames.length; i += 7) {
+            for (int axis = 0; axis < 3; axis++) frames[i + axis] *= (float) size.body;
+        }
+        return frames;
+    }
     public double[] dirToNm(double[] d) { return new double[]{d[0], -d[2], d[1]}; }
     public double[] dirToMc(double[] d) { return new double[]{d[0], d[2], -d[1]}; }
     private static float[] f(double[] v) { return new float[]{(float) v[0], (float) v[1], (float) v[2]}; }
@@ -195,8 +224,8 @@ public final class NmBody {
     public static final double BALANCE_STEP_UP = 1.0 / 16, BALANCE_STEP_DOWN = 0.5;
     private static final float[] DOWN = {0, 0, -1};
 
-    public static boolean canBalanceStep(double rise) {
-        return rise >= -BALANCE_STEP_DOWN - 1e-5 && rise <= BALANCE_STEP_UP + 1e-5;
+    public static boolean canBalanceStep(double rise, double size) {
+        return rise >= -BALANCE_STEP_DOWN * size - 1e-5 && rise <= BALANCE_STEP_UP * size + 1e-5;
     }
 
     /** Walkable surface in the same collision mesh the balancer probes for both feet, in Minecraft coordinates. */
@@ -223,7 +252,7 @@ public final class NmBody {
             nm.check(L.nm_agent_follow(agent, "ua", 1), "guide the arm swing on stairs");
         }
         double[][] pose = stairGait.advance(this, feet, direction, speed, yaw, tread);
-        nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(pose)), "guide stair foot placement");
+        nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "guide stair foot placement");
     }
 
     public boolean stairFeetPlanted(V3 feet) {
@@ -233,7 +262,7 @@ public final class NmBody {
     public void resumeFromStairs(V3 movement) {
         // Carry the last physical pose and a stable walking velocity into the dynamic balancer.
         double[][] previous = new double[bones.length][];
-        double[] motion = dirToNm(new double[]{movement.x, 0, movement.z});
+        double[] motion = M.mul(dirToNm(new double[]{movement.x, 0, movement.z}), 1 / size.body);
         for (int i = 0; i < bones.length; i++) {
             previous[i] = bones[i].clone();
             for (int axis = 0; axis < 3; axis++) previous[i][axis] -= motion[axis];
@@ -367,7 +396,7 @@ public final class NmBody {
             nm.check(L.nm_agent_hold(agent, "ua", 14, 1, 1), "hold the arms up to aim");
             nm.check(L.nm_agent_follow(agent, "ua", 1), "aim the arms");
             double[] aim = dirToNm(M.sub(aimMc, chestMc()));
-            nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(McRig.aimingArms(bones, aim))), "set the aiming arm pose");
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(McRig.aimingArms(bones, aim))), "set the aiming arm pose");
             aimHeld = true;
         } else if (allowIdleArms && phase == Phase.ACTIVE && !bodyContact && stairGait == null
                 && landingFrom == null && leftGrip == null && settledStanding() && !taskRunning() && movingSlowly(0.30)) {
@@ -376,7 +405,7 @@ public final class NmBody {
                 nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support resting arms");
                 nm.check(L.nm_agent_follow(agent, "ua", 1), "guide resting arms");
             }
-            nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(McRig.restingArms(bones))), "set the resting arm pose");
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(McRig.restingArms(bones))), "set the resting arm pose");
         } else {
             releaseIdleArms();
         }
@@ -387,7 +416,7 @@ public final class NmBody {
             double clipTime = getUpClipDuration() * (getupElapsed / getupDuration);
             double[][] clip = getUpFrame(clipTime);
             if (clipTime < GETUP_BLEND) clip = McRig.blend(getupFrom, clip, M.smoothstep(0, 1, clipTime / GETUP_BLEND));
-            L.nm_rig_incoming(rig, agent, McRig.flatten(clip));
+            L.nm_rig_incoming(rig, agent, nativeRigFrames(clip));
         }
         steerFacing();
         double[] before = phase != Phase.GETUP && !fallSurfaces.isEmpty() ? hipsMc() : null;
@@ -443,7 +472,7 @@ public final class NmBody {
             if (turnStick) endTurnStick();
             return;
         }
-        double[] at = M.mul(toNm(faceMc), 1.0 / nm.scale);
+        double[] at = M.mul(toNm(faceMc), 1.0 / fitted.scale());
         nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET + " useHeadLook=true headLookPos="
                 + at[0] + "," + at[1] + "," + at[2]), "turn to face");
         if (walkStick) return;
@@ -477,7 +506,7 @@ public final class NmBody {
             double side = f[0] * uz - f[1] * ux >= 0 ? 1 : -1;
             ux = -f[1] * side;
             uz = f[0] * side;
-            double[] m = M.mul(toNm(new double[]{hips[0] + ux * 3, faceMc[1], hips[2] + uz * 3}), 1.0 / nm.scale);
+            double[] m = M.mul(toNm(new double[]{hips[0] + ux * 3, faceMc[1], hips[2] + uz * 3}), 1.0 / fitted.scale());
             nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET + " headLookPos=" + m[0] + "," + m[1] + "," + m[2]),
                     "turn through a quarter");
         }
@@ -537,7 +566,7 @@ public final class NmBody {
 
     /** Blend the airborne rig into a planted stance at the position resolved by navigation. */
     public void guideNavigationLanding(double[] feet, float yaw) {
-        double[] root = toNm(new double[]{feet[0], feet[1] + 0.75, feet[2]});
+        double[] root = toRig(new double[]{feet[0], feet[1] + standingHipHeight(), feet[2]});
         double[][] target = McRig.bipedPose(root, yaw, 0, 0, 0);
         double progress = M.smoothstep(0, 1, ++landingTick / (double) NAVIGATION_LANDING_TICKS);
         double[][] frame = McRig.blend(landingFrom, target, progress);
@@ -545,7 +574,7 @@ public final class NmBody {
         for (double[] bone : frame) {
             for (int axis = 0; axis < 3; axis++) bone[axis] += shift[axis];
         }
-        nm.check(L.nm_rig_incoming(rig, agent, McRig.flatten(frame)), "guide the physical landing pose");
+        nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(frame)), "guide the physical landing pose");
     }
 
     public void cancelNavigationLanding() {
@@ -629,7 +658,7 @@ public final class NmBody {
         double[] pq = {pelvisBuf[3], pelvisBuf[4], pelvisBuf[5], pelvisBuf[6]};
         double[] hips = M.add(new double[]{pelvisBuf[0], pelvisBuf[1], pelvisBuf[2]}, M.rot(pq, hipsOffset));
         int hb = McRig.BONES * 4;
-        poseBuf[hb] = (float) hips[0]; poseBuf[hb + 1] = (float) hips[1]; poseBuf[hb + 2] = (float) hips[2];
+        for (int i = 0; i < 3; i++) poseBuf[hb + i] = (float) (hips[i] / size.body);
         bones = McRig.fromRigPose(poseBuf);
         if (ledgeCaught) readGripParts();
     }
@@ -638,13 +667,13 @@ public final class NmBody {
     private double[] hipsOffset = {0, 0, 0};
 
     public double[] renderState() {
-        if (!ledgeCaught) return McRig.renderState(bones, origin);
+        if (!ledgeCaught) return McRig.renderState(bones, origin, size);
         double[][] visible = bones.clone();
         // Rig FK keeps limb lengths fixed. The physical wrist can lie past it while a hand bears weight.
         // Keep shoulders attached to the torso and let the mesh bridge the elbow to the actual wrist.
         alignGrippingArm(visible, McRig.L_FORE, McRig.L_HAND, leftGrip);
         alignGrippingArm(visible, McRig.R_FORE, McRig.R_HAND, rightGrip);
-        return McRig.renderState(visible, origin);
+        return McRig.renderState(visible, origin, size);
     }
 
     private void alignGrippingArm(double[][] visible, int forearm, int hand, double[] grip) {
@@ -652,17 +681,17 @@ public final class NmBody {
         if (M.len(M.sub(physical, grip)) > 0.17) return;
         double[] offset = M.limit(M.sub(physical, boneMc(hand)), 0.44);
         visible[forearm] = bones[forearm].clone();
-        double[] translation = dirToNm(offset);
+        double[] translation = M.mul(dirToNm(offset), 1 / size.body);
         for (int axis = 0; axis < 3; axis++) visible[forearm][axis] += translation[axis];
     }
 
     /** Pelvis (hips bone) in MC world. */
     public double[] hipsMc() {
-        return toMc(new double[]{bones[McRig.HIPS][0], bones[McRig.HIPS][1], bones[McRig.HIPS][2]});
+        return boneMc(McRig.HIPS);
     }
 
     public double[] headMc() {
-        return toMc(new double[]{bones[McRig.HEAD_B][0], bones[McRig.HEAD_B][1], bones[McRig.HEAD_B][2]});
+        return boneMc(McRig.HEAD_B);
     }
 
     public boolean finite() {
@@ -679,7 +708,7 @@ public final class NmBody {
     public boolean hasPendingBodyImpact() { return bodyImpact; }
 
     BodyContacts.Part[] contactParts() {
-        NmSystem.PartShape[] shapes = nm.contactShapes;
+        NmSystem.PartShape[] shapes = fitted.contactShapes();
         float[] transforms = new float[shapes.length * 7];
         float[] linear = new float[3], angular = new float[3];
         nm.check(L.nm_agent_get_part_transforms(agent, transforms, shapes.length), "contact transforms");
@@ -697,12 +726,12 @@ public final class NmBody {
         return parts;
     }
 
-    double inverseContactMass() { return nm.inverseBodyMass; }
+    double inverseContactMass() { return fitted.inverseBodyMass(); }
 
     void applyBodyContact(int part, V3 point, V3 impulse, boolean impact) {
         // A jointed part transmits some momentum through the body, even when the contact is on a hand or foot.
         double local = BodyContacts.LOCAL_IMPULSE_SHARE;
-        double bulk = (1 - local) * nm.inverseBodyMass;
+        double bulk = (1 - local) * fitted.inverseBodyMass();
         nm.check(L.nm_agent_apply_impulse(agent, part, f(toNm(new double[]{point.x, point.y, point.z})),
                 new float[]{(float) (impulse.x * local), (float) (-impulse.z * local), (float) (impulse.y * local)}),
                 "body contact impulse");
@@ -724,7 +753,7 @@ public final class NmBody {
     public boolean shouldGetUp(float after) {
         if (phase != Phase.ACTIVE || after <= 0) return false;
         double[] hips = hipsMc();
-        double floor = groundHeight(hips[0], hips[2], hips[1] - 0.62, hips[1] + 0.05);
+        double floor = groundHeight(hips[0], hips[2], hips[1] - 0.62 * size.body, hips[1] + 0.05);
         if (!Double.isFinite(floor)) {
             resetGetUpWait();
             return false;
@@ -739,7 +768,7 @@ public final class NmBody {
     public boolean readyToGetUp(double floorY, int waitTicks) {
         double[] hips = hipsMc();
         double height = hips[1] - floorY;
-        if (phase != Phase.ACTIVE || !Double.isFinite(height) || height < -0.05 || height > 0.62 || uprightAt(floorY)) {
+        if (phase != Phase.ACTIVE || !Double.isFinite(height) || height < -0.05 || height > 0.62 * size.body || uprightAt(floorY)) {
             resetGetUpWait();
             return false;
         }
@@ -756,7 +785,8 @@ public final class NmBody {
 
     public boolean uprightAt(double floorY) {
         double hips = hipsMc()[1];
-        return hips - floorY >= 0.52 && hips - floorY <= 0.95 && headMc()[1] - hips >= 0.58;
+        double aboveFloor = (hips - floorY) / size.body;
+        return aboveFloor >= 0.52 && aboveFloor <= 0.95 && headMc()[1] - hips >= 0.58 * size.body;
     }
 
     public boolean movingSlowly(double speed) {
@@ -857,14 +887,14 @@ public final class NmBody {
 
     private double[] boneMc(int bone) {
         double[] b = bones[bone];
-        return toMc(new double[]{b[0], b[1], b[2]});
+        return rigToMc(new double[]{b[0], b[1], b[2]});
     }
 
     public void braceHand(double[] point, double[] normal, boolean left) {
         String slot = left ? "pos2" : "pos1";
         String side = left ? "normalL" : "normalR";
         double[] palm = M.add(point, M.mul(normal, 0.04));
-        double[] p = M.mul(toNm(palm), 1.0 / nm.scale);
+        double[] p = M.mul(toNm(palm), 1.0 / fitted.scale());
         double[] n = dirToNm(normal);
         String message = "grab start=true justbrace=true useLeft=" + left + " useRight=" + !left
                 + " grabDist=1.18 reachAngle=2.12 oneSideReachAngle=0.02 armStiffness=14"
@@ -881,8 +911,8 @@ public final class NmBody {
         double angle = Math.atan2(M.cross(forward, goal)[2], M.dot(forward, goal));
         if (Math.abs(angle) < 0.22) return;
         double[] rotation = McRig.qz(M.clamp(angle, -0.76, 0.76));
-        double[] centre = {root[0], root[1], root[2]};
-        int parts = nm.contactShapes.length;
+        double[] centre = M.mul(new double[]{root[0], root[1], root[2]}, size.body);
+        int parts = fitted.contactShapes().length;
         float[] transforms = new float[parts * 7], states = new float[parts * 13], angular = new float[3];
         nm.check(L.nm_agent_get_part_transforms(agent, transforms, parts), "ledge turn pose");
         for (int i = 0; i < parts; i++) {
@@ -1069,7 +1099,7 @@ public final class NmBody {
     /** Drive the attacking arm while the live balancer takes the weight of the strike. */
     public void attackSwing(double[] target, double[] direction, boolean lunge, boolean left) {
         releaseIdleArms();
-        double[] aim = M.mul(toNm(target), 1.0 / nm.scale);
+        double[] aim = M.mul(toNm(target), 1.0 / fitted.scale());
         nm.check(L.nm_msg_send_text(agent, world, "pointArm start=true useLeftArm=" + left + " armStiffness=16 armDamping=0.80"
                 + " armStraightness=1.05 pointSwingLimit=2.4 target=" + aim[0] + "," + aim[1] + "," + aim[2]), "swing the attacking arm");
         if (lunge) {
@@ -1112,7 +1142,7 @@ public final class NmBody {
         this.health = health;
         // Delirium considers a ped dead below 50. Minecraft owns the living host's death state.
         // A standing zombie first gets the stagger used by a dummy. Momentum can still knock it down.
-        double minimumHealth = livingHost && !fallen() && headMc()[1] - hipsMc()[1] > 0.55 ? 150 : 50;
+        double minimumHealth = livingHost && !fallen() && headMc()[1] - hipsMc()[1] > 0.55 * size.body ? 150 : 50;
         float reactionHealth = (float) (phase != Phase.DEAD && health > 0 ? Math.max(minimumHealth, health) : health);
         if (phase != Phase.DEAD) {
             L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(dir)), reactionHealth);
@@ -1141,7 +1171,7 @@ public final class NmBody {
     /** The reaction health for a hit: a living host on its feet never reacts as if dying. */
     private float reactionHealth(double health, boolean livingHost, double minimumStanding) {
         if (phase == Phase.DEAD || health <= 0) return (float) Math.max(0, health);
-        boolean standing = !fallen() && headMc()[1] - hipsMc()[1] > 0.55;
+        boolean standing = !fallen() && headMc()[1] - hipsMc()[1] > 0.55 * size.body;
         return (float) Math.max(livingHost && standing ? minimumStanding : 50, health);
     }
 
@@ -1258,7 +1288,7 @@ public final class NmBody {
     }
 
     public double[] chestMc() {
-        return toMc(new double[]{bones[McRig.SPINE2][0], bones[McRig.SPINE2][1], bones[McRig.SPINE2][2]});
+        return boneMc(McRig.SPINE2);
     }
 
     /** Killed: limp, never gets up (the guide's kill recipe). */
@@ -1300,7 +1330,7 @@ public final class NmBody {
         getupHips = new double[]{bones[McRig.HIPS][0], bones[McRig.HIPS][1]};
         double low = 1e9;
         for (int j = 0; j < McRig.BONES; j++) low = Math.min(low, bones[j][2] - McRig.THICK[j]);
-        double[] feet = feetMc != null ? toNm(feetMc) : null;
+        double[] feet = feetMc != null ? toRig(feetMc) : null;
         groundZ = feet != null ? feet[2] : low;
         rise = nm.clips != null ? nm.clips.start(bones, groundZ) : null;
         if (rise != null) getupYaw = rise.yaw();
@@ -1329,7 +1359,7 @@ public final class NmBody {
     /** A rising body with its weight back over a foot can balance from the current frame before taking a hit. */
     public boolean interruptGetUpForHit() {
         if (phase != Phase.GETUP) return false;
-        if (getupElapsed < getupDuration * 0.9 || !uprightAt(groundZ + origin[1])
+        if (getupElapsed < getupDuration * 0.9 || !uprightAt(groundZ * size.body + origin[1])
                 || !(footHasSupport(McRig.L_FOOT) || footHasSupport(McRig.R_FOOT))) {
             cancelGetUp();
             return false;
@@ -1345,7 +1375,7 @@ public final class NmBody {
 
     private boolean footHasSupport(int foot) {
         double[] ankle = boneMc(foot);
-        double sole = ankle[1] - StairGait.ANKLE_HEIGHT;
+        double sole = ankle[1] - StairGait.ANKLE_HEIGHT * size.body;
         return Double.isFinite(groundHeight(ankle[0], ankle[2], sole - 0.15, sole + 0.08));
     }
 
@@ -1367,7 +1397,7 @@ public final class NmBody {
     public void resumeWalking() {
         if (fallen()) {
             double[][] previous = new double[bones.length][];
-            double[] movement = dirToNm(M.mul(motionMc(), DT));
+            double[] movement = dirToNm(M.mul(motionMc(), DT / size.body));
             for (int i = 0; i < bones.length; i++) {
                 previous[i] = bones[i].clone();
                 for (int axis = 0; axis < 3; axis++) previous[i][axis] -= movement[axis];
