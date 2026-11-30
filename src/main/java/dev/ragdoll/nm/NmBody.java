@@ -885,6 +885,12 @@ public final class NmBody {
         return part;
     }
 
+    /** GTA IV's melee flinch (TaskNMFlinch, MELEE set) from a threat at `fromMc`: the arms come up to cover. */
+    public void flinch(double[] fromMc) {
+        releaseIdleArms();
+        nm.check(L.nm_agent_task_flinch(agent, world, "MELEE", f(toNm(fromMc))), "flinch");
+    }
+
     /** A projectile hit: the shot reaction on the struck part plus its push. */
     public int shot(double[] fromMc, double[] velMc, double health, double pushNs) {
         return shot(fromMc, velMc, health, pushNs, false);
@@ -899,9 +905,21 @@ public final class NmBody {
         // A standing zombie first gets the stagger used by a dummy. Momentum can still knock it down.
         double minimumHealth = livingHost && !fallen() && headMc()[1] - hipsMc()[1] > 0.55 ? 150 : 50;
         float reactionHealth = (float) (phase != Phase.DEAD && health > 0 ? Math.max(minimumHealth, health) : health);
-        if (phase != Phase.DEAD) L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(dir)), reactionHealth);
+        if (phase != Phase.DEAD) {
+            L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(dir)), reactionHealth);
+            keepHandsOffHeadWound(part);
+        }
         L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(dir, imp(pushNs)))));
         return part;
+    }
+
+    /**
+     * A living host shot in the head keeps the rest of GTA IV's shot reaction but not its reach for the wound: GTA's
+     * head hit kills (nm_set_headshot_kills), so the game never shows it, and on Minecraft's big head the hand reaching
+     * the head joint (at the jaw) reads as clutching the neck.
+     */
+    private void keepHandsOffHeadWound(int part) {
+        if (part == HEAD_PART && health > 0) L.nm_msg_send_text(agent, world, "shot reachForWound=false");
     }
 
     // ------------------------------------------------------------------ guns (GTA IV's weapon reactions)
@@ -929,7 +947,7 @@ public final class NmBody {
         int part = aim(fromMc, dirMc, at);
         double[] dir = M.norm(dirMc);
         this.health = health;
-        if (phase != Phase.DEAD) {
+        {   // a corpse too: health 0 gives GTA IV's dying shot reaction (it jerks, then goes limp again)
             float h = reactionHealth(health, livingHost, 120);
             float[] nAt = f(toNm(at)), nDir = f(dirToNm(dir));
             if (!shotForceMissing) {
@@ -940,6 +958,7 @@ public final class NmBody {
                 }
             }
             if (shotForceMissing) L.nm_agent_task_shot(agent, world, set, part, nAt, nDir, h);
+            keepHandsOffHeadWound(part);
         }
         L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(dir, imp(pushNs)))));
         return part;
@@ -987,6 +1006,12 @@ public final class NmBody {
         float h = reactionHealth(health, livingHost, 120);
         try {
             nm.check(L.nm_agent_task_shotgun(agent, world, set, hits, pellets.size(), h, (float) Math.max(1, force)), "shotgun blast");
+            for (int i = 0; i < pellets.size(); i++) {
+                if ((int) hits[i * 7] == HEAD_PART) {
+                    keepHandsOffHeadWound(HEAD_PART);
+                    break;
+                }
+            }
         } catch (UnsatisfiedLinkError e) {
             shotgunMissing = true;
             return gunShotgun(pellets, health, pushNsPerPellet, set, force, livingHost);

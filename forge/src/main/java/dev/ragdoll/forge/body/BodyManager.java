@@ -60,6 +60,8 @@ public final class BodyManager {
     private static final int HEALTHY_GETUP_WAIT_TICKS = 32, WOUNDED_GETUP_WAIT_TICKS = 56;
     /** How far ahead (blocks) to look for TACZ bullets about to cross a body: their speed per tick. */
     private static final double BULLET_LOOKOUT = 48;
+    /** A corpse takes GTA IV's dying shot reaction, which throws it about by itself: less of the bullet's push. */
+    private static final double CORPSE_PUSH = 0.6;
 
     private enum Air { NONE, LAUNCHED, HIGH_FALL, REACHING, HANGING, CATCH_FALL }
 
@@ -160,7 +162,27 @@ public final class BodyManager {
         }
     }
 
+    /**
+     * Whether a TACZ bullet's path this tick crosses the drawn body of a ragdolled host or corpse (always true for
+     * anything else): the upright vanilla hitbox stays at the hips while the body staggers or lies on the ground.
+     */
+    static boolean hitsDrawnBody(Entity hurt, Entity bullet) {
+        double[] state;
+        Host h = hurt instanceof Mob m ? ACTIVE.get(m) : null;
+        if (h != null && !h.locomotion) state = h.body.renderState();
+        else if (hurt instanceof RagdollEntity r && r.physicsBody() != null) state = r.physicsBody().renderState();
+        else return true;
+        Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
+        double len = v.length();
+        if (len < 1e-3) return true;
+        boolean hit = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.5) != null;
+        if (DEBUG_GUNS && !hit) RagdollForge.LOG.info("[guns] bullet {} at {} v {} passes the hitbox of {} {} (host {}) but misses its drawn body {}",
+                bullet.getId(), from, v, hurt.getType().getDescriptionId(), hurt.getId(), h != null, BodyIO.bounds(state));
+        return hit;
+    }
+
     public static void register(IEventBus bus) {
+        Tacz.setHitFilter(BodyManager::hitsDrawnBody);
         bus.addListener((EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide()) return;
             if (event.getEntity() instanceof Mob m) {
@@ -893,6 +915,10 @@ public final class BodyManager {
     }
 
     public static void damageApplied(Mob mob, DamageSource source, float amount) {
+        if (DEBUG_GUNS && Tacz.isBullet(source.getDirectEntity())) {
+            RagdollForge.LOG.info("[guns] {} hurt by a bullet: {} (health {}), host {}", mob.getId(), amount, mob.getHealth(),
+                    ACTIVE.containsKey(mob));
+        }
         if (amount <= 0 || !isHost(mob) || !(mob.level() instanceof ServerLevel level)) return;
         Host h = ACTIVE.get(mob);
         boolean rising = h != null && h.body.phase == NmBody.Phase.GETUP;
@@ -1004,14 +1030,17 @@ public final class BodyManager {
     private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living) {
         Tacz.Profile gun = batch.profile;
         double[] state = body.renderState();
+        double[] hips = body.hipsMc();
         List<double[]> rays = new ArrayList<>();
         for (GunHits.Pellet p : batch.pellets) {
-            double[] dir = p.dir();
-            // TACZ judged a headshot on its own upright head box: aim the reaction at the physical head
-            if (p.headshot() && body.phase != NmBody.Phase.DEAD && !body.fallen()) {
-                dir = dev.ragdoll.pose.M.norm(dev.ragdoll.pose.M.sub(body.headMc(), p.from()));
-            }
-            rays.add(new double[]{p.from()[0], p.from()[1], p.from()[2], dir[0], dir[1], dir[2]});
+            // The physical body decides the part (TACZ's headshot verdict is made on the upright vanilla box, which a
+            // staggering or lying body has left). Start the ray 2 m before the body: a bullet is hit-tested from where
+            // it began its tick, which can be tens of blocks away, and the blood is placed along this ray.
+            double[] dir = dev.ragdoll.pose.M.norm(p.dir());
+            double along = dev.ragdoll.pose.M.dot(dev.ragdoll.pose.M.sub(hips, p.from()), dir);
+            // (or after it: a bullet caught on the stretch it has just flown is already past the body)
+            double[] from = dev.ragdoll.pose.M.add(p.from(), dev.ragdoll.pose.M.mul(dir, along - 2));
+            rays.add(new double[]{from[0], from[1], from[2], dir[0], dir[1], dir[2]});
         }
         if (gun.shotgun() && rays.size() > 1) {
             // GTA IV's shotgun task pushes each pellet itself; its force is tuned to this body's size
@@ -1021,18 +1050,58 @@ public final class BodyManager {
             for (int i = 0; i < rays.size(); i++) {
                 double[] r = rays.get(i);
                 body.gunShot(new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, health,
-                        gun.pushFor(batch.pellets.get(i).damage()), gun.set(), gun.force(), living);
+                        gun.pushFor(batch.pellets.get(i).damage()) * (body.phase == NmBody.Phase.DEAD ? CORPSE_PUSH : 1), gun.set(), gun.force(), living);
             }
         }
         double strength = gun.shotgun() ? 0.35 : 0.8;
         for (double[] r : rays) {
             Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, body.lastHit, strength);
         }
+        if (DEBUG_GUNS) {
+            for (int i = 0; i < rays.size(); i++) {
+                double[] r = rays.get(i);
+                Wounds.Entry e = Wounds.entry(state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, 12);
+                double[] hipsNow = body.hipsMc();
+                RagdollForge.LOG.info("[guns] {} pellet {}/{}: dmg {} headshot {} from {} blocks, body entry {}, last hit {}, hips {}, health {}, phase {}, fallen {}",
+                        gun.type(), i + 1, rays.size(), batch.pellets.get(i).damage(), batch.pellets.get(i).headshot(),
+                        String.format("%.1f", Math.sqrt(Math.pow(r[0] - hipsNow[0], 2) + Math.pow(r[1] - hipsNow[1], 2) + Math.pow(r[2] - hipsNow[2], 2))),
+                        e == null ? "none" : "box " + e.part() + " at " + fmt(e.world()), fmt(body.lastHit), fmt(hipsNow),
+                        String.format("%.0f", health), body.phase, body.fallen());
+            }
+        }
+    }
+
+    private static final boolean DEBUG_GUNS = Boolean.getBoolean("activeragdoll.debugGuns");
+
+    private static String fmt(double[] v) {
+        return v == null ? "null" : String.format("(%.2f, %.2f, %.2f)", v[0], v[1], v[2]);
     }
 
     /**
-     * TACZ bullets about to cross a ragdolled host's drawn body but miss its vanilla hitbox (an upright
-     * box at the hips while the body lies on the ground): hit it with the bullet's own damage.
+     * Where a TACZ bullet crosses a drawn body this tick that TACZ itself didn't hit, or null: first along the stretch
+     * it has just flown (a bullet fired close by crosses the body in its first tick, before any later check), then
+     * along the stretch it will fly next. `hitbox` (or null): a stretch through it is TACZ's to take.
+     */
+    private static Vec3 bulletCrossing(ServerLevel level, Projectile bullet, double[] state, AABB hitbox) {
+        Vec3 now = bullet.position(), v = bullet.getDeltaMovement();
+        Vec3[][] stretches = {{new Vec3(bullet.xo, bullet.yo, bullet.zo), now}, {now, now.add(v)}};
+        for (int i = 0; i < stretches.length; i++) {
+            Vec3 from = stretches[i][0], to = stretches[i][1], step = to.subtract(from);
+            double len = step.length();
+            if (len < 0.1) continue;
+            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{step.x, step.y, step.z}, len + 0.3);
+            if (e == null) continue;
+            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
+            if (i == 1 && hitbox != null && hitbox.clip(from, to).isPresent()) return null;   // TACZ takes it next tick
+            if (blocked(level, bullet, from, at)) return null;
+            return at;
+        }
+        return null;
+    }
+
+    /**
+     * TACZ bullets crossing a ragdolled host's drawn body but missing its vanilla hitbox (an upright box at the hips
+     * while the body lies on the ground): hit it with the bullet's own damage.
      */
     private static void catchBullets(ServerLevel level, Host h) {
         double[] state = h.body.renderState();
@@ -1041,14 +1110,8 @@ public final class BodyManager {
                 e -> e.isAlive() && Tacz.isBullet(e))) {
             Entity owner = bullet.getOwner();
             if (owner == h.mob || GunHits.has(h.mob, bullet)) continue;
-            Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
-            double len = v.length();
-            if (len < 0.1) continue;
-            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.3);
-            if (e == null) continue;
-            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
-            if (h.mob.getBoundingBox().inflate(0.3).clip(from, from.add(v)).isPresent()) continue;   // TACZ takes it
-            if (blocked(level, bullet, from, at)) continue;
+            Vec3 at = bulletCrossing(level, bullet, state, h.mob.getBoundingBox().inflate(0.3));
+            if (at == null) continue;
             float damage = Tacz.damage(bullet, at, 4f);
             h.mob.invulnerableTime = 0;
             h.mob.hurt(level.damageSources().thrown(bullet, owner), damage);
@@ -1057,20 +1120,15 @@ public final class BodyManager {
         }
     }
 
-    /** The same for a corpse or dummy: no damage, only the hit. */
+    /** The same for a corpse or dummy (TACZ doesn't hit them itself): no damage, only the hit. */
     public static void catchBullets(ServerLevel level, RagdollEntity ragdoll, double[] state) {
         if (!Tacz.loaded() || state == null) return;
         AABB body = BodyIO.bounds(state);
         for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
                 e -> e.isAlive() && Tacz.isBullet(e))) {
             if (GunHits.has(ragdoll, bullet)) continue;
-            Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
-            double len = v.length();
-            if (len < 0.1) continue;
-            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.3);
-            if (e == null) continue;
-            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
-            if (blocked(level, bullet, from, at)) continue;
+            Vec3 at = bulletCrossing(level, bullet, state, null);
+            if (at == null) continue;
             GunHits.add(ragdoll, bullet, Tacz.damage(bullet, at, 4f), null);
             bullet.discard();
         }
@@ -1154,6 +1212,12 @@ public final class BodyManager {
 
     public static List<Host> active() {
         return List.copyOf(ACTIVE.values());
+    }
+
+    /** Where a mob's chest is drawn: its physical body's while Delirium drives it, else the vanilla box's (for tests). */
+    public static Vec3 drawnChest(Mob mob) {
+        Host h = ACTIVE.get(mob);
+        return h != null ? HostEnvironment.vector(h.body.chestMc()) : mob.position().add(0, 1.25, 0);
     }
 
     /** Whether Delirium drives this mob now (for tests). */

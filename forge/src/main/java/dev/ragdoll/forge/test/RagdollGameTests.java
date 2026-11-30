@@ -79,6 +79,156 @@ public final class RagdollGameTests {
         }));
     }
 
+    /** A TACZ bullet fired the way TACZ fires it (its own entity, gun data and hit logic), from `from` at `target`. */
+    static net.minecraft.world.entity.Entity fireTacz(GameTestHelper helper, net.minecraft.world.entity.LivingEntity shooter,
+                                                      String gun, Vec3 from, Vec3 target) throws ReflectiveOperationException {
+        net.minecraft.resources.ResourceLocation gunId = new net.minecraft.resources.ResourceLocation("tacz", gun);
+        Class<?> api = Class.forName("com.tacz.guns.api.TimelessAPI");
+        Object index = ((java.util.Optional<?>) api.getMethod("getCommonGunIndex", net.minecraft.resources.ResourceLocation.class)
+                .invoke(null, gunId)).orElseThrow(() -> new AssertionError("no TACZ gun " + gunId));
+        Object gunData = index.getClass().getMethod("getGunData").invoke(index);
+        Object bulletData = index.getClass().getMethod("getBulletData").invoke(index);
+        Object ammo = gunData.getClass().getMethod("getAmmoId").invoke(gunData);
+        Class<?> type = Class.forName("com.tacz.guns.entity.EntityKineticBullet");
+        java.lang.reflect.Constructor<?> make = null;
+        for (var c : type.getConstructors()) if (c.getParameterCount() == 9) make = c;
+        Class<?> builder = Class.forName("com.tacz.guns.api.item.builder.GunItemBuilder");
+        Object b = builder.getMethod("create").invoke(null);
+        b = builder.getMethod("setId", net.minecraft.resources.ResourceLocation.class).invoke(b, gunId);
+        net.minecraft.world.item.ItemStack stack = (net.minecraft.world.item.ItemStack) builder.getMethod("build").invoke(b);
+        shooter.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, stack);
+        // the shooter draws the gun, as a player would: TACZ caches the gun's stats for its bullets then
+        Class<?> operatorType = Class.forName("com.tacz.guns.api.entity.IGunOperator");
+        Object operator = operatorType.getMethod("fromLivingEntity", net.minecraft.world.entity.LivingEntity.class).invoke(null, shooter);
+        if (operatorType.getMethod("getCacheProperty").invoke(operator) == null) {
+            operatorType.getMethod("initialData").invoke(operator);
+            java.util.function.Supplier<net.minecraft.world.item.ItemStack> held = () -> stack;
+            operatorType.getMethod("draw", java.util.function.Supplier.class).invoke(operator, held);
+        }
+        net.minecraft.world.entity.Entity bullet = (net.minecraft.world.entity.Entity) make.newInstance(helper.getLevel(), shooter,
+                stack, ammo, gunId, gunId, false, gunData, bulletData);
+        float speed = (Float) bulletData.getClass().getMethod("getSpeed").invoke(bulletData);
+        bullet.setPos(from.x, from.y, from.z);
+        bullet.setDeltaMovement(target.subtract(from).normalize().scale(speed / 20));
+        var blockHit = helper.getLevel().clip(new net.minecraft.world.level.ClipContext(from, target,
+                net.minecraft.world.level.ClipContext.Block.COLLIDER, net.minecraft.world.level.ClipContext.Fluid.NONE, bullet));
+        RagdollForge.LOG.info("[test] path {} -> {}: {} at {} ({})", from, target, blockHit.getType(), blockHit.getLocation(),
+                helper.getLevel().getBlockState(blockHit.getBlockPos()));
+        boolean added = helper.getLevel().addFreshEntity(bullet);
+        RagdollForge.LOG.info("[test] bullet {} added {}, at {}, v {} (speed {} m/s), removed {}",
+                bullet.getId(), added, bullet.position(), bullet.getDeltaMovement(), speed, bullet.isRemoved());
+        return bullet;
+    }
+
+    private static void fire(GameTestHelper helper, net.minecraft.world.entity.LivingEntity shooter, Vec3 at) {
+        try {
+            fireTacz(helper, shooter, "ak47", at.add(0.2, 0.3, -12), at);
+        } catch (ReflectiveOperationException e) {
+            Throwable cause = e instanceof java.lang.reflect.InvocationTargetException ite ? ite.getCause() : e;
+            RagdollForge.LOG.error("[test] could not fire TACZ", cause);
+            throw new AssertionError("could not fire TACZ: " + cause);
+        }
+    }
+
+    /** The test world is underground: a firing lane 13 blocks long to the -z side (tests sit side by side along x), and an invisible shooter. */
+    private static net.minecraft.world.entity.LivingEntity range(GameTestHelper helper) {
+        for (int x = 0; x <= 4; x++) for (int y = 1; y <= 4; y++) for (int z = -13; z <= 4; z++) {
+            helper.setBlock(new BlockPos(x, y, z), Blocks.AIR);
+            helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+        }
+        var shooter = helper.spawn(EntityType.ARMOR_STAND, new BlockPos(0, 1, 0));
+        shooter.setInvisible(true);
+        return shooter;
+    }
+
+    /**
+     * TACZ rifle rounds at where the zombie is drawn, one a second for 10 s, at a zombie too tough to die: standing,
+     * staggering or lying, each round must hit (damage) and land on the physical body.
+     */
+    @GameTest(template = "empty5x5", timeoutTicks = 260, batch = "tacz_rifle")
+    public static void taczRiflePeppersALivingZombie(GameTestHelper helper) {
+        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
+            helper.succeed();
+            return;
+        }
+        Zombie zombie = zombieOnFloor(helper);
+        var shooter = range(helper);
+        zombie.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000);
+        zombie.setHealth(1000);
+        float[] lastHealth = {zombie.getHealth()};
+        int[] hits = {0};
+        for (int shot = 0; shot < 10; shot++) {
+            int n = shot;
+            helper.runAfterDelay(10 + 20 * shot, () -> {
+                Vec3 chest = BodyManager.drawnChest(zombie);
+                fire(helper, shooter, chest);
+                RagdollForge.LOG.info("[test] shot {} fired at the drawn chest {}", n, chest);
+            });
+            helper.runAfterDelay(19 + 20 * shot, () -> {
+                float h = zombie.getHealth();
+                RagdollForge.LOG.info("[test] shot {}: health {} -> {}, body {}", n, lastHealth[0], h, BodyManager.hasBody(zombie));
+                if (h < lastHealth[0]) hits[0]++;
+                lastHealth[0] = h;
+            });
+        }
+        helper.runAfterDelay(215, () -> helper.succeedIf(() ->
+                helper.assertTrue(hits[0] == 10, "only " + hits[0] + " of 10 rifle rounds hit the zombie")));
+    }
+
+    /** A zombie killed, then its lying corpse shot with a TACZ rifle: the corpse must be hit and move. */
+    @GameTest(template = "empty5x5", timeoutTicks = 200, batch = "tacz_corpse")
+    public static void taczRifleMovesACorpse(GameTestHelper helper) {
+        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
+            helper.succeed();
+            return;
+        }
+        Zombie zombie = zombieOnFloor(helper);
+        var shooter = range(helper);
+        helper.runAfterDelay(5, () -> zombie.hurt(helper.getLevel().damageSources().generic(), 1000));
+        RagdollEntity[] corpse = {null};
+        double[][] before = {null};
+        double[][] control = {null};
+        helper.runAfterDelay(80, () -> {
+            AABB area = new AABB(helper.absolutePos(BlockPos.ZERO)).inflate(6);
+            var found = helper.getLevel().getEntitiesOfClass(RagdollEntity.class, area, RagdollEntity::isCorpse);
+            if (!found.isEmpty()) control[0] = found.get(0).physicsBody().renderState();
+        });
+        helper.runAfterDelay(90, () -> {
+            AABB area = new AABB(helper.absolutePos(BlockPos.ZERO)).inflate(6);
+            var found = helper.getLevel().getEntitiesOfClass(RagdollEntity.class, area, RagdollEntity::isCorpse);
+            helper.assertTrue(!found.isEmpty(), "no corpse to shoot");
+            corpse[0] = found.get(0);
+            before[0] = corpse[0].physicsBody().renderState();
+            if (control[0] != null) RagdollForge.LOG.info("[test] corpse moved {} m in the 10 ticks before the shot", maxMove(control[0], before[0]));
+            Vec3 chest = HostEnvironmentTestAccess.chest(corpse[0]);
+            fire(helper, shooter, chest);
+            RagdollForge.LOG.info("[test] corpse shot at {}", chest);
+        });
+        helper.runAfterDelay(130, () -> helper.succeedIf(() -> {
+            double[] now = corpse[0].physicsBody().renderState();
+            double moved = 0;
+            for (int i = 0; i < now.length; i += 7) moved = Math.max(moved, Math.sqrt(Math.pow(now[i] - before[0][i], 2)
+                    + Math.pow(now[i + 1] - before[0][i + 1], 2) + Math.pow(now[i + 2] - before[0][i + 2], 2)));
+            RagdollForge.LOG.info("[test] corpse moved up to {} m", moved);
+            helper.assertTrue(moved > 0.2, "the shot corpse moved only " + moved + " m");
+        }));
+    }
+
+    private static double maxMove(double[] a, double[] b) {
+        double moved = 0;
+        for (int i = 0; i < a.length; i += 7) {
+            moved = Math.max(moved, Math.sqrt(Math.pow(a[i] - b[i], 2) + Math.pow(a[i + 1] - b[i + 1], 2) + Math.pow(a[i + 2] - b[i + 2], 2)));
+        }
+        return moved;
+    }
+
+    private static final class HostEnvironmentTestAccess {
+        static Vec3 chest(RagdollEntity r) {
+            double[] c = r.physicsBody().chestMc();
+            return new Vec3(c[0], c[1], c[2]);
+        }
+    }
+
     @GameTest(template = "empty5x5", timeoutTicks = 120)
     public static void killedZombieBecomesACorpse(GameTestHelper helper) {
         Zombie zombie = zombieOnFloor(helper);

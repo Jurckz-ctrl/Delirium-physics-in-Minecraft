@@ -92,20 +92,33 @@ public final class Tacz {
         }
         try {
             Class<?> pre = find("com.tacz.guns.api.event.common.EntityHurtByGunEvent$Pre");
-            Method getBullet = pre.getMethod("getBullet"), isHeadShot = pre.getMethod("isHeadShot");
+            Method getBullet = pre.getMethod("getBullet"), isHeadShot = pre.getMethod("isHeadShot"),
+                    getHurt = pre.getMethod("getHurtEntity");
             listen(bus, pre, event -> {
                 try {
-                    if ((Boolean) isHeadShot.invoke(event)) {
-                        Entity bullet = (Entity) getBullet.invoke(event);
-                        if (bullet != null && !bullet.level().isClientSide) HEADSHOTS.add(bullet);
+                    Entity bullet = (Entity) getBullet.invoke(event);
+                    if (bullet == null || bullet.level().isClientSide) return;
+                    Entity hurt = (Entity) getHurt.invoke(event);
+                    // A ragdolled body is hit where it is drawn, not where its upright vanilla box stands.
+                    if (hurt != null && !hitFilter.test(hurt, bullet) && event instanceof Event e && e.isCancelable()) {
+                        e.setCanceled(true);
+                        return;
                     }
+                    if ((Boolean) isHeadShot.invoke(event)) HEADSHOTS.add(bullet);
                 } catch (ReflectiveOperationException ignored) {
-                    // the headshot verdict only refines the hit
+                    // the hit goes ahead as TACZ judged it
                 }
             });
         } catch (ReflectiveOperationException | LinkageError e) {
-            RagdollForge.LOG.warn("TACZ hurt event not found: headshots go by the physical body only", e);
+            RagdollForge.LOG.warn("TACZ hurt event not found: bullets hit the vanilla hitbox only", e);
         }
+    }
+
+    private static java.util.function.BiPredicate<Entity, Entity> hitFilter = (hurt, bullet) -> true;
+
+    /** `filter(hurt, bullet)` false: TACZ's hit on that entity is cancelled (no damage, the bullet stops). */
+    public static void setHitFilter(java.util.function.BiPredicate<Entity, Entity> filter) {
+        hitFilter = filter;
     }
 
     /** A public method, or null if this TACZ version has none by that name. */

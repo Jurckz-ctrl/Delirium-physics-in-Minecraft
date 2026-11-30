@@ -634,6 +634,92 @@ class NmBodyTest {
         b.destroy();
     }
 
+    /** World point of absolute model px (mx, my, mz) on drawn box `part` of a render state. */
+    static double[] modelPoint(double[] state, int part, double mx, double my, double mz) {
+        int o = part * 7;
+        double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
+        double[] pv = Skeleton.PIVOT[part];
+        double[] l = {-(mx - pv[0]) / 16.0, -(my - pv[1]) / 16.0, (mz - pv[2]) / 16.0};
+        return M.add(new double[]{state[o], state[o + 1], state[o + 2]}, M.rot(q, l));
+    }
+
+
+    /** The highest either hand gets above the drawn neck (0 the neck, 0.5 the top of Minecraft's head), 0.5-3 s after `hit`. */
+    static double highestHand(String name, java.util.function.Consumer<NmBody> hit) {
+        NmBody b = stand(90);   // facing -x
+        try {
+            run(b, 30, 0);
+            hit.accept(b);
+            double highest = -9;
+            for (int t = 1; t <= 60; t++) {
+                b.tick(false);   // as the game ticks a host it has just hit (no idle-arm hold)
+                if (t < 10) continue;
+                double[] s = b.renderState();
+                double[] neck = modelPoint(s, Skeleton.HEAD, 0, 0, 0);
+                double[] up = M.norm(M.sub(modelPoint(s, Skeleton.HEAD, 0, -8, 0), neck));
+                for (double[] hand : new double[][]{modelPoint(s, Skeleton.R_LARM, -6, 12, 0), modelPoint(s, Skeleton.L_LARM, 6, 12, 0)}) {
+                    highest = Math.max(highest, M.dot(M.sub(hand, neck), up));
+                }
+            }
+            System.out.printf("[hands] %s: highest hand %.2f m from the neck%n", name, highest);
+            return highest;
+        } finally {
+            b.destroy();
+        }
+    }
+
+    /**
+     * GTA IV's shot reaction reaches for the wound. For a head hit the hand goes to the head joint at the jaw, which on
+     * Minecraft's big head reads as clutching the neck (GTA itself never shows it: its head hits kill). A living host
+     * shot in the head keeps the rest of the reaction; a chest hit still reaches for the chest.
+     */
+    @Test
+    void headShotDoesNotClutchTheNeck() {
+        double[] eye = {0.5 - 1.1, 64 + 1.62, 0.5};
+        double head = highestHand("rifle to the head", b -> b.gunShot(eye, M.norm(M.sub(b.headMc(), eye)), 180, 30, "*", 400, true));
+        double arrow = highestHand("arrow to the head", b -> b.shot(eye, M.mul(M.norm(M.sub(b.headMc(), eye)), 50), 180, 40, true));
+        double chest = highestHand("rifle to the chest", b -> b.gunShot(eye, M.norm(M.sub(b.chestMc(), eye)), 180, 30, "*", 400, true));
+        if (head > -0.38 || arrow > -0.38) throw new AssertionError("hands came up to the neck after a head hit: " + head + ", " + arrow);
+        if (chest < -0.45) throw new AssertionError("a chest hit no longer reaches for the wound: " + chest);
+    }
+
+    /** A lying corpse shot in the chest: how far its parts move in 1.5 s, and whether it stays down. */
+    static double[] shootLyingCorpse(String name, java.util.function.BiConsumer<NmBody, double[]> shoot) {
+        NmBody b = stand(90);
+        try {
+            b.die();
+            run(b, 80, 0);
+            double[] before = b.renderState(), chest = b.chestMc();
+            shoot.accept(b, new double[]{chest[0] - 10, chest[1] + 0.3, chest[2]});
+            double moved = 0;
+            for (int t = 0; t < 30; t++) {
+                b.tick();
+                double[] s = b.renderState();
+                for (int p = 0; p < Skeleton.PARTS; p++) {
+                    int o = p * 7;
+                    moved = Math.max(moved, Math.hypot(Math.hypot(s[o] - before[o], s[o + 1] - before[o + 1]), s[o + 2] - before[o + 2]));
+                }
+            }
+            double rise = b.headMc()[1] - b.hipsMc()[1];
+            System.out.printf("[corpse] %s: a part moved up to %.2f m, head %.2f above the hips%n", name, moved, rise);
+            return new double[]{moved, rise};
+        } finally {
+            b.destroy();
+        }
+    }
+
+    @Test
+    void shotCorpseJerksAndStaysDown() {
+        double[] push = shootLyingCorpse("arrow push only", (b, from) -> b.shot(from, M.mul(M.norm(M.sub(b.chestMc(), from)), 60), 0, 40));
+        double[] gun = shootLyingCorpse("rifle, dying reaction", (b, from) ->
+                b.gunShot(from, M.norm(M.sub(b.chestMc(), from)), 0, 45, "POWERFUL_WEAPON", 600, false));
+        double[] headPush = shootLyingCorpse("head, push only", (b, from) -> b.shot(from, M.mul(M.norm(M.sub(b.headMc(), from)), 60), 0, 27));
+        double[] head = shootLyingCorpse("head, dying reaction", (b, from) ->
+                b.gunShot(from, M.norm(M.sub(b.headMc(), from)), 0, 27, "POWERFUL_WEAPON", 600, false));
+        if (gun[1] > 0.5 || head[1] > 0.5) throw new AssertionError("a shot corpse sat up");
+        if (gun[0] < 0.05) throw new AssertionError("a shot corpse barely moved: " + gun[0] + " m");
+    }
+
     /** Hips travel and whether it went down, `ticks` after a gun hit applied by `hit`. */
     private static double[] afterGunHit(String name, java.util.function.Consumer<NmBody> hit, int ticks) {
         NmBody b = stand(90);   // facing -x, shot from the front (-x side)

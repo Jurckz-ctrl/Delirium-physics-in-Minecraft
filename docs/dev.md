@@ -92,3 +92,12 @@ in Mojang's names.
   `private-config/` (`-PprivateConfig=<folder>`, see `nm/BundledConfig`), named `*-private.jar` and copied to
   `ACTIVERAGDOLL_PRIVATE_OUT`. On start it writes missing config files back, so it runs with no GTA IV install. It
   holds data from your own GTA IV: keep it on your computer, never share or publish it.
+- **Hit what you see (TACZ):** a ragdolled host's vanilla hitbox stays an upright box at the hips. A TACZ hit
+  whose path misses the drawn body is cancelled (`EntityHurtByGunEvent.Pre`, `BodyManager.hitsDrawnBody`), and
+  a bullet crossing the drawn body outside the hitbox is caught on the stretch it has just flown or will fly next
+  (`catchBullets`: a bullet fired close by crosses the body in its first tick). Corpses are only ever hit that way
+  (TACZ doesn't target them) and take GTA IV's dying shot reaction (`gunShot` with health 0).
+- **Neck grab:** GTA IV's shot reaction reaches for the wound. A head hit sends the hand to the head joint at the
+  jaw, which on Minecraft's big head reads as clutching the neck; GTA never shows it because its head hits kill.
+  `NmBody.keepHandsOffHeadWound` turns that reach off for living hosts hit in the head (test
+  `headShotDoesNotClutchTheNeck`). The melee flinch raises the arms in front of the chest, not to the neck.
