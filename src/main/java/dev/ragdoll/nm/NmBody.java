@@ -21,6 +21,8 @@ public final class NmBody {
     public static final double GETUP_TIME = 1.9, GETUP_BLEND = 0.35;
     private static final double HEALTHY_GETUP_SECONDS = 1.8;
     private static final double WOUNDED_GETUP_SECONDS = 2.1;
+    private static final int TWITCH_GETUP_GRACE = 30;
+    private static final double GETUP_DRIFT = 0.7;
     /** Share of the fitted bind's shoulder twist (past GTA's range) left on the arm at rest. */
     private static final double SHOULDER_TWIST_KEPT = 0.15;
 
@@ -56,6 +58,8 @@ public final class NmBody {
     private float getupStandYaw;
     private double[][] getupFrom;
     private GetUpClips.Rise rise;
+    private int downSince = -1;
+    private double downX, downZ;
 
     private NmBody(NmSystem nm, double[] origin) {
         this.nm = nm;
@@ -717,7 +721,38 @@ public final class NmBody {
     public boolean balancing() { return L.nm_agent_is_balancing(agent) == 1 && L.nm_agent_has_fallen(agent) == 0; }
     public boolean fallen() { return L.nm_agent_has_fallen(agent) == 1; }
     public boolean taskRunning() { return L.nm_agent_task_running(agent) == 1; }
-    public boolean shouldGetUp(float after) { return phase == Phase.ACTIVE && L.nm_agent_should_get_up(agent, after) == 1; }
+    public boolean shouldGetUp(float after) {
+        if (phase != Phase.ACTIVE || after <= 0) return false;
+        double[] hips = hipsMc();
+        double floor = groundHeight(hips[0], hips[2], hips[1] - 0.62, hips[1] + 0.05);
+        if (!Double.isFinite(floor)) {
+            resetGetUpWait();
+            return false;
+        }
+        return readyToGetUp(floor, Math.round(after / DT)) || L.nm_agent_should_get_up(agent, after) == 1;
+    }
+
+    /**
+     * Wait for the pelvis to stay over the same patch of ground. Give a twitching body a little longer to settle.
+     * Travelling away from that patch, or leaving the ground, resets the wait.
+     */
+    public boolean readyToGetUp(double floorY, int waitTicks) {
+        double[] hips = hipsMc();
+        double height = hips[1] - floorY;
+        if (phase != Phase.ACTIVE || !Double.isFinite(height) || height < -0.05 || height > 0.62 || uprightAt(floorY)) {
+            resetGetUpWait();
+            return false;
+        }
+        if (downSince < 0 || Math.hypot(hips[0] - downX, hips[2] - downZ) > GETUP_DRIFT) {
+            downSince = ticks;
+            downX = hips[0];
+            downZ = hips[2];
+        }
+        int downFor = ticks - downSince;
+        return downFor >= waitTicks && (movingSlowly(0.75) || downFor >= waitTicks + TWITCH_GETUP_GRACE);
+    }
+
+    public void resetGetUpWait() { downSince = -1; }
 
     public boolean uprightAt(double floorY) {
         double hips = hipsMc()[1];
@@ -1054,7 +1089,8 @@ public final class NmBody {
         double[] at = new double[3];
         int part = aim(eyeMc, lookMc, at);
         double[] imp = M.mul(M.norm(lookMc), imp(impulseNs));
-        L.nm_agent_task_melee_hit(agent, world, f(toNm(at)), f(dirToNm(imp)), f(toNm(eyeMc)), 0);
+        if (phase == Phase.DEAD) L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(imp)));
+        else L.nm_agent_task_melee_hit(agent, world, f(toNm(at)), f(dirToNm(imp)), f(toNm(eyeMc)), 0);
         return part;
     }
 
@@ -1120,7 +1156,7 @@ public final class NmBody {
         int part = aim(fromMc, dirMc, at);
         double[] dir = M.norm(dirMc);
         this.health = health;
-        {   // a corpse too: health 0 gives GTA IV's dying shot reaction (it jerks, then goes limp again)
+        if (phase != Phase.DEAD) {
             float h = reactionHealth(health, livingHost, 120);
             float[] nAt = f(toNm(at)), nDir = f(dirToNm(dir));
             if (!shotForceMissing) {
@@ -1202,7 +1238,9 @@ public final class NmBody {
     public void shove(double[] atMc, double[] impulseMc, double[] lookAtMc) {
         double[] at = atMc != null ? atMc : chestMc();
         L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(imp(impulseMc))));
-        L.nm_agent_task_balance(agent, world, health < 140 ? "WEAK" : "*", lookAtMc != null ? f(toNm(lookAtMc)) : null);
+        if (phase != Phase.DEAD) {
+            L.nm_agent_task_balance(agent, world, health < 140 ? "WEAK" : "*", lookAtMc != null ? f(toNm(lookAtMc)) : null);
+        }
     }
 
     /**
@@ -1215,6 +1253,8 @@ public final class NmBody {
 
     public void explosion(double[] atMc, double radius, double speed) {
         L.nm_agent_task_explosion(agent, world, f(toNm(atMc)), (float) radius, (float) speed);
+        // The SDK has already queued the blast impulses. The remaining task animates a living victim's reaction.
+        if (phase == Phase.DEAD) L.nm_agent_task_stop(agent);
     }
 
     public double[] chestMc() {
@@ -1224,6 +1264,8 @@ public final class NmBody {
     /** Killed: limp, never gets up (the guide's kill recipe). */
     public void die() {
         releaseIdleArms();
+        finishStepSupport();
+        stopWalking();
         if (leftGrip != null) releaseGrab();
         cancelNavigationLanding();
         cancelGetUp();
@@ -1232,6 +1274,9 @@ public final class NmBody {
         L.nm_msg_send_text(agent, world, "stopAllBehaviours");
         L.nm_agent_set_dead(agent, 1);
         L.nm_agent_task_relax(agent, -1, -1);
+        // The stock relax call still holds the captured joint angles with some muscle strength.
+        nm.check(L.nm_msg_send_text(agent, world, "setStiffness mask=fb bodyStiffness=0 damping=0"),
+                "release corpse muscles");
         phase = Phase.DEAD;
     }
 
@@ -1244,6 +1289,7 @@ public final class NmBody {
     /** Play the clip on the collision surface and plant its final stance at the approved feet. */
     public void startGetUp(double[] feetMc, float facing) {
         releaseIdleArms();
+        resetGetUpWait();
         float[] head = new float[3];
         int[] faceUp = new int[1];
         L.nm_agent_get_lying(agent, head, faceUp);

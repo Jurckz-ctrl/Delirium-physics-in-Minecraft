@@ -5,7 +5,8 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "activeragdoll.refmap.json",
   "mixins": ["ArrowAccessor", "VehicleMountMixin", "ZombieFallMixin", "ZombieRecoveryAiMixin", "ZombieDamageMixin",
-             "LivingDeathMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "IronGolemAttackMixin", "MobMeleeAttackMixin"],
+             "LivingDeathMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "IronGolemAttackMixin", "MobMeleeAttackMixin",
+             "TaczRocketCollisionMixin"],
   "client": ["client.LivingEntityRendererMixin"],
   "injectors": {
     "defaultRequire": 1

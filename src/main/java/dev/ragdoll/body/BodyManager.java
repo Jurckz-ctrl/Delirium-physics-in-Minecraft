@@ -60,7 +60,7 @@ public final class BodyManager {
         final MobEntity mob;
         final NmBody body;
         int terrainTimer, reactionTick, stableTicks, slowWalkTicks, airTick, braceTick, vehicleHitTick = -20;
-        int walkResumeAt, downSince = -1, playerContactUntil, lowStepUntil;
+        int walkResumeAt, playerContactUntil, lowStepUntil;
         int handSupportUntil, handSupportReadyAt;
         int attackSwingUntil, attackBalanceUntil;
         boolean locomotion, walking, guided, airborneGuidance, burning, bracing, triedGrab;
@@ -111,7 +111,7 @@ public final class BodyManager {
             body.cancelGetUp();
             riseFeet = null;
             stableTicks = 0;
-            downSince = -1;
+            body.resetGetUpWait();
             mob.getNavigation().stop();
             stopMovementInput(mob);
             if (walking) {
@@ -542,21 +542,18 @@ public final class BodyManager {
             return;
         }
         if (h.locomotion || h.burning || h.air != Air.NONE || h.bracing || h.handSupport != null) {
-            h.downSince = -1;
+            b.resetGetUpWait();
             return;
         }
         Vec3d feet = HostEnvironment.standingSpot(world, mob, hips);
         if (feet == null) {
             h.stableTicks = 0;
-            h.downSince = -1;
+            b.resetGetUpWait();
             return;
         }
         int recovering = b.ticks - h.reactionTick;
         boolean upright = b.uprightAt(feet.y);
-        boolean lyingStill = !upright && b.movingSlowly(0.75);
-        // Count from the first settled tick on a usable surface, after the actual fall or slide.
-        if (upright) h.downSince = -1;
-        else if (lyingStill && h.downSince < 0) h.downSince = b.ticks;
+        boolean readyToRise = b.readyToGetUp(feet.y, getUpWaitTicks(b.healthRatio()));
         boolean ready = upright && b.balancing()
                 && (b.settledStanding() || !b.taskRunning() && b.movingSlowly(1.0));
         h.stableTicks = ready ? h.stableTicks + 1 : 0;
@@ -564,9 +561,8 @@ public final class BodyManager {
             mob.setPosition(feet.x, feet.y, feet.z);
             mob.setOnGround(true);
             h.locomotion = true;
-        } else if (lyingStill && b.ticks - h.downSince >= getUpWaitTicks(b.healthRatio())) {
+        } else if (readyToRise) {
             h.riseFeet = feet;
-            h.downSince = -1;
             LivingEntity target = mob.getTarget();
             Vec3d toward = target != null && target.isAlive() ? target.getPos().subtract(feet) : Vec3d.ZERO;
             float facing = toward.horizontalLengthSquared() < 0.25 ? Float.NaN
@@ -1040,7 +1036,6 @@ public final class BodyManager {
             ACTIVE.remove(mob);
             if (isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
         }
-        h.body.finishStepSupport();
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollMod.RAGDOLL, world);
         r.initFromBody(h.body, true);

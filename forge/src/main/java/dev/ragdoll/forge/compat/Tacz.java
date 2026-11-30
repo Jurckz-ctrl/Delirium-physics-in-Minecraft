@@ -1,14 +1,19 @@
 package dev.ragdoll.forge.compat;
 
 import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.body.BodyManager;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.ModList;
 
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.HashMap;
@@ -50,6 +55,9 @@ public final class Tacz {
 
     private static boolean loaded;
     private static Class<?> bulletClass;
+    private static Field explosive;
+    private static Constructor<?> entityResult;
+    private static Method resultEntity, resultPos;
     private static Method getGunId, getDamage, getCommonGunIndex, indexType, indexBulletData, bulletAmount;
     private static final Map<ResourceLocation, Profile> PROFILES = new HashMap<>();
     private static final Set<Entity> HEADSHOTS = Collections.newSetFromMap(new WeakHashMap<>());
@@ -79,6 +87,16 @@ public final class Tacz {
         getGunId = method(bulletClass, "getGunId");
         getDamage = method(bulletClass, "getDamage", Vec3.class);
         try {
+            explosive = bulletClass.getDeclaredField("explosion");
+            explosive.setAccessible(true);
+            Class<?> result = find(bulletClass.getName() + "$EntityResult");
+            resultEntity = result.getMethod("getEntity");
+            resultPos = result.getMethod("getHitPos");
+            entityResult = result.getConstructor(Entity.class, Vec3.class, boolean.class);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            RagdollForge.LOG.warn("TACZ rocket collision integration unavailable in this version", e);
+        }
+        try {
             getCommonGunIndex = method(find("com.tacz.guns.api.TimelessAPI"), "getCommonGunIndex", ResourceLocation.class);
             Class<?> index = find("com.tacz.guns.resource.index.CommonGunIndex");
             indexType = method(index, "getType");
@@ -100,7 +118,8 @@ public final class Tacz {
                     if (bullet == null || bullet.level().isClientSide) return;
                     Entity hurt = (Entity) getHurt.invoke(event);
                     // A ragdolled body is hit where it is drawn, not where its upright vanilla box stands.
-                    if (hurt != null && !hitFilter.test(hurt, bullet) && event instanceof Event e && e.isCancelable()) {
+                    if (hurt != null && !isExplosive(bullet) && !hitFilter.test(hurt, bullet)
+                            && event instanceof Event e && e.isCancelable()) {
                         e.setCanceled(true);
                         return;
                     }
@@ -138,6 +157,33 @@ public final class Tacz {
 
     public static boolean isBullet(Entity e) {
         return loaded && e != null && bulletClass.isInstance(e);
+    }
+
+    public static boolean isExplosive(Entity bullet) {
+        if (!isBullet(bullet) || explosive == null) return false;
+        try {
+            return explosive.getBoolean(bullet);
+        } catch (IllegalAccessException e) {
+            return false;
+        }
+    }
+
+    /** Substitute the drawn collision in TACZ's sweep, so its own hit path still detonates the projectile. */
+    public static Object explosiveHit(Projectile bullet, Entity candidate, Vec3 from, Vec3 to, Object original) {
+        if (bullet.level().isClientSide) return original;
+        if (entityResult == null || !isExplosive(bullet)) return original;
+        try {
+            EntityHitResult vanilla = original == null ? null
+                    : new EntityHitResult((Entity) resultEntity.invoke(original), (Vec3) resultPos.invoke(original));
+            EntityHitResult hit = candidate == null ? BodyManager.explosiveHit(bullet, from, to, vanilla)
+                    : BodyManager.explosiveCandidate(candidate, from, to, vanilla);
+            if (hit == vanilla) return original;
+            return hit == null ? null : entityResult.newInstance(hit.getEntity(), hit.getLocation(), false);
+        } catch (ReflectiveOperationException e) {
+            RagdollForge.LOG.warn("Could not supply the drawn rocket hit to TACZ", e);
+            entityResult = null;
+            return original;
+        }
     }
 
     /** TACZ's own verdict (its upright head box), for a bullet that hurt something this tick. */

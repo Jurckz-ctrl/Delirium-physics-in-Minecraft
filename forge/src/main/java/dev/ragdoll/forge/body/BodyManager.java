@@ -29,6 +29,7 @@ import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
@@ -63,10 +64,6 @@ public final class BodyManager {
     private static final int HEALTHY_GETUP_WAIT_TICKS = 32, WOUNDED_GETUP_WAIT_TICKS = 56;
     /** How far ahead (blocks) to look for TACZ bullets about to cross a body: their speed per tick. */
     private static final double BULLET_LOOKOUT = 48;
-    /** A corpse takes GTA IV's dying shot reaction, which throws it about by itself: less of the bullet's push. */
-    private static final double CORPSE_PUSH = 0.6;
-    /** The bullets that kill a host push its fresh corpse in full. */
-    private static final double KILL_PUSH = 1.0;
     /** The killing bullets' whole push (N s) per block/s the corpse is carried off with, and the most. */
     private static final double KILL_KICK_NS_PER_SPEED = 50, KILL_KICK_MAX = 5;
 
@@ -77,7 +74,7 @@ public final class BodyManager {
         final Mob mob;
         final NmBody body;
         int terrainTimer, reactionTick, stableTicks, slowWalkTicks, airTick, braceTick, vehicleHitTick = -20;
-        int walkResumeAt, downSince = -1, playerContactUntil, lowStepUntil;
+        int walkResumeAt, playerContactUntil, lowStepUntil;
         int handSupportUntil, handSupportReadyAt;
         int attackSwingUntil, attackBalanceUntil;
         boolean locomotion, walking, guided, airborneGuidance, burning, bracing, triedGrab;
@@ -128,7 +125,7 @@ public final class BodyManager {
             body.cancelGetUp();
             riseFeet = null;
             stableTicks = 0;
-            downSince = -1;
+            body.resetGetUpWait();
             mob.getNavigation().stop();
             stopMovementInput(mob);
             if (walking) {
@@ -174,19 +171,58 @@ public final class BodyManager {
      * Whether a TACZ bullet's path this tick crosses the drawn body of a ragdolled host or corpse (always true for
      * anything else): the upright vanilla hitbox stays at the hips while the body staggers or lies on the ground.
      */
-    static boolean hitsDrawnBody(Entity hurt, Entity bullet) {
-        double[] state;
+    private static NmBody drawnBody(Entity hurt) {
         Host h = hurt instanceof Mob m ? ACTIVE.get(m) : null;
-        if (h != null && !h.locomotion) state = h.body.renderState();
-        else if (hurt instanceof RagdollEntity r && r.physicsBody() != null) state = r.physicsBody().renderState();
-        else return true;
+        if (h != null && !h.locomotion) return h.body;
+        return hurt instanceof RagdollEntity r ? r.physicsBody() : null;
+    }
+
+    static boolean hitsDrawnBody(Entity hurt, Entity bullet) {
+        NmBody body = drawnBody(hurt);
+        if (body == null) return true;
+        double[] state = body.renderState();
         Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
         double len = v.length();
         if (len < 1e-3) return true;
         boolean hit = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.5) != null;
         if (DEBUG_GUNS && !hit) RagdollForge.LOG.info("[guns] bullet {} at {} v {} passes the hitbox of {} {} (host {}) but misses its drawn body {}",
-                bullet.getId(), from, v, hurt.getType().getDescriptionId(), hurt.getId(), h != null, BodyIO.bounds(state));
+                bullet.getId(), from, v, hurt.getType().getDescriptionId(), hurt.getId(), hurt instanceof Mob, BodyIO.bounds(state));
         return hit;
+    }
+
+    public static EntityHitResult explosiveHit(Projectile bullet, Vec3 from, Vec3 to, EntityHitResult vanilla) {
+        if (!(bullet.level() instanceof ServerLevel level)) return vanilla;
+        Vec3 step = to.subtract(from);
+        if (step.lengthSqr() < 1e-8) return vanilla;
+        // TACZ has already clipped this segment to any intervening block. Keep the nearest standing target
+        // from its own sweep and replace the invisible boxes of downed mobs with their drawn bodies.
+        EntityHitResult closest = vanilla != null && drawnBody(vanilla.getEntity()) == null ? vanilla : null;
+        double limit = closest == null ? step.length() : from.distanceTo(closest.getLocation());
+        Entity owner = bullet.getOwner();
+        double[] start = HostEnvironment.xyz(from), direction = HostEnvironment.xyz(step);
+        for (Entity target : level.getEntities(bullet, new AABB(from, to).inflate(2),
+                e -> e != owner && e.isAlive() && drawnBody(e) != null)) {
+            EntityHitResult hit = drawnHit(target, drawnBody(target), start, direction, limit);
+            if (hit == null) continue;
+            double distance = from.distanceTo(hit.getLocation());
+            if (closest != null && distance >= limit) continue;
+            closest = hit;
+            limit = distance;
+        }
+        return closest;
+    }
+
+    /** During TACZ's own search, reject a phantom upright box before it can hide another target behind it. */
+    public static EntityHitResult explosiveCandidate(Entity target, Vec3 from, Vec3 to, EntityHitResult vanilla) {
+        NmBody body = drawnBody(target);
+        Vec3 step = to.subtract(from);
+        return body == null || step.lengthSqr() < 1e-8 ? vanilla
+                : drawnHit(target, body, HostEnvironment.xyz(from), HostEnvironment.xyz(step), step.length());
+    }
+
+    private static EntityHitResult drawnHit(Entity target, NmBody body, double[] from, double[] direction, double length) {
+        Wounds.Entry entry = Wounds.entry(body.renderState(), from, direction, length);
+        return entry == null ? null : new EntityHitResult(target, HostEnvironment.vector(entry.world()));
     }
 
     public static void register(IEventBus bus) {
@@ -598,21 +634,18 @@ public final class BodyManager {
             return;
         }
         if (h.locomotion || h.burning || h.air != Air.NONE || h.bracing || h.handSupport != null) {
-            h.downSince = -1;
+            b.resetGetUpWait();
             return;
         }
         Vec3 feet = HostEnvironment.standingSpot(level, mob, hips);
         if (feet == null) {
             h.stableTicks = 0;
-            h.downSince = -1;
+            b.resetGetUpWait();
             return;
         }
         int recovering = b.ticks - h.reactionTick;
         boolean upright = b.uprightAt(feet.y);
-        boolean lyingStill = !upright && b.movingSlowly(0.75);
-        // Count from the first settled tick on a usable surface, after the actual fall or slide.
-        if (upright) h.downSince = -1;
-        else if (lyingStill && h.downSince < 0) h.downSince = b.ticks;
+        boolean readyToRise = b.readyToGetUp(feet.y, getUpWaitTicks(b.healthRatio()));
         boolean ready = upright && b.balancing()
                 && (b.settledStanding() || !b.taskRunning() && b.movingSlowly(1.0));
         h.stableTicks = ready ? h.stableTicks + 1 : 0;
@@ -620,9 +653,8 @@ public final class BodyManager {
             mob.setPos(feet.x, feet.y, feet.z);
             mob.setOnGround(true);
             h.locomotion = true;
-        } else if (lyingStill && b.ticks - h.downSince >= getUpWaitTicks(b.healthRatio())) {
+        } else if (readyToRise) {
             h.riseFeet = feet;
-            h.downSince = -1;
             LivingEntity target = mob.getTarget();
             Vec3 toward = target != null && target.isAlive() ? target.position().subtract(feet) : Vec3.ZERO;
             float facing = toward.horizontalDistanceSqr() < 0.25 ? Float.NaN
@@ -1183,19 +1215,17 @@ public final class BodyManager {
             rays.add(new double[]{from[0], from[1], from[2], dir[0], dir[1], dir[2]});
         }
         boolean dead = body.phase == NmBody.Phase.DEAD;
-        // The killing shot lands on the fresh corpse: its whole push, as it would have struck the living body.
-        double corpse = !dead ? 1 : batch.killing ? KILL_PUSH : CORPSE_PUSH;
         if (gun.shotgun() && rays.size() > 1) {
             // GTA IV's shotgun task pushes each pellet itself; its force is tuned to this body's size. A corpse takes
             // no task (the pellets go one by one, as shots on the dead), so each pellet pushes for itself.
             double force = Mth.clamp(20 + 6 * rays.size(), 40, 90);
-            double perPellet = dead ? gun.pushFor(batch.damage() / rays.size()) * corpse : 0;
+            double perPellet = dead ? gun.pushFor(batch.damage() / rays.size()) : 0;
             body.gunShotgun(rays, health, perPellet, gun.set(), force, living);
         } else {
             for (int i = 0; i < rays.size(); i++) {
                 double[] r = rays.get(i);
                 body.gunShot(new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, health,
-                        gun.pushFor(batch.pellets.get(i).damage()) * corpse, gun.set(), gun.force(), living);
+                        gun.pushFor(batch.pellets.get(i).damage()), gun.set(), gun.force(), living);
             }
         }
         if (dead && batch.killing) {
@@ -1266,7 +1296,7 @@ public final class BodyManager {
         double[] state = h.body.renderState();
         AABB body = BodyIO.bounds(state);
         for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
-                e -> e.isAlive() && Tacz.isBullet(e))) {
+                e -> e.isAlive() && Tacz.isBullet(e) && !Tacz.isExplosive(e))) {
             Entity owner = bullet.getOwner();
             if (owner == h.mob || GunHits.has(h.mob, bullet)) continue;
             Vec3 at = bulletCrossing(level, bullet, state, h.mob.getBoundingBox().inflate(0.3));
@@ -1284,7 +1314,7 @@ public final class BodyManager {
         if (!Tacz.loaded() || state == null) return;
         AABB body = BodyIO.bounds(state);
         for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
-                e -> e.isAlive() && Tacz.isBullet(e))) {
+                e -> e.isAlive() && Tacz.isBullet(e) && !Tacz.isExplosive(e))) {
             if (GunHits.has(ragdoll, bullet)) continue;
             Vec3 at = bulletCrossing(level, bullet, state, null);
             if (at == null) continue;
@@ -1353,7 +1383,6 @@ public final class BodyManager {
             ACTIVE.remove(mob);
             if (isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
         }
-        h.body.finishStepSupport();
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
         r.initFromBody(h.body, true);

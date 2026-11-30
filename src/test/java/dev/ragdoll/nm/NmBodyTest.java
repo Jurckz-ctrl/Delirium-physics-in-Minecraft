@@ -405,6 +405,37 @@ class NmBodyTest {
     }
 
     @Test
+    void groundedTwitchingDoesNotBlockGetUp() {
+        NmBody b = stand(0);
+        try {
+            run(b, 20, 0);
+            b.shove(null, new double[]{0, 0, 240}, null);
+            run(b, 65, 0);
+            if (b.uprightAt(64)) throw new AssertionError("test body did not fall");
+            int wait = 20;
+            boolean ready = false;
+            for (int i = 0; i < 70; i++) {
+                b.tick();
+                // Keep changing the facing of the motion, as when a grounded body's limbs keep kicking.
+                double[] v = b.motionMc();
+                b.kick(new double[]{(i % 2 == 0 ? 1.1 : -1.1) - v[0], -v[1], -v[2]});
+                if (b.movingSlowly(0.75)) throw new AssertionError("test body isn't twitching");
+                if (!b.readyToGetUp(64, wait)) continue;
+                if (i < wait) throw new AssertionError("body rose without its recovery wait");
+                ready = true;
+                break;
+            }
+            if (!ready) throw new AssertionError("movement in place blocked get-up indefinitely");
+            double[] hips = b.hipsMc();
+            b.startGetUp(new double[]{hips[0], 64, hips[2]});
+            run(b, 44, 0);
+            if (!b.getUpDone()) throw new AssertionError("a grounded body could not finish the get-up");
+        } finally {
+            b.destroy();
+        }
+    }
+
+    @Test
     void standingWoundedZombieCanStepAfterAHeadHit() {
         NmBody b = stand(0);
         try {
@@ -989,13 +1020,45 @@ class NmBodyTest {
     @Test
     void shotCorpseJerksAndStaysDown() {
         double[] push = shootLyingCorpse("arrow push only", (b, from) -> b.shot(from, M.mul(M.norm(M.sub(b.chestMc(), from)), 60), 0, 40));
-        double[] gun = shootLyingCorpse("rifle, dying reaction", (b, from) ->
+        double[] gun = shootLyingCorpse("rifle push only", (b, from) ->
                 b.gunShot(from, M.norm(M.sub(b.chestMc(), from)), 0, 45, "POWERFUL_WEAPON", 600, false));
         double[] headPush = shootLyingCorpse("head, push only", (b, from) -> b.shot(from, M.mul(M.norm(M.sub(b.headMc(), from)), 60), 0, 27));
-        double[] head = shootLyingCorpse("head, dying reaction", (b, from) ->
+        double[] head = shootLyingCorpse("rifle head push only", (b, from) ->
                 b.gunShot(from, M.norm(M.sub(b.headMc(), from)), 0, 27, "POWERFUL_WEAPON", 600, false));
         if (gun[1] > 0.5 || head[1] > 0.5) throw new AssertionError("a shot corpse sat up");
         if (gun[0] < 0.05) throw new AssertionError("a shot corpse barely moved: " + gun[0] + " m");
+    }
+
+    @Test
+    void aCorpseKeepsItsMomentumWithoutRestartingLivingTasks() {
+        NmBody body = stand(0);
+        try {
+            body.startWalking();
+            for (int i = 0; i < 24; i++) {
+                body.walk(0, 1, 1.35);
+                body.tick(false);
+            }
+            body.die();
+            if (body.aiming() || body.turningOnTheSpot() || body.taskRunning()) {
+                throw new AssertionError("the kill left living controls active");
+            }
+            double[] before = body.hipsMc();
+            run(body, 45, 0);
+            double[] settled = body.hipsMc();
+            if (settled[2] <= before[2] + 0.08 || settled[1] > 64.5 || body.balancing()) {
+                throw new AssertionError("the body did not fall passively from its walking pose: " + line(body));
+            }
+            double[] chest = body.chestMc();
+            body.gunShot(M.add(chest, new double[]{0, 0, -3}), new double[]{0, 0, 1}, 0, 65,
+                    "POWERFUL_WEAPON", 600, false);
+            if (body.taskRunning()) throw new AssertionError("the gunshot restarted a living task on the corpse");
+            body.explosion(M.add(chest, new double[]{-1.5, 0, 0}), 5, 15);
+            if (body.taskRunning()) throw new AssertionError("the blast restarted a living task on the corpse");
+            run(body, 15, 0);
+            if (body.hipsMc()[0] - settled[0] < 0.3) throw new AssertionError("the limp corpse lost the blast impulse");
+        } finally {
+            body.destroy();
+        }
     }
 
     /** Hips travel and whether it went down, `ticks` after a gun hit applied by `hit`. */

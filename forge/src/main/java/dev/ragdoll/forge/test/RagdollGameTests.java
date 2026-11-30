@@ -6,14 +6,20 @@ import dev.ragdoll.forge.entity.RagdollEntity;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.projectile.Arrow;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.level.ExplosionEvent;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /** Forge wiring checks (`gradlew -p forge runGameTestServer`): hits reach the body, deaths become corpses. */
 @GameTestHolder(RagdollForge.MOD_ID)
@@ -276,6 +282,66 @@ public final class RagdollGameTests {
             double[] c = r.physicsBody().chestMc();
             return new Vec3(c[0], c[1], c[2]);
         }
+    }
+
+    @GameTest(template = "empty5x5", timeoutTicks = 120, batch = "tacz_rocket_corpse")
+    public static void taczRocketDetonatesOnTheDrawnCorpse(GameTestHelper helper) {
+        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
+            helper.succeed();
+            return;
+        }
+        Zombie zombie = zombieOnFloor(helper);
+        var shooter = range(helper);
+        helper.runAfterDelay(5, () -> zombie.hurt(helper.getLevel().damageSources().generic(), 1000));
+        helper.runAfterDelay(70, () -> checkRocketImpact(helper, shooter, () -> {
+            AABB area = new AABB(helper.absolutePos(new BlockPos(2, 1, 2))).inflate(3);
+            var corpses = helper.getLevel().getEntitiesOfClass(RagdollEntity.class, area, RagdollEntity::isCorpse);
+            helper.assertTrue(!corpses.isEmpty(), "the zombie left no corpse");
+            return HostEnvironmentTestAccess.chest(corpses.get(0));
+        }));
+    }
+
+    @GameTest(template = "empty5x5", timeoutTicks = 100, batch = "tacz_rocket_prone")
+    public static void taczRocketDetonatesOnTheDrawnProneZombie(GameTestHelper helper) {
+        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
+            helper.succeed();
+            return;
+        }
+        Zombie zombie = zombieOnFloor(helper);
+        var shooter = range(helper);
+        helper.runAfterDelay(7, () -> BodyManager.shoveNear(helper.getLevel(), zombie.position(), new Vec3(0, 0, -1),
+                230, zombie.position().add(0, 1, 2)));
+        helper.runAfterDelay(35, () -> checkRocketImpact(helper, shooter, () -> {
+            helper.assertTrue(zombie.isAlive() && BodyManager.hasBody(zombie), "the toppled zombie has no live physical body");
+            return BodyManager.drawnChest(zombie);
+        }));
+    }
+
+    private static void checkRocketImpact(GameTestHelper helper, net.minecraft.world.entity.LivingEntity shooter,
+                                          Supplier<Vec3> chest) {
+        Vec3 at = chest.get();
+        double floor = helper.absolutePos(new BlockPos(2, 1, 2)).getY();
+        helper.assertTrue(at.y - floor < 0.75, "the drawn target is not lying down");
+        Vec3[] blast = {null};
+        Entity rocket;
+        try {
+            rocket = fireTacz(helper, shooter, "rpg7", at.add(0, 0.08, -1.8), at);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("could not fire the TACZ rocket", e);
+        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.isExplosive(rocket), "TACZ did not create an explosive projectile");
+        Consumer<ExplosionEvent.Detonate> listener = event -> {
+            if (event.getExplosion().getDirectSourceEntity() == rocket || event.getExplosion().getExploder() == rocket) {
+                blast[0] = event.getExplosion().getPosition();
+            }
+        };
+        MinecraftForge.EVENT_BUS.addListener(listener);
+        helper.runAfterDelay(12, () -> {
+            MinecraftForge.EVENT_BUS.unregister(listener);
+            helper.succeedIf(() ->
+                    helper.assertTrue(blast[0] != null && blast[0].distanceTo(at) < 0.65,
+                            "the rocket did not detonate at the drawn target: " + blast[0]));
+        });
     }
 
     @GameTest(template = "empty5x5", timeoutTicks = 120)
