@@ -19,6 +19,7 @@ public final class RunPose {
    public static void clear() {STATES.clear();}
    public static void remove(LivingEntity entity) {STATES.remove(entity);}
    public static void tick(LivingEntity entity,PoseSource physics) {
+      if(ClientBodies.severed(entity.getId())!=0) {STATES.remove(entity);return;}
 
       State s=STATES.computeIfAbsent(entity,State::new);
       double dx=entity.getX()-s.x,dz=entity.getZ()-s.z,dy=entity.getY()-s.y;
@@ -45,6 +46,7 @@ public final class RunPose {
       s.phase+=(float)(Math.min(distance,.35)/scale*(6.5-2.7*s.run));
    }
    public static PoseSource apply(PoseSource physics,LivingEntity entity,float delta) {
+      if(ClientBodies.severed(entity.getId())!=0)return physics;
 
       State s=STATES.get(entity);
       if(s==null || !entity.isAlive() || entity.hurtTime>0 || !entity.onGround() || entity.isInWater() || entity.onClimbable()) return physics;

@@ -43,6 +43,7 @@ public final class AnimatedPose {
     }
 
     public static PoseSource transition(LivingEntity entity,PoseSource target,boolean physical,float delta) {
+        if(ClientBodies.severed(entity.getId())!=0) {STATES.remove(entity);return target;}
 
         float now=entity.tickCount+delta;
         Transition s=STATES.get(entity);

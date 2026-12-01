@@ -23,7 +23,8 @@ public final class CombatPose {
    public static void shot(LivingEntity entity) { SHOTS.put(entity,entity.level().getGameTime()); }
    public static void clear() { SHOTS.clear(); MOTIONS.clear(); }
    public static PoseSource apply(PoseSource physics,LivingEntity entity,float partialTick) {
-      int severed=0;
+      int severed=ClientBodies.severed(entity.getId());
+      if((severed&0x3c0)!=0 || (severed&0x3c)==0x3c)return physics;
       if (!(entity instanceof Mob mob)) return physics;
       double[] position=new double[3]; Quaternionf chest=new Quaternionf();
       physics.lerpPart(0,partialTick,position,chest);
