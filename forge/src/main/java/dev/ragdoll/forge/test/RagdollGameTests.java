@@ -383,4 +383,53 @@ public final class RagdollGameTests {
             helper.assertTrue(zombie.isInvisible(), "the vanilla zombie is still drawn");
         });
     }
+    @GameTest(template="empty5x5",timeoutTicks=120)
+   public static void bloodFitsActualSlabTopAndRejectsEdges(GameTestHelper helper) {
+      helper.setBlock(new BlockPos(2,1,2),Blocks.STONE_SLAB);
+      var origin=helper.absolutePos(new BlockPos(2,1,2));
+      Vec3 center=new Vec3(origin.getX()+.5,origin.getY()+.5,origin.getZ()+.5);
+      var level=helper.getLevel();
+      helper.assertTrue(dev.ragdoll.forge.body.BloodSurface.fits(level,center,.1f,null),"blood did not fit slab top");
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.supported(level,center.add(0,.5,0),null),"blood floated at full-block height");
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.fits(level,center.add(.48,0,0),.1f,null),"blood extended beyond slab edge");
+      helper.setBlock(new BlockPos(2,1,2),Blocks.AIR);
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.supported(level,center,null),"removed floor retained blood support");
+      helper.succeed();
+   }
+    @GameTest(template="empty5x5",timeoutTicks=120)
+   public static void splashesStainArmorWithoutStartingPhysics(GameTestHelper helper) {
+      Zombie zombie=zombieOnFloor(helper);
+      zombie.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_CHESTPLATE));
+      helper.runAfterDelay(3,()->{
+         Vec3 from=zombie.position().add(0,1.15,-1.2);
+         dev.ragdoll.forge.body.BloodSplashes.burst(helper.getLevel(),new double[]{from.x,from.y,from.z},new double[]{0,.04,.4},8,42);
+         helper.assertTrue(!zombie.getPersistentData().getList(dev.ragdoll.forge.body.BloodMarks.KEY,10).isEmpty(),"splash did not stain target");
+         helper.assertTrue(!BodyManager.hasBody(zombie),"cosmetic splash activated physics");
+         var armor=zombie.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+         helper.assertTrue(armor.hasTag() && !armor.getTag().getList(dev.ragdoll.forge.body.BloodMarks.KEY,10).isEmpty(),"armor did not retain stain");
+         var saved=armor.save(new net.minecraft.nbt.CompoundTag());
+         helper.assertTrue(net.minecraft.world.item.ItemStack.of(saved).getTag().contains(dev.ragdoll.forge.body.BloodMarks.KEY),"armor save lost blood");
+         zombie.setItemSlot(net.minecraft.world.entity.EquipmentSlot.CHEST,new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.IRON_CHESTPLATE));
+         var clean=zombie.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.CHEST);
+         helper.assertTrue(!clean.hasTag() || !clean.getTag().contains(dev.ragdoll.forge.body.BloodMarks.KEY),"clean replacement inherited blood");
+         zombie.getPersistentData().remove(dev.ragdoll.forge.body.BloodMarks.KEY);
+         BlockPos wall=BlockPos.containing(zombie.position().add(0,1,-1));
+         helper.getLevel().setBlockAndUpdate(wall,Blocks.STONE.defaultBlockState());
+         dev.ragdoll.forge.body.BloodSplashes.burst(helper.getLevel(),new double[]{from.x,from.y,from.z},new double[]{0,.04,.4},8,42);
+         helper.assertTrue(!zombie.getPersistentData().contains(dev.ragdoll.forge.body.BloodMarks.KEY),"blood crossed wall");
+         helper.succeed();
+      });
+   }
+    @GameTest(template="empty5x5",timeoutTicks=120)
+   public static void livingWoundsExpireWithoutPhysics(GameTestHelper helper) {
+      Zombie zombie=zombieOnFloor(helper);
+      dev.ragdoll.forge.body.BloodMarks.add(zombie,1,new double[]{0,-.3,-.125},1,false,"slash");
+      var marks=zombie.getPersistentData().getList(dev.ragdoll.forge.body.BloodMarks.KEY,10);
+      marks.getCompound(0).putLong("Born",helper.getLevel().getGameTime()-2401);
+      helper.runAfterDelay(25,()->{
+         helper.assertTrue(!zombie.getPersistentData().contains(dev.ragdoll.forge.body.BloodMarks.KEY),"expired wound survived living tick cleanup");
+         helper.assertTrue(!BodyManager.hasBody(zombie),"wound cleanup created physics");
+         helper.succeed();
+      });
+   }
 }

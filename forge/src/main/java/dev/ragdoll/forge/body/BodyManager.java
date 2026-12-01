@@ -52,7 +52,11 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
+    public static final Set<EntityType<?>> HOST_TYPES = java.util.Collections.unmodifiableSet(new java.util.AbstractSet<>() {
+        public java.util.Iterator<EntityType<?>> iterator() { return new java.util.ArrayList<EntityType<?>>(HostTypes.types()).iterator(); }
+        public int size() { return HostTypes.types().size(); }
+        public boolean contains(Object type) { return HostTypes.types().contains(type); }
+    });
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
@@ -246,6 +250,7 @@ public final class BodyManager {
             Entity entity = event.getTarget();
             if (!(event.getEntity() instanceof ServerPlayer player)) return;
             if (Wounds.has(entity)) Wounds.send(entity, player);
+            if(entity.getPersistentData().contains(BloodMarks.KEY))dev.ragdoll.forge.net.Net.toPlayer(player,new dev.ragdoll.forge.net.Net.Marks(entity.getId(),BloodMarks.data(entity)));
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
                     Host h = ensure(mob, player.serverLevel(), true);
@@ -258,7 +263,7 @@ public final class BodyManager {
     }
 
     public static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isPassenger();
+        return HostTypes.eligible(e);
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -501,6 +506,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h) {
         Mob mob = h.mob;
         NmBody b = h.body;
+        Bleeding.tick(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
@@ -1065,6 +1071,7 @@ public final class BodyManager {
         try {
             if (h == null) h = ensure(mob, level);
             if (h == null) return;
+            Bleeding.hurt(mob,h.body,source,amount);
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
             if (physical) {
@@ -1194,7 +1201,7 @@ public final class BodyManager {
                 continue;
             }
             try {
-                applyGunBatch(level, body, batch, health, living);
+                applyGunBatch(level, body, batch, health, living,target);
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Could not apply gun hits to {}", target, e);
                 if (h != null) release(h);
@@ -1202,7 +1209,7 @@ public final class BodyManager {
         }
     }
 
-    private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living) {
+    private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living,Entity target) {
         Tacz.Profile gun = batch.profile;
         double[] state = body.renderState();
         double[] hips = body.hipsMc();
@@ -1246,7 +1253,11 @@ public final class BodyManager {
             }
         }
         double strength = gun.shotgun() ? 0.35 : 0.8;
-        for (double[] r : rays) {
+        for (int hitIndex=0;hitIndex<rays.size();hitIndex++) {
+            double[] r=rays.get(hitIndex);
+            var pellet=batch.pellets.get(hitIndex);
+            var wound=Wounds.entry(state,pellet.from(),pellet.dir(),12,body.size());
+            Bleeding.gunHit(target,body,wound,pellet.damage());
             Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, body.lastHit, strength, body.size());
         }
         if (DEBUG_GUNS) {
@@ -1397,6 +1408,7 @@ public final class BodyManager {
             return false;
         }
         Wounds.transfer(mob, r);
+        Bleeding.transfer(mob,r);
         GunHits.transfer(mob, r);   // the killing shot lands on the corpse
         if (source.getDirectEntity() instanceof IronGolem) GOLEM_CORPSES.put(mob, r);
         return true;
@@ -1416,4 +1428,13 @@ public final class BodyManager {
     public static boolean hasBody(Mob mob) {
         return ACTIVE.containsKey(mob);
     }
+   public static double[] bloodPose(Entity entity) {
+      Host h=entity instanceof Mob mob?ACTIVE.get(mob):null;
+      if(h!=null)return h.body.renderState();
+      if(entity instanceof RagdollEntity corpse && corpse.physicsBody()!=null)return corpse.physicsBody().renderState();
+      if(entity instanceof Mob mob && isHost(mob))return dev.ragdoll.nm.McRig.renderState(
+         dev.ragdoll.nm.McRig.bipedPose(new double[]{0,0,.75},mob.yBodyRot,mob.walkAnimation.position(),mob.walkAnimation.speed(),0),
+         new double[]{mob.getX(),mob.getY(),mob.getZ()},HostTypes.size(mob));
+      return null;
+   }
 }

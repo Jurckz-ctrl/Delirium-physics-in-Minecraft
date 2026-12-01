@@ -1,6 +1,8 @@
 package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.client.ClientNet;
+import net.minecraftforge.network.NetworkEvent.Context;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -23,7 +25,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "1";
+    private static final String VERSION = "topic-wound-decals-1";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -36,6 +38,8 @@ public final class Net {
         if (registered) return;
         registered = true;
         int id = 0;
+        CHANNEL.registerMessage(id++, Marks.class, Marks::write, Marks::read, Marks::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, Blood.class, Blood::write, Blood::read, Blood::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, State.class, State::write, State::read, State::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Drop.class, Drop::write, Drop::read, Drop::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Wounds.class, Wounds::write, Wounds::read, Wounds::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
@@ -115,4 +119,29 @@ public final class Net {
             ctx.get().setPacketHandled(true);
         }
     }
+   public record Blood(ResourceLocation dimension,double x,double y,double z,float vx,float vy,float vz,int count,long seed) {
+      void write(FriendlyByteBuf b) {b.writeResourceLocation(dimension);b.writeDouble(x);b.writeDouble(y);b.writeDouble(z);b.writeFloat(vx);b.writeFloat(vy);b.writeFloat(vz);b.writeByte(count);b.writeLong(seed);}
+      static Blood read(FriendlyByteBuf b) {return new Blood(b.readResourceLocation(),b.readDouble(),b.readDouble(),b.readDouble(),b.readFloat(),b.readFloat(),b.readFloat(),b.readUnsignedByte(),b.readLong());}
+      static void handle(Blood msg,Supplier<Context> ctx) {
+         ctx.get().enqueueWork(()->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->dev.ragdoll.forge.client.ClientBlood.spawn(msg)));
+         ctx.get().setPacketHandled(true);
+      }
+   }
+   public record Marks(int id,net.minecraft.nbt.CompoundTag data) {
+      void write(FriendlyByteBuf b) {b.writeVarInt(id);b.writeNbt(data);}
+      static Marks read(FriendlyByteBuf b) {return new Marks(b.readVarInt(),b.readNbt());}
+      static void handle(Marks msg,Supplier<Context> ctx) {
+         ctx.get().enqueueWork(()->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->dev.ragdoll.forge.client.BodyBlood.receive(msg.id,msg.data)));
+         ctx.get().setPacketHandled(true);
+      }
+   }
+
+   public static void blood(net.minecraft.server.level.ServerLevel level,double[] at,double[] velocity,int count) {
+      if(at==null || !Double.isFinite(at[0]+at[1]+at[2]+velocity[0]+velocity[1]+velocity[2])) return;
+      long seed=level.random.nextLong();
+      dev.ragdoll.forge.body.BloodSplashes.burst(level,at,velocity,count,seed);
+
+      CHANNEL.send(PacketDistributor.NEAR.with(()->new PacketDistributor.TargetPoint(at[0],at[1],at[2],48,level.dimension())),
+         new Blood(level.dimension().location(),at[0],at[1],at[2],(float)velocity[0],(float)velocity[1],(float)velocity[2],Math.max(1,Math.min(32,count)),seed));
+   }
 }
