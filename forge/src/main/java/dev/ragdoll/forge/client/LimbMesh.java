@@ -213,4 +213,34 @@ public final class LimbMesh {
             return new double[]{w0[0] - ex, w0[1] - ey, w0[2] - ez};
         }
     }
+    private static Limb[] piglinLimbs() {
+        Limb[] limbs=LIMBS.clone();
+        for(int n=0;n<limbs.length;n++) {
+            Limb l=limbs[n];
+            if(n==1 || n==3)limbs[n]=new Limb(l.upper,l.lower,l.pivot,l.rel,n==1?32:16,48,false,l.joint,l.w);
+        }
+        return limbs;
+    }
+    private static final Limb[] PIGLIN_LIMBS=piglinLimbs();
+    private static final List<C[]>[] PIGLIN_SKIN=buildAll(PIGLIN_LIMBS,0);
+    public static void drawPiglin(PoseSource pose,float delta,double x,double y,double z,PoseStack matrices,VertexConsumer vc,int light,int overlay) {
+        draw(pose,delta,x,y,z,matrices,vc,light,overlay,PIGLIN_LIMBS,PIGLIN_SKIN,0,4,64,1,1,1);
+    }
+
+    private static Limb[] outerLimbs(Limb[] base,boolean piglin) {
+        Limb[] limbs=base.clone();
+        for(int n=0;n<limbs.length;n++) {
+            Limb l=limbs[n];
+            int u=n==1?(piglin?48:40):n==3?(piglin?0:0):l.u;
+            int v=(piglin && (n==1||n==3))?48:32;
+            limbs[n]=new Limb(l.upper,l.lower,l.pivot,l.rel,u,v,l.mirror,l.joint,l.w);
+        }
+        return limbs;
+    }
+    private static final Limb[] OUTER_LIMBS=outerLimbs(LIMBS,false),PIGLIN_OUTER_LIMBS=outerLimbs(PIGLIN_LIMBS,true);
+    private static final List<C[]>[] OUTER_SKIN=buildAll(OUTER_LIMBS,.25),PIGLIN_OUTER_SKIN=buildAll(PIGLIN_OUTER_LIMBS,.25);
+    public static void drawOuter(PoseSource pose,float delta,double x,double y,double z,PoseStack matrices,VertexConsumer vc,int light,int overlay,boolean piglin) {
+        draw(pose,delta,x,y,z,matrices,vc,light,overlay,piglin?PIGLIN_OUTER_LIMBS:OUTER_LIMBS,piglin?PIGLIN_OUTER_SKIN:OUTER_SKIN,0,4,64,1,1,1);
+    }
+
 }

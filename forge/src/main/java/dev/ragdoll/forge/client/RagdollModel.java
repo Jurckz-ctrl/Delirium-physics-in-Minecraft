@@ -101,4 +101,22 @@ public final class RagdollModel {
     public static boolean slim(net.minecraft.world.entity.Entity entity) {
         return entity instanceof net.minecraft.world.entity.monster.AbstractSkeleton;
     }
+    private static ModelPart[] piglinParts;
+   public static ModelPart[] piglinParts() {
+      if (piglinParts == null) {
+         ModelPart root = LayerDefinition.create(net.minecraft.client.model.PiglinModel.createMesh(CubeDeformation.NONE), 64, 64).bakeRoot();
+         piglinParts = new ModelPart[]{root.getChild("head"), root.getChild("body")};
+      }
+      return piglinParts;
+   }
+    private static ModelPart jacket;
+    public static ModelPart jacket() {
+        if(jacket==null) {
+            var mesh=net.minecraft.client.model.HumanoidModel.createMesh(new CubeDeformation(.25f),0);
+            var body=mesh.getRoot().addOrReplaceChild("body",net.minecraft.client.model.geom.builders.CubeListBuilder.create().texOffs(16,32).addBox(-4,0,-2,8,12,4,new CubeDeformation(.25f)),net.minecraft.client.model.geom.PartPose.ZERO);
+            jacket=LayerDefinition.create(mesh,64,64).bakeRoot().getChild("body");
+        }
+        return jacket;
+    }
+
 }
