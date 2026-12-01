@@ -5,5 +5,9 @@
   "activeragdoll.options.slim": "Slim",
   "activeragdoll.options.hitbox_hint": "Standard uses full-width arms and legs. Slim follows the skeleton's visible limbs.",
   "activeragdoll.options.server_config": "The server controls projectile hitboxes.",
+  "activeragdoll.options.ground_blood": "Ground blood",
+  "activeragdoll.options.body_blood": "Body blood",
+  "activeragdoll.options.armor_blood": "Armor blood",
+  "activeragdoll.options.wounds": "Wound textures",
   "entity.activeragdoll.ragdoll": "Ragdoll"
 }

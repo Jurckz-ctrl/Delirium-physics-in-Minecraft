@@ -1383,16 +1383,18 @@ public final class BodyManager {
         for (int i = 0; i < rays.size(); i++) {
             GunHits.Pellet pellet = batch.pellets().get(i);
             Vec3 direction = pellet.direction();
-            Wounds.Entry mark=pellet.contact()==null?null:Wounds.entry(state,HostEnvironment.xyz(pellet.contact().position().subtract(direction.scale(.08))),HostEnvironment.xyz(direction),.2,body.size());
-            if(mark==null) {double[] ray=rays.get(i); mark=Wounds.entry(state,new double[]{ray[0],ray[1],ray[2]},HostEnvironment.xyz(direction),12,body.size());}
-            Bleeding.gunHit(target,body,mark,pellet.damage());
-            if (pellet.contact() != null) {
-                Vec3 at = pellet.contact().position().subtract(direction.scale(0.04));
+            ProjectileContact contact = pellet.contact();
+            if (contact != null) {
+                Bleeding.gunHit(target, body, contact.part(), HostEnvironment.xyz(contact.position()), pellet.damage());
+                Vec3 at = contact.position().subtract(direction.scale(0.04));
                 Wounds.bleed(level, HostEnvironment.xyz(at), HostEnvironment.xyz(direction), strength);
             } else {
                 double[] r = rays.get(i);
-                Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, HostEnvironment.xyz(direction),
-                        body.lastHit, strength, body.size());
+                double[] from = {r[0], r[1], r[2]};
+                double[] ray = HostEnvironment.xyz(direction);
+                Wounds.Entry mark = Wounds.entry(state, from, ray, 12, body.size(), slimProjectileBody(target));
+                if (mark != null) Bleeding.gunHit(target, body, mark.part(), mark.world(), pellet.damage());
+                Wounds.bleedAt(level, state, from, ray, body.lastHit, strength, body.size());
             }
         }
         if (DEBUG_GUNS) {

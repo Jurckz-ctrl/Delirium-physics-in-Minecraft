@@ -1477,7 +1477,14 @@ public final class NmBody {
       float[] nativeCurrent = nativeRigFrames(current);
       float[] nativePrevious = previous == null ? null : nativeRigFrames(previous);
       for(float value:nativeCurrent) if(!Float.isFinite(value)) throw new IllegalArgumentException("Animation frame exceeds native range");
-      if(nativePrevious!=null) for(float value:nativePrevious) if(!Float.isFinite(value)) throw new IllegalArgumentException("Previous animation frame exceeds native range");
+      if (nativePrevious != null) {
+         for (int i = 0; i < nativePrevious.length; i++) {
+            if (!Float.isFinite(nativePrevious[i])) throw new IllegalArgumentException("Previous animation frame exceeds native range");
+            if (i % 7 < 3 && !Float.isFinite((nativeCurrent[i] - nativePrevious[i]) / frameSeconds)) {
+               throw new IllegalArgumentException("Animation velocity exceeds native range");
+            }
+         }
+      }
       finishStepSupport();cancelNavigationLanding();cancelGetUp();
       if (leftGrip != null) releaseGrab();
       stopWalking();releaseIdleArms();

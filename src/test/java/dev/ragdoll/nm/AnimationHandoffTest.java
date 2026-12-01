@@ -15,6 +15,21 @@ class AnimationHandoffTest {
    }finally{body.destroy();}
   }
  }
+ @Test void overflowingVelocityLeavesNativeStateUntouched() {
+    NmBody body = NmBodyTest.stand(0);
+    try {
+        double[][] now = McRig.bipedPose(body.toRig(body.hipsMc()), 0, 0, 0, 0);
+        double[][] previous = McRig.bipedPose(body.toRig(body.hipsMc()), 0, 0, 0, 0);
+        previous[0][0] += 1;
+        double[] before = body.renderState();
+        double[] velocity = body.motionMc();
+        assertThrows(IllegalArgumentException.class, () -> body.takeAnimationPose(now, previous, Float.MIN_VALUE));
+        assertArrayEquals(before, body.renderState(), 0);
+        assertArrayEquals(velocity, body.motionMc(), 0);
+    } finally {
+        body.destroy();
+    }
+ }
  @Test void invalidCurrentOrPreviousFloatFramesLeaveNativeStateUntouched() {
   NmBody body=NmBodyTest.stand(0);
   try {

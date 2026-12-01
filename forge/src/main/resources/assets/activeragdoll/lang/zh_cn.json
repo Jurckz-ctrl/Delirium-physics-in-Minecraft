@@ -5,5 +5,9 @@
   "activeragdoll.options.slim": "细四肢",
   "activeragdoll.options.hitbox_hint": "标准人形使用常规四肢宽度。细四肢使用骷髅模型的宽度。",
   "activeragdoll.options.server_config": "投射物命中盒由服务端设置。",
+  "activeragdoll.options.ground_blood": "地面血迹",
+  "activeragdoll.options.body_blood": "身体血迹",
+  "activeragdoll.options.armor_blood": "护甲血迹",
+  "activeragdoll.options.wounds": "伤口贴图",
   "entity.activeragdoll.ragdoll": "布娃娃"
 }

@@ -42,7 +42,10 @@ public final class BloodSplashes {
                     if(hit!=null) {closest=candidate.getKey();wound=hit;limit=new Vec3(hit.world()[0],hit.world()[1],hit.world()[2]).distanceTo(p);}
                 }
                 if(closest!=null) {
-                    if(painted.add(closest))BloodMarks.add(closest,wound.part(),wound.local(),size(closest).part(wound.part()),false);
+                    if (painted.add(closest)) {
+                        // The ray already returned the point in unscaled model coordinates.
+                        BloodMarks.add(closest, wound.part(), wound.local(), 1, false);
+                    }
                     break;
                 }
                 if(block.getType()!=HitResult.Type.MISS)break;
