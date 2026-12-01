@@ -70,17 +70,23 @@ public final class BodyIO {
         return bounds(state, BipedSize.ADULT);
     }
 
-    public static AABB bounds(double[] state, BipedSize size) {
-        double[] mn = {1e18, 1e18, 1e18}, mx = {-1e18, -1e18, -1e18};
-        for (int p = 0; p < Skeleton.PARTS; p++) {
-            int o = p * 7;
-            double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
-            for (int c = 0; c < Skeleton.CORNERS; c++) {
-                double[] corner = dev.ragdoll.pose.M.mul(Skeleton.BIND[p][c], size.part(p));
-                double[] w = dev.ragdoll.pose.M.add(new double[]{state[o], state[o + 1], state[o + 2]}, dev.ragdoll.pose.M.rot(q, corner));
-                for (int i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], w[i]); mx[i] = Math.max(mx[i], w[i]); }
-            }
-        }
-        return new AABB(mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]);
-    }
+   public static AABB bounds(double[] state, dev.ragdoll.physics.BipedSize size) {
+      double minX=1e18,minY=1e18,minZ=1e18,maxX=-1e18,maxY=-1e18,maxZ=-1e18;
+      for (int p = 0; p < 10; p++) {
+         int o = p * 7;
+         double qx=state[o+3],qy=state[o+4],qz=state[o+5],qw=state[o+6];
+         for (int c = 0; c < 8; c++) {
+            double[] bind=Skeleton.BIND[p][c];
+            double scale=size.part(p);
+            double[] v={bind[0]*scale,bind[1]*scale,bind[2]*scale};
+            double tx=(qy*v[2]-qz*v[1])*2,ty=(qz*v[0]-qx*v[2])*2,tz=(qx*v[1]-qy*v[0])*2;
+            double x=state[o]+((v[0]+tx*qw)+(qy*tz-qz*ty));
+            double y=state[o+1]+((v[1]+ty*qw)+(qz*tx-qx*tz));
+            double z=state[o+2]+((v[2]+tz*qw)+(qx*ty-qy*tx));
+            minX=Math.min(minX,x);minY=Math.min(minY,y);minZ=Math.min(minZ,z);
+            maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);maxZ=Math.max(maxZ,z);
+         }
+      }
+      return new AABB(minX,minY,minZ,maxX,maxY,maxZ);
+   }
 }
