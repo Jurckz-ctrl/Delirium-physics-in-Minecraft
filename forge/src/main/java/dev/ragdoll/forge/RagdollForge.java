@@ -19,7 +19,9 @@ import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterCommandsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
+import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
 import net.minecraftforge.registries.DeferredRegister;
@@ -46,6 +48,8 @@ public class RagdollForge {
     public RagdollForge() {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITY_TYPES.register(modBus);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, RagdollOptions.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, DismembermentOptions.SERVER);
         modBus.addListener(this::setup);
         BodyManager.register(MinecraftForge.EVENT_BUS);
         MinecraftForge.EVENT_BUS.addListener(RagdollForge::registerCommands);

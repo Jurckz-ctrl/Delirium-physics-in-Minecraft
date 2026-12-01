@@ -160,4 +160,29 @@ class DismembermentTest {
          assertEquals((3<<2)|(3<<8),body.severedMask());assertTrue(body.finite());
       } finally {body.destroy();}
    }
+   @Test void detachedHeadContactDoesNotAccelerateOrReactTheTorso() {
+      for(var size:dev.ragdoll.physics.BipedSize.values()) {
+         double[] control=detachedHeadContactStep(size,false);
+         double[] hit=detachedHeadContactStep(size,true);
+         assertTrue(hit[NmBody.HEAD_PART*13+7]-control[NmBody.HEAD_PART*13+7]>.1,
+             "detached head did not receive impulse at "+size);
+         for(int i=7;i<13;i++)assertEquals(control[i],hit[i],1e-5,
+             "head contact changed pelvis motion relative to unhit control at "+size+" component "+i);
+      }
+   }
+   private double[] detachedHeadContactStep(dev.ragdoll.physics.BipedSize size,boolean hit) {
+      NmBody body=NmBody.takeOver(NmBodyTest.nm(),new double[]{.5,64,.5},0,0,0,0,new double[3],NmBodyTest.floor(),size);
+      try {
+         assertTrue(body.severHead());
+         double[] saved=body.saveBodyState(),head=body.renderState();
+         if(hit)body.applyBodyContact(NmBody.HEAD_PART,
+             new dev.ragdoll.pose.V3(head[0],head[1]+.05*size.body,head[2]),
+             new dev.ragdoll.pose.V3(8,0,0),true,4);
+         assertFalse(body.hasPendingBodyContact());
+         double[] before=body.saveBodyState();
+         for(int i=7;i<13;i++)assertEquals(saved[i],before[i],1e-6,"contact accelerated torso immediately");
+         body.tick(false);assertTrue(body.finite());
+         return body.saveBodyState();
+      } finally {body.destroy();}
+   }
 }

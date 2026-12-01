@@ -42,6 +42,7 @@ public final class NmBody {
     private final float[] velocity = new float[3];
     private double[][] bones;
     private boolean bodyContact, bodyImpact;
+    private double bodyClosingSpeed;
     private int idleArmTicks;
     /** Where the arms aim (MC world), or null; and whether the aiming hold is on. */
     private double[] aimMc, faceMc;
@@ -240,6 +241,11 @@ public final class NmBody {
     public boolean usingStepSupport() { return stairGait != null; }
 
     public void stepSupport(V3 feet, V3 direction, double speed, float yaw, DoubleBinaryOperator tread) {
+        stepSupport(feet, direction, speed, yaw, tread, null);
+    }
+
+    public void stepSupport(V3 feet, V3 direction, double speed, float yaw, DoubleBinaryOperator tread,
+                            DoubleBinaryOperator obstacle) {
         if (stairGait == null) {
             releaseIdleArms();
             stairGait = new StairGait(this, bones, direction);
@@ -251,8 +257,12 @@ public final class NmBody {
             nm.check(L.nm_agent_hold(agent, "ua", 7, 1, 0.9f), "support physical arms on stairs");
             nm.check(L.nm_agent_follow(agent, "ua", 1), "guide the arm swing on stairs");
         }
-        double[][] pose = stairGait.advance(this, feet, direction, speed, yaw, tread);
+        double[][] pose = stairGait.advance(this, feet, direction, speed, yaw, tread, obstacle);
         nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "guide stair foot placement");
+    }
+
+    public boolean clearingStepObstacle() {
+        return stairGait != null && stairGait.clearingObstacle();
     }
 
     public boolean stairFeetPlanted(V3 feet) {
@@ -411,6 +421,7 @@ public final class NmBody {
         }
         bodyContact = false;
         bodyImpact = false;
+        bodyClosingSpeed = 0;
         if (phase == Phase.GETUP) {
             getupElapsed = Math.min(getupDuration, getupElapsed + DT);
             double clipTime = getUpClipDuration() * (getupElapsed / getupDuration);
@@ -641,6 +652,7 @@ public final class NmBody {
             int at = i * 13;
             System.arraycopy(transforms, i * 7, states, at, 7);
             nm.check(L.nm_agent_get_part_velocity(agent, i, velocity, angular), "part velocity");
+            if(detachedNative(i)) {System.arraycopy(velocity,0,states,at+7,3);System.arraycopy(angular,0,states,at+10,3);continue;}
             for (int axis = 0; axis < 3; axis++) {
                 states[at + axis] += (float) offset[axis];
                 states[at + 7 + axis] = velocity[axis] + (float) motionChange[axis];
@@ -707,6 +719,8 @@ public final class NmBody {
 
     public boolean hasPendingBodyImpact() { return bodyImpact; }
 
+    public double pendingBodyClosingSpeed() { return bodyClosingSpeed; }
+
     BodyContacts.Part[] contactParts() {
         NmSystem.PartShape[] shapes = fitted.contactShapes();
         float[] transforms = new float[shapes.length * 7];
@@ -728,7 +742,12 @@ public final class NmBody {
 
     double inverseContactMass() { return fitted.inverseBodyMass(); }
 
-    void applyBodyContact(int part, V3 point, V3 impulse, boolean impact) {
+    void applyBodyContact(int part, V3 point, V3 impulse, boolean impact, double closingSpeed) {
+        if (detachedNative(part)) {
+            nm.check(L.nm_agent_apply_impulse(agent,part,f(toNm(new double[]{point.x,point.y,point.z})),
+                new float[]{(float)impulse.x,(float)-impulse.z,(float)impulse.y}),"detached contact impulse");
+            return;
+        }
         // A jointed part transmits some momentum through the body, even when the contact is on a hand or foot.
         double local = BodyContacts.LOCAL_IMPULSE_SHARE;
         double bulk = (1 - local) * fitted.inverseBodyMass();
@@ -740,6 +759,7 @@ public final class NmBody {
                 "body contact momentum");
         bodyContact = true;
         bodyImpact |= impact;
+        bodyClosingSpeed = Math.max(bodyClosingSpeed, closingSpeed);
     }
 
     private static V3 vec(double[] v) { return new V3(v[0], v[1], v[2]); }
@@ -1124,6 +1144,15 @@ public final class NmBody {
         return part;
     }
 
+    /** Keep the melee impact and balance task, with no hand cover in the upper-body flinch. */
+    public void meleeWithoutGuard(double[] eyeMc, double[] lookMc, double impulseNs) {
+        melee(eyeMc, lookMc, impulseNs);
+        if (phase != Phase.DEAD) {
+            nm.check(L.nm_msg_send_text(agent, world, "upperBodyFlinch useLeftArm=false useRightArm=false"),
+                    "disable melee hand cover");
+        }
+    }
+
     /** GTA IV's melee flinch (TaskNMFlinch, MELEE set) from a threat at `fromMc`: the arms come up to cover. */
     public void flinch(double[] fromMc) {
         releaseIdleArms();
@@ -1138,18 +1167,34 @@ public final class NmBody {
     public int shot(double[] fromMc, double[] velMc, double health, double pushNs, boolean livingHost) {
         double[] at = new double[3];
         int part = aim(fromMc, velMc, at);
-        double[] dir = M.norm(velMc);
-        this.health = health;
-        // Delirium considers a ped dead below 50. Minecraft owns the living host's death state.
-        // A standing zombie first gets the stagger used by a dummy. Momentum can still knock it down.
-        double minimumHealth = livingHost && !fallen() && headMc()[1] - hipsMc()[1] > 0.55 * size.body ? 150 : 50;
-        float reactionHealth = (float) (phase != Phase.DEAD && health > 0 ? Math.max(minimumHealth, health) : health);
-        if (phase != Phase.DEAD) {
-            L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(dir)), reactionHealth);
-            keepHandsOffHeadWound(part);
-        }
-        L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(dir, imp(pushNs)))));
+        double[] direction = M.norm(velMc);
+        shotReaction(part, at, direction, health, livingHost);
+        L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(M.mul(direction, imp(pushNs)))));
         return part;
+    }
+
+    /** Apply an arrow's impulse to the exact body part selected by the projectile sweep. */
+    public void shotAtRenderPart(int renderPart, double[] at, double[] velMc, double health, double pushNs, boolean livingHost) {
+        int part = nm.map[McRig.PART_BONE[renderPart]];
+        double[] direction = M.norm(velMc);
+        if (part < 0) {
+            shot(M.sub(at, M.mul(direction, 0.25)), velMc, health, pushNs, livingHost);
+            return;
+        }
+        lastHit = at.clone();
+        shotReaction(part, at, direction, health, livingHost);
+        nm.check(L.nm_agent_apply_impulse(agent, part, f(toNm(at)), f(dirToNm(M.mul(direction, imp(pushNs))))),
+                "arrow impact on body part");
+    }
+
+    private void shotReaction(int part, double[] at, double[] direction, double health, boolean livingHost) {
+        this.health = health;
+        if (phase == Phase.DEAD) return;
+        // Delirium's shot task uses 50 as the dying threshold. A standing living host should attempt to balance.
+        double minimumHealth = livingHost && !fallen() && headMc()[1] - hipsMc()[1] > 0.55 * size.body ? 150 : 50;
+        float reactionHealth = (float) (health > 0 ? Math.max(minimumHealth, health) : health);
+        L.nm_agent_task_shot(agent, world, "*", part, f(toNm(at)), f(dirToNm(direction)), reactionHealth);
+        keepHandsOffHeadWound(part);
     }
 
     /**
@@ -1279,6 +1324,12 @@ public final class NmBody {
      */
     public void kick(double[] velocityMc) {
         nm.check(addAttachedVelocity( f(dirToNm(velocityMc))), "kick the body");
+    }
+
+    /** Give a fresh corpse a small share of the arrow's incoming velocity. */
+    public void carryArrowImpact(double[] velocityMc) {
+        double speed = M.len(velocityMc);
+        if (speed > 1e-3) kick(M.mul(velocityMc, Math.min(0.016, 1.5 / speed)));
     }
 
     public void explosion(double[] atMc, double radius, double speed) {

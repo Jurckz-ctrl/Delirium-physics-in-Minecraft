@@ -1,8 +1,6 @@
 package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.RagdollForge;
-import dev.ragdoll.forge.client.ClientNet;
-import net.minecraftforge.network.NetworkEvent.Context;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -25,7 +23,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "topic-dismemberment-1";
+    private static final String VERSION = "3";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -52,10 +50,12 @@ public final class Net {
     }
 
     /** Render state: 7 numbers per drawn box (position as doubles, rotation as floats). */
-    public record State(int id, double[] state,int severed) {
+    public record State(int id, double[] state, boolean combatAllowed, int shotAge, int severed) {
         void write(FriendlyByteBuf buf) {
             buf.writeVarInt(id);
             buf.writeVarInt(severed);
+            buf.writeBoolean(combatAllowed);
+            buf.writeByte(shotAge);
             for (int i = 0; i < Skeleton.PARTS * 7; i++) {
                 if (i % 7 < 3) buf.writeDouble(state[i]);
                 else buf.writeFloat((float) state[i]);
@@ -64,15 +64,17 @@ public final class Net {
 
         static State read(FriendlyByteBuf buf) {
             int id = buf.readVarInt();
-            int severed=buf.readVarInt();
+            int severed = buf.readVarInt();
+            boolean combatAllowed = buf.readBoolean();
+            int shotAge = buf.readByte();
             double[] s = new double[Skeleton.PARTS * 7];
             for (int i = 0; i < s.length; i++) s[i] = i % 7 < 3 ? buf.readDouble() : buf.readFloat();
-            return new State(id, s,severed);
+            return new State(id, s, combatAllowed, shotAge, severed);
         }
 
         static void handle(State msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state,msg.severed)));
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state, msg.combatAllowed, msg.shotAge, msg.severed)));
             ctx.get().setPacketHandled(true);
         }
     }

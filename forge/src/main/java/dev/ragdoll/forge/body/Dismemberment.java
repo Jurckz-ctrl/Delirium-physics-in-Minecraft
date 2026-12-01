@@ -31,7 +31,7 @@ public final class Dismemberment {
       body.restoreDetachedState(mob.getPersistentData().getInt(KEY),saved);
    }
    static void hit(Mob mob,DamageSource source,float damage) {
-      if(damage<6 || !(source.getDirectEntity() instanceof LivingEntity attacker)
+      if(!dev.ragdoll.forge.DismembermentOptions.ENABLED.get() || damage<6 || !(source.getDirectEntity() instanceof LivingEntity attacker)
          || !(attacker.getMainHandItem().getItem() instanceof SwordItem || attacker.getMainHandItem().getItem() instanceof AxeItem)) return;
       var host=BodyManager.ensure(mob,(ServerLevel)mob.level());if(host==null)return;
       var eye=attacker.getEyePosition();var look=attacker.getLookAngle();
@@ -41,14 +41,13 @@ public final class Dismemberment {
    public static boolean cut(Mob mob,int part) { return cut(mob,part,null); }
 
    private static boolean cut(Mob mob,int part,DamageSource ongoingHit) {
-      if(!HostTypes.eligible(mob) || !mob.isAlive() || !(mob.level() instanceof ServerLevel level))return false;
+      if(!dev.ragdoll.forge.DismembermentOptions.ENABLED.get() || !HostTypes.eligible(mob) || !mob.isAlive() || !(mob.level() instanceof ServerLevel level))return false;
       var host=BodyManager.ensure(mob,level);if(host==null)return false;
       if(part!=0 && part!=2 && part!=4 && part!=6 && part!=8 || (host.body.severedMask()&(1<<part))!=0) return false;
       host.react();
       if(!(part==0?host.body.severHead():host.body.severLimb(part)))return false;
 
       mob.getPersistentData().putInt(KEY,host.body.severedMask());
-      net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new LimbSeverEvent(mob,host.body,part));
       mob.stopUsingItem();mob.getNavigation().stop();
       if(part==2 || part==4) {
          boolean left=part==4;
