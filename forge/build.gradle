@@ -139,3 +139,18 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 test { useJUnitPlatform() }
+
+// Optional real-world persistence acceptance; never ship the fixture.
+tasks.named('jar').configure { exclude 'dev/ragdoll/forge/test/PersistenceAcceptance*.class' }
+if (project.hasProperty('persistenceAcceptance')) {
+    sourceSets.main.java.srcDir 'src/acceptance/java'
+    minecraft.runs {
+        server {
+            workingDirectory project.file('build/persistence-acceptance')
+            property 'ragdoll.persistenceStage', project.property('persistenceAcceptance').toString()
+            property 'forge.enabledGameTestNamespaces', ''
+            args '--nogui'
+            mods { activeragdoll { source sourceSets.main } }
+        }
+    }
+}
