@@ -1,8 +1,6 @@
 package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.RagdollForge;
-import dev.ragdoll.forge.client.ClientNet;
-import net.minecraftforge.network.NetworkEvent.Context;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -25,7 +23,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "topic-ranged-release-1";
+    private static final String VERSION = "2";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -38,7 +36,6 @@ public final class Net {
         if (registered) return;
         registered = true;
         int id = 0;
-        CHANNEL.registerMessage(id++, Shot.class, Shot::write, Shot::read, Shot::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, State.class, State::write, State::read, State::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Drop.class, Drop::write, Drop::read, Drop::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Wounds.class, Wounds::write, Wounds::read, Wounds::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
@@ -53,9 +50,11 @@ public final class Net {
     }
 
     /** Render state: 7 numbers per drawn box (position as doubles, rotation as floats). */
-    public record State(int id, double[] state) {
+    public record State(int id, double[] state, boolean combatAllowed, int shotAge) {
         void write(FriendlyByteBuf buf) {
             buf.writeVarInt(id);
+            buf.writeBoolean(combatAllowed);
+            buf.writeByte(shotAge);
             for (int i = 0; i < Skeleton.PARTS * 7; i++) {
                 if (i % 7 < 3) buf.writeDouble(state[i]);
                 else buf.writeFloat((float) state[i]);
@@ -64,14 +63,16 @@ public final class Net {
 
         static State read(FriendlyByteBuf buf) {
             int id = buf.readVarInt();
+            boolean combatAllowed = buf.readBoolean();
+            int shotAge = buf.readByte();
             double[] s = new double[Skeleton.PARTS * 7];
             for (int i = 0; i < s.length; i++) s[i] = i % 7 < 3 ? buf.readDouble() : buf.readFloat();
-            return new State(id, s);
+            return new State(id, s, combatAllowed, shotAge);
         }
 
         static void handle(State msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state)));
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state, msg.combatAllowed, msg.shotAge)));
             ctx.get().setPacketHandled(true);
         }
     }
@@ -118,12 +119,4 @@ public final class Net {
             ctx.get().setPacketHandled(true);
         }
     }
-   public record Shot(int id) {
-      void write(FriendlyByteBuf buf) { buf.writeVarInt(id); }
-      static Shot read(FriendlyByteBuf buf) { return new Shot(buf.readVarInt()); }
-      static void handle(Shot msg, Supplier<Context> ctx) {
-         ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> ClientNet.shot(msg.id)));
-         ctx.get().setPacketHandled(true);
-      }
-   }
 }

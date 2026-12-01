@@ -2,10 +2,10 @@ package dev.ragdoll.forge.compat;
 
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BodyManager;
+import dev.ragdoll.physics.Skeleton;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -15,8 +15,11 @@ import net.minecraftforge.fml.ModList;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
@@ -57,9 +60,15 @@ public final class Tacz {
     private static Class<?> bulletClass;
     private static Field explosive;
     private static Constructor<?> entityResult;
-    private static Method resultEntity, resultPos;
-    private static Method getGunId, getDamage, getCommonGunIndex, indexType, indexBulletData, bulletAmount;
-    private static final Map<ResourceLocation, Profile> PROFILES = new HashMap<>();
+    private static Method resultEntity, resultPos, candidateHit;
+    private static Method getGunId, getCommonGunIndex, indexType, indexBulletData, bulletAmount;
+    public record Weapon(ResourceLocation id, Profile profile) {}
+
+    private record Contact(long tick, BodyManager.ProjectileContact hit) {}
+
+    private static final Weapon UNKNOWN_WEAPON = new Weapon(null, OTHER);
+    private static final Map<ResourceLocation, Weapon> WEAPONS = new HashMap<>();
+    private static final Map<Entity, Map<Integer, Contact>> CONTACTS = new WeakHashMap<>();
     private static final Set<Entity> HEADSHOTS = Collections.newSetFromMap(new WeakHashMap<>());
 
     public static boolean loaded() { return loaded; }
@@ -85,16 +94,22 @@ public final class Tacz {
             return;
         }
         getGunId = method(bulletClass, "getGunId");
-        getDamage = method(bulletClass, "getDamage", Vec3.class);
         try {
             explosive = bulletClass.getDeclaredField("explosion");
             explosive.setAccessible(true);
+        } catch (ReflectiveOperationException | LinkageError e) {
+            RagdollForge.LOG.warn("TACZ explosive projectile flag unavailable in this version", e);
+        }
+        try {
             Class<?> result = find(bulletClass.getName() + "$EntityResult");
             resultEntity = result.getMethod("getEntity");
             resultPos = result.getMethod("getHitPos");
+            Class<?> util = find("com.tacz.guns.util.EntityUtil");
+            candidateHit = util.getDeclaredMethod("getHitResult", Projectile.class, Entity.class, Vec3.class, Vec3.class);
+            candidateHit.setAccessible(true);
             entityResult = result.getConstructor(Entity.class, Vec3.class, boolean.class);
         } catch (ReflectiveOperationException | LinkageError e) {
-            RagdollForge.LOG.warn("TACZ rocket collision integration unavailable in this version", e);
+            RagdollForge.LOG.warn("TACZ physical collision integration unavailable in this version", e);
         }
         try {
             getCommonGunIndex = method(find("com.tacz.guns.api.TimelessAPI"), "getCommonGunIndex", ResourceLocation.class);
@@ -110,20 +125,13 @@ public final class Tacz {
         }
         try {
             Class<?> pre = find("com.tacz.guns.api.event.common.EntityHurtByGunEvent$Pre");
-            Method getBullet = pre.getMethod("getBullet"), isHeadShot = pre.getMethod("isHeadShot"),
-                    getHurt = pre.getMethod("getHurtEntity");
+            Method getBullet = pre.getMethod("getBullet"), isHeadShot = pre.getMethod("isHeadShot");
             listen(bus, pre, event -> {
                 try {
                     Entity bullet = (Entity) getBullet.invoke(event);
                     if (bullet == null || bullet.level().isClientSide) return;
-                    Entity hurt = (Entity) getHurt.invoke(event);
-                    // A ragdolled body is hit where it is drawn, not where its upright vanilla box stands.
-                    if (hurt != null && !isExplosive(bullet) && !hitFilter.test(hurt, bullet)
-                            && event instanceof Event e && e.isCancelable()) {
-                        e.setCanceled(true);
-                        return;
-                    }
                     if ((Boolean) isHeadShot.invoke(event)) HEADSHOTS.add(bullet);
+                    else HEADSHOTS.remove(bullet);
                 } catch (ReflectiveOperationException ignored) {
                     // the hit goes ahead as TACZ judged it
                 }
@@ -131,13 +139,6 @@ public final class Tacz {
         } catch (ReflectiveOperationException | LinkageError e) {
             RagdollForge.LOG.warn("TACZ hurt event not found: bullets hit the vanilla hitbox only", e);
         }
-    }
-
-    private static java.util.function.BiPredicate<Entity, Entity> hitFilter = (hurt, bullet) -> true;
-
-    /** `filter(hurt, bullet)` false: TACZ's hit on that entity is cancelled (no damage, the bullet stops). */
-    public static void setHitFilter(java.util.function.BiPredicate<Entity, Entity> filter) {
-        hitFilter = filter;
     }
 
     /** A public method, or null if this TACZ version has none by that name. */
@@ -168,49 +169,94 @@ public final class Tacz {
         }
     }
 
-    /** Substitute the drawn collision in TACZ's sweep, so its own hit path still detonates the projectile. */
-    public static Object explosiveHit(Projectile bullet, Entity candidate, Vec3 from, Vec3 to, Object original) {
-        if (bullet.level().isClientSide) return original;
-        if (entityResult == null || !isExplosive(bullet)) return original;
+    public static boolean usesPhysicalCollision(Projectile bullet) {
+        return !bullet.level().isClientSide && entityResult != null && isBullet(bullet);
+    }
+
+    /** Called after TACZ's entity blacklist and friendly-fire checks. */
+    public static Object physicalHit(Projectile bullet, Entity target, Vec3 from, Vec3 to) {
+        BodyManager.ProjectileContact hit = BodyManager.projectileContact(target, from, to);
+        if (hit == null) {
+            Map<Integer, Contact> hits = CONTACTS.get(bullet);
+            if (hits != null) hits.remove(target.getId());
+            return null;
+        }
         try {
-            EntityHitResult vanilla = original == null ? null
-                    : new EntityHitResult((Entity) resultEntity.invoke(original), (Vec3) resultPos.invoke(original));
-            EntityHitResult hit = candidate == null ? BodyManager.explosiveHit(bullet, from, to, vanilla)
-                    : BodyManager.explosiveCandidate(candidate, from, to, vanilla);
-            if (hit == vanilla) return original;
-            return hit == null ? null : entityResult.newInstance(hit.getEntity(), hit.getLocation(), false);
+            Object result = entityResult.newInstance(target, hit.position(), hit.part() == Skeleton.HEAD);
+            CONTACTS.computeIfAbsent(bullet, projectile -> new HashMap<>())
+                    .put(target.getId(), new Contact(bullet.level().getGameTime(), hit));
+            return result;
         } catch (ReflectiveOperationException e) {
-            RagdollForge.LOG.warn("Could not supply the drawn rocket hit to TACZ", e);
-            entityResult = null;
-            return original;
+            throw new IllegalStateException("Could not construct a TACZ hit result", e);
         }
     }
 
-    /** TACZ's own verdict (its upright head box), for a bullet that hurt something this tick. */
+    public static Object closestPhysicalHit(Projectile bullet, Vec3 from, Vec3 to, Object closest) {
+        if (!usesPhysicalCollision(bullet)) return closest;
+        try {
+            double distance = closest == null ? Double.POSITIVE_INFINITY : from.distanceToSqr((Vec3) resultPos.invoke(closest));
+            Entity selected = closest == null ? null : (Entity) resultEntity.invoke(closest);
+            for (Entity target : BodyManager.projectileBodies(bullet, from, to)) {
+                if (target == selected) continue;
+                Object hit = candidateHit.invoke(null, bullet, target, from, to);
+                if (hit == null) continue;
+                double at = from.distanceToSqr((Vec3) resultPos.invoke(hit));
+                if (at < distance) {
+                    distance = at;
+                    closest = hit;
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not find the closest TACZ hit", e);
+        }
+        return closest;
+    }
+
+    /** TACZ sorts this list along the flight and consumes its own penetration budget. */
+    public static List<?> additionalPhysicalHits(Projectile bullet, Vec3 from, Vec3 to, List<?> hits) {
+        if (!usesPhysicalCollision(bullet)) return hits;
+        List<Entity> bodies = BodyManager.projectileBodies(bullet, from, to);
+        if (bodies.isEmpty()) return hits;
+        List<Object> out = new ArrayList<>();
+        Set<Entity> alreadyHit = new HashSet<>();
+        try {
+            if (hits != null) {
+                out.addAll(hits);
+                for (Object hit : hits) alreadyHit.add((Entity) resultEntity.invoke(hit));
+            }
+            for (Entity target : bodies) {
+                if (alreadyHit.contains(target)) continue;
+                Object hit = candidateHit.invoke(null, bullet, target, from, to);
+                if (hit != null) out.add(hit);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Could not collect TACZ penetration hits", e);
+        }
+        return out;
+    }
+
+    /** The headshot verdict for a bullet that hit something this tick. */
     public static boolean headshot(Entity bullet) {
         return HEADSHOTS.contains(bullet);
     }
 
-    /** The bullet's damage at a point (TACZ's distance falloff included), or `fallback`. */
-    public static float damage(Entity bullet, Vec3 at, float fallback) {
-        try {
-            return (Float) getDamage.invoke(bullet, at);
-        } catch (ReflectiveOperationException | RuntimeException e) {
-            return fallback;
-        }
+    public static BodyManager.ProjectileContact contact(Entity bullet, Entity target) {
+        Map<Integer, Contact> hits = CONTACTS.get(bullet);
+        Contact contact = hits == null ? null : hits.remove(target.getId());
+        return contact != null && contact.tick() == bullet.level().getGameTime() ? contact.hit() : null;
     }
 
-    /** The reaction profile of the gun that fired `bullet`. */
-    public static Profile profile(Entity bullet) {
-        if (!isBullet(bullet)) return OTHER;
+    /** The gun identity and its reaction profile. */
+    public static Weapon weapon(Entity bullet) {
+        if (!isBullet(bullet)) return UNKNOWN_WEAPON;
         ResourceLocation gun;
         try {
             gun = (ResourceLocation) getGunId.invoke(bullet);
         } catch (ReflectiveOperationException | RuntimeException e) {
-            return OTHER;
+            return UNKNOWN_WEAPON;
         }
-        if (gun == null) return OTHER;
-        return PROFILES.computeIfAbsent(gun, Tacz::lookUp);
+        if (gun == null) return UNKNOWN_WEAPON;
+        return WEAPONS.computeIfAbsent(gun, id -> new Weapon(id, lookUp(id)));
     }
 
     private static Profile lookUp(ResourceLocation gun) {

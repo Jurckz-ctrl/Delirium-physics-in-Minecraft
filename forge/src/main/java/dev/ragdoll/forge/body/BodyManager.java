@@ -1,17 +1,16 @@
 package dev.ragdoll.forge.body;
 
 import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.RagdollOptions;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.forge.entity.RagdollEntity;
-import dev.ragdoll.forge.mixin.ArrowAccessor;
 import dev.ragdoll.nm.BodyContacts;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
 import dev.ragdoll.physics.BipedSize;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.damagesource.DamageSource;
@@ -22,21 +21,22 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.IronGolem;
+import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.level.entity.EntityTypeTest;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.entity.projectile.Projectile;
-import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
-import net.minecraft.world.phys.EntityHitResult;
-import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.EntityJoinLevelEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
 import net.minecraftforge.event.level.ExplosionEvent;
+import net.minecraftforge.event.level.LevelEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.fml.loading.FMLPaths;
 
@@ -54,7 +54,9 @@ public final class BodyManager {
 
     public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
-    public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
+    public static final double PUNCH_BASE = 45, PUNCH_PER_DAMAGE = 7, SPRINT_BONUS = 40;
+    private static final double MELEE_KNOCKBACK_SPEED = 1.6, ARROW_PUNCH_SPEED = 2.2;
+    private static final double MAX_ENCHANTMENT_PUSH = 5;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
     public static final double BUMP_IMPULSE = 30, BUMP_MIN_SPEED = 2.5;
     public static final int BUMP_COOLDOWN = 50, TERRAIN_INTERVAL = 5;
@@ -63,8 +65,6 @@ public final class BodyManager {
     private static final int ATTACK_SWING_TICKS = 6, ATTACK_BALANCE_TICKS = 15;
     private static final double CORPSE_LAUNCH_VERTICAL = 0.48, CORPSE_LAUNCH_HORIZONTAL = 0.28;
     private static final int HEALTHY_GETUP_WAIT_TICKS = 32, WOUNDED_GETUP_WAIT_TICKS = 56;
-    /** How far ahead (blocks) to look for TACZ bullets about to cross a body: their speed per tick. */
-    private static final double BULLET_LOOKOUT = 48;
     /** The killing bullets' whole push (N s) per block/s the corpse is carried off with, and the most. */
     private static final double KILL_KICK_NS_PER_SPEED = 50, KILL_KICK_MAX = 5;
 
@@ -78,11 +78,18 @@ public final class BodyManager {
         int walkResumeAt, playerContactUntil, lowStepUntil;
         int handSupportUntil, handSupportReadyAt;
         int attackSwingUntil, attackBalanceUntil;
+        long lastRangedShot = -1;
         boolean locomotion, walking, guided, airborneGuidance, burning, bracing, triedGrab;
+        boolean stepObstacleBlocked;
+        float stepPace = 1;
+        BlockPos interruptedDestination;
+        LivingEntity interruptedTarget;
+        double interruptedSpeed;
         double guidedHipHeight;
         double launchHipHeight = Double.NaN;
         Vec3 lastFeet;
         Vec3 riseFeet;
+        ArrowImpact lethalArrow;
         Air air = Air.NONE;
         HostEnvironment.Ledge ledge;
         HostEnvironment.HandSupport handSupport;
@@ -115,6 +122,7 @@ public final class BodyManager {
         void react() {
             stopAttackSwing();
             attackBalanceUntil = 0;
+            lastRangedShot = -1;
             releaseHandSupport();
             if (ledge != null) {
                 releaseLedge();
@@ -139,6 +147,17 @@ public final class BodyManager {
             reactionTick = body.ticks;
         }
 
+        boolean combatPoseAllowed() {
+            return locomotion && body.phase == NmBody.Phase.ACTIVE && air == Air.NONE && mob.onGround()
+                    && !burning && !bracing && !airborneGuidance && handSupport == null
+                    && !body.usingStepSupport() && !body.navigationLanding();
+        }
+
+        int rangedShotAge() {
+            long elapsed = mob.level().getGameTime() - lastRangedShot;
+            return lastRangedShot >= 0 && elapsed >= 0 && elapsed <= Byte.MAX_VALUE ? (int) elapsed : -1;
+        }
+
         boolean followingLaunch() { return Double.isFinite(launchHipHeight); }
 
         void air(Air next) {
@@ -148,6 +167,7 @@ public final class BodyManager {
     }
 
     private static final Map<Mob, Host> ACTIVE = new IdentityHashMap<>();
+    private static final GunHits GUN_HITS = new GunHits();
     // The golem adds its vertical velocity after the damage call has already spawned the corpse.
     private static final Map<Mob, RagdollEntity> GOLEM_CORPSES = new WeakHashMap<>();
     private static final Map<Entity, Integer> LAST_BUMP = new WeakHashMap<>();
@@ -168,66 +188,52 @@ public final class BodyManager {
         }
     }
 
-    /**
-     * Whether a TACZ bullet's path this tick crosses the drawn body of a ragdolled host or corpse (always true for
-     * anything else): the upright vanilla hitbox stays at the hips while the body staggers or lies on the ground.
-     */
-    private static NmBody drawnBody(Entity hurt) {
-        Host h = hurt instanceof Mob m ? ACTIVE.get(m) : null;
-        if (h != null && !h.locomotion) return h.body;
-        return hurt instanceof RagdollEntity r ? r.physicsBody() : null;
+    private static NmBody projectileBody(Entity target) {
+        Host host = target instanceof Mob mob ? ACTIVE.get(mob) : null;
+        if (host != null) return host.body;
+        return target instanceof RagdollEntity ragdoll ? ragdoll.physicsBody() : null;
     }
 
-    static boolean hitsDrawnBody(Entity hurt, Entity bullet) {
-        NmBody body = drawnBody(hurt);
-        if (body == null) return true;
-        double[] state = body.renderState();
-        Vec3 from = bullet.position(), v = bullet.getDeltaMovement();
-        double len = v.length();
-        if (len < 1e-3) return true;
-        boolean hit = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{v.x, v.y, v.z}, len + 0.5, body.size()) != null;
-        if (DEBUG_GUNS && !hit) RagdollForge.LOG.info("[guns] bullet {} at {} v {} passes the hitbox of {} {} (host {}) but misses its drawn body {}",
-                bullet.getId(), from, v, hurt.getType().getDescriptionId(), hurt.getId(), hurt instanceof Mob, BodyIO.bounds(state, body.size()));
-        return hit;
+    public static boolean hasProjectileBody(Entity target) {
+        return projectileBody(target) != null;
     }
 
-    public static EntityHitResult explosiveHit(Projectile bullet, Vec3 from, Vec3 to, EntityHitResult vanilla) {
-        if (!(bullet.level() instanceof ServerLevel level)) return vanilla;
-        Vec3 step = to.subtract(from);
-        if (step.lengthSqr() < 1e-8) return vanilla;
-        // TACZ has already clipped this segment to any intervening block. Keep the nearest standing target
-        // from its own sweep and replace the invisible boxes of downed mobs with their drawn bodies.
-        EntityHitResult closest = vanilla != null && drawnBody(vanilla.getEntity()) == null ? vanilla : null;
-        double limit = closest == null ? step.length() : from.distanceTo(closest.getLocation());
-        Entity owner = bullet.getOwner();
-        double[] start = HostEnvironment.xyz(from), direction = HostEnvironment.xyz(step);
-        for (Entity target : level.getEntities(bullet, new AABB(from, to).inflate(2),
-                e -> e != owner && e.isAlive() && drawnBody(e) != null)) {
-            EntityHitResult hit = drawnHit(target, drawnBody(target), start, direction, limit);
-            if (hit == null) continue;
-            double distance = from.distanceTo(hit.getLocation());
-            if (closest != null && distance >= limit) continue;
-            closest = hit;
-            limit = distance;
-        }
-        return closest;
+    /** The vanilla box is adequate for finding nearby bodies, with room for extended limbs. */
+    public static List<Entity> projectileBodies(Projectile projectile, Vec3 from, Vec3 to) {
+        Entity owner = projectile.getOwner();
+        return projectile.level().getEntities(projectile, new AABB(from, to).inflate(2),
+                target -> target != owner && target.isAlive() && !target.isSpectator()
+                        && (owner == null || !target.isPassengerOfSameVehicle(owner)) && hasProjectileBody(target));
     }
 
-    /** During TACZ's own search, reject a phantom upright box before it can hide another target behind it. */
-    public static EntityHitResult explosiveCandidate(Entity target, Vec3 from, Vec3 to, EntityHitResult vanilla) {
-        NmBody body = drawnBody(target);
-        Vec3 step = to.subtract(from);
-        return body == null || step.lengthSqr() < 1e-8 ? vanilla
-                : drawnHit(target, body, HostEnvironment.xyz(from), HostEnvironment.xyz(step), step.length());
+    public record ProjectileContact(Vec3 position, int part) {}
+
+    public static ProjectileContact projectileContact(Entity target, Vec3 from, Vec3 to) {
+        NmBody body = projectileBody(target);
+        Vec3 segment = to.subtract(from);
+        if (body == null || segment.lengthSqr() < 1e-8) return null;
+        Wounds.Entry entry = Wounds.entry(body.renderState(), HostEnvironment.xyz(from), HostEnvironment.xyz(segment),
+                segment.length(), body.size(), slimProjectileBody(target));
+        return entry == null ? null : new ProjectileContact(HostEnvironment.vector(entry.world()), entry.part());
     }
 
-    private static EntityHitResult drawnHit(Entity target, NmBody body, double[] from, double[] direction, double length) {
-        Wounds.Entry entry = Wounds.entry(body.renderState(), from, direction, length, body.size());
-        return entry == null ? null : new EntityHitResult(target, HostEnvironment.vector(entry.world()));
+    private static boolean slimProjectileBody(Entity target) {
+        return RagdollOptions.skeletonHitbox() == RagdollOptions.SkeletonHitbox.SLIM
+                && (target instanceof AbstractSkeleton || target instanceof RagdollEntity ragdoll && ragdoll.skeletonSkin());
     }
 
     public static void register(IEventBus bus) {
-        Tacz.setHitFilter(BodyManager::hitsDrawnBody);
+        bus.addListener((EntityJoinLevelEvent event) -> {
+            if (event.loadedFromDisk() || !(event.getLevel() instanceof ServerLevel level)
+                    || !(event.getEntity() instanceof Projectile projectile)
+                    || !(projectile instanceof AbstractArrow || projectile instanceof net.minecraft.world.entity.projectile.FireworkRocketEntity)
+                    || !(projectile.getOwner() instanceof Mob mob)) return;
+            Host host = ACTIVE.get(mob);
+            if (host != null && host.combatPoseAllowed()) host.lastRangedShot = level.getGameTime();
+        });
+        bus.addListener((LevelEvent.Unload event) -> {
+            if (event.getLevel() instanceof ServerLevel level) GUN_HITS.discard(level);
+        });
         bus.addListener((EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide()) return;
             if (event.getEntity() instanceof Mob m) {
@@ -249,7 +255,7 @@ public final class BodyManager {
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
                     Host h = ensure(mob, player.serverLevel(), true);
-                    if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player);
+                    if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
                 } catch (RuntimeException e) {
                     RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
                 }
@@ -281,6 +287,18 @@ public final class BodyManager {
     public static boolean walkingOnStairs(Mob mob) {
         Host h = ACTIVE.get(mob);
         return h != null && h.body.usingStepSupport();
+    }
+
+    public static boolean steppingOverObstacle(Mob mob) {
+        Host h = ACTIVE.get(mob);
+        return h != null && h.body.clearingStepObstacle();
+    }
+
+    public static float stairPace(Mob mob, double wantedX, double wantedZ) {
+        Host h = ACTIVE.get(mob);
+        if (h == null || !h.locomotion || !mob.onGround() || !(mob.level() instanceof ServerLevel level)) return 1;
+        h.stepPace = h.stepObstacleBlocked ? 0.25f : HostEnvironment.stairPace(level, mob, wantedX, wantedZ, h.body.usingStepSupport());
+        return h.stepPace;
     }
 
     public static boolean walkInsteadOfJump(Mob mob, double x, double y, double z) {
@@ -391,17 +409,18 @@ public final class BodyManager {
                 r -> r.isAlive() && r.physicsBody() != null && level.isPositionEntityTicking(r.blockPosition()));
         for (RagdollEntity ragdoll : ragdolls) bodies.add(ragdoll.physicsBody());
         try {
-            BodyContacts.resolve(bodies);
+            BodyContacts.resolve(bodies, true);
         } catch (RuntimeException e) {
             RagdollForge.LOG.error("Could not resolve ragdoll contacts", e);
         }
 
+        CorpseSteps corpses = new CorpseSteps(level, ragdolls.stream().anyMatch(RagdollEntity::isCorpse));
         // Damage during a tick can transfer the body to a corpse through onDeath.
         for (Host h : hosts) {
             Mob mob = h.mob;
             if (ACTIVE.get(mob) != h) continue;
             try {
-                if (!tickHost(level, h)) release(h);
+                if (!tickHost(level, h, corpses)) release(h);
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Ragdoll of {} failed", mob, e);
                 release(h);
@@ -498,7 +517,7 @@ public final class BodyManager {
     }
 
     /** One server tick using vanilla health and vertical collision on the live mob. */
-    private static boolean tickHost(ServerLevel level, Host h) {
+    private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
         Vec3 vanillaFeet = mob.position();
@@ -506,10 +525,6 @@ public final class BodyManager {
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
         BodyIO.refreshTerrain(level, b, refreshMesh);
         if (refreshMesh) h.terrainTimer = TERRAIN_INTERVAL;
-        if (!h.locomotion || h.walking || movement.lengthSqr() > 0.0004) catchArrows(level, h);
-        if (ACTIVE.get(mob) != h) return false;
-        if (Tacz.loaded() && !h.locomotion) catchBullets(level, h);
-        if (ACTIVE.get(mob) != h) return false;
 
         b.updateLivingHealth(nmHealth(mob));
         if (h.riseFeet != null && !HostEnvironment.canStandAt(level, mob, h.riseFeet)) h.react();
@@ -525,12 +540,23 @@ public final class BodyManager {
         if (HostEnvironment.movingPlayerContact(players, bodyBounds)) h.playerContactUntil = mob.tickCount + 5;
         boolean playerContact = mob.tickCount < h.playerContactUntil;
         boolean bodyContact = b.hasPendingBodyContact() || playerContact;
-        boolean yieldMovement = b.hasPendingBodyImpact() || playerContact;
         if (h.attackSwingUntil != 0 && (b.ticks >= h.attackSwingUntil || h.air != Air.NONE)) h.stopAttackSwing();
         boolean attackBalance = h.attackBalanceUntil > b.ticks && mob.onGround() && h.air == Air.NONE;
         updateHandSupport(level, h, bodyContact);
-        StepWalk step = h.locomotion && !yieldMovement ? walkingStep(level, h, movement) : StepWalk.NONE;
-        boolean lowStep = step == StepWalk.GUIDED;
+        StepWalk step = h.locomotion && !playerContact ? walkingStep(level, h, movement) : StepWalk.NONE;
+        Vec3 route = stepDirection(mob, movement);
+        CorpseSteps.Probe obstacle = h.locomotion && h.air == Air.NONE && !playerContact && !h.airborneGuidance
+                && !b.navigationLanding() && mob.onGround() && !mob.isInWater() && !mob.isInLava() && !mob.onClimbable()
+                && mob.getDeltaMovement().y <= 0.1 && !mob.getNavigation().isDone() && route.lengthSqr() > 0.5
+                ? corpses.ahead(vanillaFeet, route, b.size().body) : null;
+        h.stepObstacleBlocked = obstacle != null && obstacle.blocked();
+        boolean steppingOver = obstacle != null && !obstacle.blocked();
+        boolean steadyFootwork = step == StepWalk.GUIDED || steppingOver || b.usingStepSupport();
+        // Stop for a real impact, but let queued neighbors brush past a guided body without restarting its gait.
+        boolean yieldMovement = playerContact || b.hasPendingBodyImpact()
+                && (!steadyFootwork || b.pendingBodyClosingSpeed() > 3.25);
+        if (yieldMovement) step = StepWalk.NONE;
+        boolean lowStep = !yieldMovement && (step == StepWalk.GUIDED || steppingOver || b.clearingStepObstacle());
         boolean followBalance = yieldMovement || (attackBalance && !lowStep);
         if (!lowStep && b.finishStepSupport()) {
             h.lowStepUntil = 0;
@@ -539,7 +565,7 @@ public final class BodyManager {
         }
         Vec3 walkingDirection = Vec3.ZERO;
         if (lowStep) {
-            guideLowStep(level, h, vanillaFeet, movement);
+            guideLowStep(level, h, vanillaFeet, movement, route, steppingOver ? obstacle : null);
         } else if (h.locomotion) {
             if (followBalance && mob.onGround() && !h.airborneGuidance && !b.navigationLanding()) {
                 // Keep the balancer active and let the contact choose the next step.
@@ -582,6 +608,13 @@ public final class BodyManager {
         Vec3 hips = HostEnvironment.vector(b.hipsMc());
         if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.onGround()
                 && (b.fallen() || b.headMc()[1] - hips.y < 0.40 * b.size().body)) {
+            // Navigation is paused while recovering. Preserve the route that was interrupted by losing balance.
+            var path = mob.getNavigation().getPath();
+            if (path != null && !path.isDone()) {
+                h.interruptedDestination = path.getTarget();
+                h.interruptedTarget = mob.getTarget();
+                h.interruptedSpeed = mob.getMoveControl().getSpeedModifier();
+            }
             h.react();
         }
         if (h.locomotion) {
@@ -612,7 +645,7 @@ public final class BodyManager {
         }
         updateRecovery(level, h, hips);
         h.lastFeet = mob.position();
-        BodyIO.sendState(mob, b.renderState());
+        BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
         return true;
     }
 
@@ -654,6 +687,15 @@ public final class BodyManager {
             mob.setPos(feet.x, feet.y, feet.z);
             mob.setOnGround(true);
             h.locomotion = true;
+            if (h.interruptedDestination != null) {
+                if (mob.getNavigation().isDone() && mob.getTarget() == h.interruptedTarget
+                        && (h.interruptedTarget == null || h.interruptedTarget.isAlive())) {
+                    var path = mob.getNavigation().createPath(h.interruptedDestination, 0);
+                    if (path != null) mob.getNavigation().moveTo(path, h.interruptedSpeed);
+                }
+                h.interruptedDestination = null;
+                h.interruptedTarget = null;
+            }
         } else if (readyToRise) {
             h.riseFeet = feet;
             LivingEntity target = mob.getTarget();
@@ -738,14 +780,24 @@ public final class BodyManager {
         };
     }
 
-    private static void guideLowStep(ServerLevel level, Host h, Vec3 feet, Vec3 movement) {
+    private static Vec3 stepDirection(Mob mob, Vec3 movement) {
+        Vec3 forward = movement.multiply(1, 0, 1);
+        if (forward.lengthSqr() > 0.0004) return forward.normalize();
+        var path = mob.getNavigation().getPath();
+        if (path != null && !path.isDone()) {
+            Vec3 toward = path.getNextEntityPos(mob).subtract(mob.position()).multiply(1, 0, 1).normalize();
+            if (toward.lengthSqr() > 0.5) return toward;
+        }
+        return mob.getLookAngle().multiply(1, 0, 1).normalize();
+    }
+
+    private static void guideLowStep(ServerLevel level, Host h, Vec3 feet, Vec3 movement,
+                                     Vec3 direction, CorpseSteps.Probe obstacle) {
         Mob mob = h.mob;
         if (Math.abs(movement.y) > 0.02) h.lowStepUntil = mob.tickCount + 5;
         Vec3 forward = movement.multiply(1, 0, 1);
-        Vec3 direction = forward.lengthSqr() > 0.0004 ? forward.normalize()
-                : mob.getLookAngle().multiply(1, 0, 1).normalize();
         h.body.stepSupport(HostEnvironment.v3(feet), HostEnvironment.v3(direction), forward.horizontalDistance(), mob.yBodyRot,
-                (x, z) -> HostEnvironment.treadHeight(level, mob, x, z));
+                (x, z) -> HostEnvironment.treadHeight(level, mob, x, z), obstacle);
         h.walking = true;
         h.guided = false;
         h.slowWalkTicks = 0;
@@ -770,7 +822,7 @@ public final class BodyManager {
                 if (!h.walking) b.resumeWalking();
                 h.walking = true;
                 h.guided = false;
-                b.walk(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75, 2.4));
+                b.walk(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75 * h.stepPace, 2.4));
                 return direction;
             }
         }
@@ -1067,7 +1119,9 @@ public final class BodyManager {
             if (h == null) return;
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
-            if (physical) {
+            if (source.getDirectEntity() instanceof AbstractArrow arrow && mob.getHealth() <= 0) {
+                h.lethalArrow = arrowImpact(mob, h.body, arrow);
+            } else if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
             } else {
                 Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
@@ -1098,7 +1152,10 @@ public final class BodyManager {
             if (pos != null) b.explosion(new double[]{pos.x, pos.y, pos.z}, BLAST_RADIUS, BLAST_SPEED);
         } else if (Tacz.isBullet(direct)) {
             // applied with the rest of this tick's bullets (a shotgun's pellets as one blast)
-            GunHits.add(owner, direct, amount, attacker instanceof LivingEntity l ? l.getEyePosition() : null);
+            Entity shooter = direct instanceof Projectile projectile && projectile.getOwner() != null
+                    ? projectile.getOwner() : attacker;
+            GUN_HITS.add(owner, direct, shooter, amount, shooter instanceof LivingEntity living ? living.getEyePosition() : null,
+                    Tacz.weapon(direct), Tacz.headshot(direct), Tacz.contact(direct, owner));
         } else if (direct instanceof Projectile proj) {
             projectileHit(owner, b, proj, health);
         } else if (attacker != null && attacker == direct) {
@@ -1113,7 +1170,15 @@ public final class BodyManager {
             if (attacker instanceof Player p && p.isSprinting()) k += SPRINT_BONUS;
             double[] e = {eye.x, eye.y, eye.z}, l = {look.x, look.y, look.z};
             double[] state = b.renderState();
-            b.melee(e, l, k);
+            b.meleeWithoutGuard(e, l, k);
+            if (attacker instanceof LivingEntity living) {
+                int knockback = EnchantmentHelper.getKnockbackBonus(living);
+                if (knockback > 0) {
+                    Vec3 away = HostEnvironment.vector(b.hipsMc()).subtract(attacker.position());
+                    Vec3 direction = away.horizontalDistanceSqr() > 1e-6 ? away : look;
+                    applyEnchantmentPush(b, enchantmentPush(owner, direction, knockback * MELEE_KNOCKBACK_SPEED));
+                }
+            }
             if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4, b.size());
         }
     }
@@ -1153,28 +1218,85 @@ public final class BodyManager {
         }
     }
 
-    /** A projectile on a body: the shot reaction on the struck part, the arrow stuck where it went in, blood. */
-    public static void projectileHit(Entity owner, NmBody b, Projectile proj, double health) {
-        Vec3 v = proj.getDeltaMovement().scale(20);
-        if (v.lengthSqr() < 1e-6) return;
-        Vec3 back = proj.position().subtract(v.normalize().scale(3));
-        double[] from = {back.x, back.y, back.z}, dir = {v.x, v.y, v.z};
-        double[] state = b.renderState();
-        b.shot(from, dir, health, v.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
-        if (proj instanceof AbstractArrow arrow && arrow.getPierceLevel() == 0) {
-            Wounds.addArrow(owner, state, from, dir, b.size());
+    private static Vec3 enchantmentPush(Entity owner, Vec3 direction, double speed) {
+        double resistance = owner instanceof LivingEntity living && living.getAttribute(Attributes.KNOCKBACK_RESISTANCE) != null
+                ? living.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE) : 0;
+        return direction.multiply(1, 0, 1).normalize().scale(Math.min(speed, MAX_ENCHANTMENT_PUSH) * (1 - resistance));
+    }
+
+    private static void applyEnchantmentPush(NmBody body, Vec3 velocity) {
+        if (velocity.lengthSqr() > 1e-6) body.kick(HostEnvironment.xyz(velocity));
+    }
+
+    private record ArrowImpact(AbstractArrow arrow, Wounds.Entry contact, Vec3 start, Vec3 velocity, Vec3 punch) {}
+
+    private static ArrowImpact arrowImpact(Entity owner, NmBody body, AbstractArrow arrow) {
+        Vec3 from = arrow.position();
+        Vec3 velocity = arrow.getDeltaMovement();
+        Wounds.Entry hit = Wounds.entry(body.renderState(), HostEnvironment.xyz(from), HostEnvironment.xyz(velocity),
+                velocity.length(), body.size(), slimProjectileBody(owner));
+        Vec3 punch = arrow.getKnockback() > 0 ? enchantmentPush(owner, velocity, arrow.getKnockback() * ARROW_PUNCH_SPEED) : Vec3.ZERO;
+        return new ArrowImpact(arrow, hit, from, velocity.scale(20), punch);
+    }
+
+    public static void finishArrowDamage(Mob mob, DamageSource source) {
+        Host h = ACTIVE.get(mob);
+        if (h == null || h.lethalArrow == null || h.lethalArrow.arrow() != source.getDirectEntity()) return;
+        ArrowImpact impact = h.lethalArrow;
+        h.lethalArrow = null;
+        if (mob.isAlive()) applyArrowImpact(mob, h.body, impact, nmHealth(mob));
+    }
+
+    /** A projectile on a body: the shot reaction, impulse, and visible wound. */
+    public static void projectileHit(Entity owner, NmBody body, Projectile projectile, double health) {
+        if (projectile instanceof AbstractArrow arrow) {
+            applyArrowImpact(owner, body, arrowImpact(owner, body, arrow), health);
+        } else {
+            applyProjectileImpact(owner, body, projectile.position(), projectile.getDeltaMovement().scale(20), health, false);
         }
-        if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, from, dir, b.lastHit, 1.0, b.size());
+    }
+
+    private static void applyArrowImpact(Entity owner, NmBody body, ArrowImpact impact, double health) {
+        if (impact.velocity().lengthSqr() < 1e-6) return;
+        boolean stickArrow = impact.arrow().getPierceLevel() == 0;
+        Wounds.Entry hit = impact.contact();
+        if (hit == null) {
+            applyProjectileImpact(owner, body, impact.start(), impact.velocity(), health, stickArrow);
+        } else {
+            double[] direction = HostEnvironment.xyz(impact.velocity());
+            body.shotAtRenderPart(hit.part(), hit.world(), direction, health, impact.velocity().length() * ARROW_PUSH_PER_SPEED,
+                    isHost(owner));
+            if (stickArrow) Wounds.addArrow(owner, hit);
+            if (owner.level() instanceof ServerLevel world) Wounds.bleed(world, hit.world(), direction, 1.0);
+        }
+        applyEnchantmentPush(body, impact.punch());
+    }
+
+    private static void applyProjectileImpact(Entity owner, NmBody body, Vec3 point, Vec3 velocity, double health,
+                                              boolean stickArrow) {
+        if (velocity.lengthSqr() < 1e-6) return;
+        Vec3 back = point.subtract(velocity.normalize().scale(3));
+        double[] from = HostEnvironment.xyz(back), dir = HostEnvironment.xyz(velocity);
+        double[] state = body.renderState();
+        body.shot(from, dir, health, velocity.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
+        if (stickArrow) Wounds.addArrow(owner, state, from, dir, body.size());
+        if (owner.level() instanceof ServerLevel world) Wounds.bleedAt(world, state, from, dir, body.lastHit, 1.0, body.size());
+    }
+
+    public static void hitCorpseWithArrow(RagdollEntity ragdoll, AbstractArrow arrow) {
+        NmBody body = ragdoll.physicsBody();
+        if (body == null) return;
+        body.cancelGetUp();
+        applyArrowImpact(ragdoll, body, arrowImpact(ragdoll, body, arrow), ragdoll.isCorpse() ? 0 : 150);
     }
 
     // ------------------------------------------------------------------ guns (TACZ)
 
     /** This tick's bullets on each body, as GTA IV's weapon reactions; before the bodies step. */
     private static void applyGunHits(ServerLevel level) {
-        for (Map.Entry<Entity, GunHits.Batch> entry : GunHits.drain().entrySet()) {
+        for (Map.Entry<Entity, GunHits.TargetHits> entry : GUN_HITS.drain(level).entrySet()) {
             Entity target = entry.getKey();
-            GunHits.Batch batch = entry.getValue();
-            if (target.level() != level || target.isRemoved() || batch.pellets.isEmpty()) continue;
+            if (target.level() != level || target.isRemoved()) continue;
             NmBody body;
             double health;
             boolean living;
@@ -1194,7 +1316,7 @@ public final class BodyManager {
                 continue;
             }
             try {
-                applyGunBatch(level, body, batch, health, living);
+                for (GunHits.Batch batch : entry.getValue().batches()) applyGunBatch(level, body, batch, health, living);
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Could not apply gun hits to {}", target, e);
                 if (h != null) release(h);
@@ -1203,19 +1325,21 @@ public final class BodyManager {
     }
 
     private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living) {
-        Tacz.Profile gun = batch.profile;
+        Tacz.Profile gun = batch.profile();
         double[] state = body.renderState();
         double[] hips = body.hipsMc();
         List<double[]> rays = new ArrayList<>();
-        for (GunHits.Pellet p : batch.pellets) {
-            // The physical body decides the part (TACZ's headshot verdict is made on the upright vanilla box, which a
-            // staggering or lying body has left). Start the ray 2 m before the body: a bullet is hit-tested from where
-            // it began its tick, which can be tens of blocks away, and the blood is placed along this ray.
-            double[] dir = dev.ragdoll.pose.M.norm(p.dir());
-            double along = dev.ragdoll.pose.M.dot(dev.ragdoll.pose.M.sub(hips, p.from()), dir);
-            // (or after it: a bullet caught on the stretch it has just flown is already past the body)
-            double[] from = dev.ragdoll.pose.M.add(p.from(), dev.ragdoll.pose.M.mul(dir, along - 2));
-            rays.add(new double[]{from[0], from[1], from[2], dir[0], dir[1], dir[2]});
+        for (GunHits.Pellet pellet : batch.pellets()) {
+            Vec3 direction = pellet.direction();
+            Vec3 from;
+            if (pellet.contact() != null) {
+                from = pellet.contact().position().subtract(direction.scale(0.04));
+            } else {
+                // Damage supplied by other mods may lack a selected collision. Start near the body along the original ray.
+                double along = HostEnvironment.vector(hips).subtract(pellet.from()).dot(direction);
+                from = pellet.from().add(direction.scale(along - 2));
+            }
+            rays.add(new double[]{from.x, from.y, from.z, direction.x, direction.y, direction.z});
         }
         boolean dead = body.phase == NmBody.Phase.DEAD;
         if (gun.shotgun() && rays.size() > 1) {
@@ -1228,15 +1352,15 @@ public final class BodyManager {
             for (int i = 0; i < rays.size(); i++) {
                 double[] r = rays.get(i);
                 body.gunShot(new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, health,
-                        gun.pushFor(batch.pellets.get(i).damage()), gun.set(), gun.force(), living);
+                        gun.pushFor(batch.pellets().get(i).damage()), gun.set(), gun.force(), living);
             }
         }
-        if (dead && batch.killing) {
+        if (dead && batch.killing()) {
             // Pushes at points fling only the struck limbs of a limp body: the blow that killed it carries it all.
             double total = 0;
             double[] dir = new double[3];
             for (int i = 0; i < rays.size(); i++) {
-                total += gun.pushFor(batch.pellets.get(i).damage());
+                total += gun.pushFor(batch.pellets().get(i).damage());
                 for (int k = 0; k < 3; k++) dir[k] += rays.get(i)[3 + k];
             }
             double flat = Math.hypot(dir[0], dir[2]);
@@ -1246,8 +1370,17 @@ public final class BodyManager {
             }
         }
         double strength = gun.shotgun() ? 0.35 : 0.8;
-        for (double[] r : rays) {
-            Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, body.lastHit, strength, body.size());
+        for (int i = 0; i < rays.size(); i++) {
+            GunHits.Pellet pellet = batch.pellets().get(i);
+            Vec3 direction = pellet.direction();
+            if (pellet.contact() != null) {
+                Vec3 at = pellet.contact().position().subtract(direction.scale(0.04));
+                Wounds.bleed(level, HostEnvironment.xyz(at), HostEnvironment.xyz(direction), strength);
+            } else {
+                double[] r = rays.get(i);
+                Wounds.bleedAt(level, state, new double[]{r[0], r[1], r[2]}, HostEnvironment.xyz(direction),
+                        body.lastHit, strength, body.size());
+            }
         }
         if (DEBUG_GUNS) {
             for (int i = 0; i < rays.size(); i++) {
@@ -1255,7 +1388,7 @@ public final class BodyManager {
                 Wounds.Entry e = Wounds.entry(state, new double[]{r[0], r[1], r[2]}, new double[]{r[3], r[4], r[5]}, 12, body.size());
                 double[] hipsNow = body.hipsMc();
                 RagdollForge.LOG.info("[guns] {} pellet {}/{}: dmg {} headshot {} from {} blocks, body entry {}, last hit {}, hips {}, health {}, phase {}, fallen {}",
-                        gun.type(), i + 1, rays.size(), batch.pellets.get(i).damage(), batch.pellets.get(i).headshot(),
+                        gun.type(), i + 1, rays.size(), batch.pellets().get(i).damage(), batch.pellets().get(i).headshot(),
                         String.format("%.1f", Math.sqrt(Math.pow(r[0] - hipsNow[0], 2) + Math.pow(r[1] - hipsNow[1], 2) + Math.pow(r[2] - hipsNow[2], 2))),
                         e == null ? "none" : "box " + e.part() + " at " + fmt(e.world()), fmt(body.lastHit), fmt(hipsNow),
                         String.format("%.0f", health), body.phase, body.fallen());
@@ -1267,93 +1400,6 @@ public final class BodyManager {
 
     private static String fmt(double[] v) {
         return v == null ? "null" : String.format("(%.2f, %.2f, %.2f)", v[0], v[1], v[2]);
-    }
-
-    /**
-     * Where a TACZ bullet crosses a drawn body this tick that TACZ itself didn't hit, or null: first along the stretch
-     * it has just flown (a bullet fired close by crosses the body in its first tick, before any later check), then
-     * along the stretch it will fly next. `hitbox` (or null): a stretch through it is TACZ's to take.
-     */
-    private static Vec3 bulletCrossing(ServerLevel level, Projectile bullet, double[] state, AABB hitbox, BipedSize size) {
-        Vec3 now = bullet.position(), v = bullet.getDeltaMovement();
-        Vec3[][] stretches = {{new Vec3(bullet.xo, bullet.yo, bullet.zo), now}, {now, now.add(v)}};
-        for (int i = 0; i < stretches.length; i++) {
-            Vec3 from = stretches[i][0], to = stretches[i][1], step = to.subtract(from);
-            double len = step.length();
-            if (len < 0.1) continue;
-            Wounds.Entry e = Wounds.entry(state, new double[]{from.x, from.y, from.z}, new double[]{step.x, step.y, step.z}, len + 0.3, size);
-            if (e == null) continue;
-            Vec3 at = new Vec3(e.world()[0], e.world()[1], e.world()[2]);
-            if (i == 1 && hitbox != null && hitbox.clip(from, to).isPresent()) return null;   // TACZ takes it next tick
-            if (blocked(level, bullet, from, at)) return null;
-            return at;
-        }
-        return null;
-    }
-
-    /**
-     * TACZ bullets crossing a ragdolled host's drawn body but missing its vanilla hitbox (an upright box at the hips
-     * while the body lies on the ground): hit it with the bullet's own damage.
-     */
-    private static void catchBullets(ServerLevel level, Host h) {
-        double[] state = h.body.renderState();
-        AABB body = BodyIO.bounds(state, h.body.size());
-        for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
-                e -> e.isAlive() && Tacz.isBullet(e) && !Tacz.isExplosive(e))) {
-            Entity owner = bullet.getOwner();
-            if (owner == h.mob || GunHits.has(h.mob, bullet)) continue;
-            Vec3 at = bulletCrossing(level, bullet, state, h.mob.getBoundingBox().inflate(0.3), h.body.size());
-            if (at == null) continue;
-            float damage = Tacz.damage(bullet, at, 4f);
-            h.mob.invulnerableTime = 0;
-            h.mob.hurt(level.damageSources().thrown(bullet, owner), damage);
-            bullet.discard();
-            if (!h.mob.isAlive() || ACTIVE.get(h.mob) != h) return;
-        }
-    }
-
-    /** The same for a corpse or dummy (TACZ doesn't hit them itself): no damage, only the hit. */
-    public static void catchBullets(ServerLevel level, RagdollEntity ragdoll, double[] state) {
-        if (!Tacz.loaded() || state == null) return;
-        AABB body = BodyIO.bounds(state, ragdoll.size());
-        for (Projectile bullet : level.getEntitiesOfClass(Projectile.class, body.inflate(BULLET_LOOKOUT),
-                e -> e.isAlive() && Tacz.isBullet(e) && !Tacz.isExplosive(e))) {
-            if (GunHits.has(ragdoll, bullet)) continue;
-            Vec3 at = bulletCrossing(level, bullet, state, null, ragdoll.size());
-            if (at == null) continue;
-            GunHits.add(ragdoll, bullet, Tacz.damage(bullet, at, 4f), null);
-            bullet.discard();
-        }
-    }
-
-    private static boolean blocked(ServerLevel level, Entity bullet, Vec3 from, Vec3 to) {
-        return level.clip(new ClipContext(from, to, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, bullet))
-                .getType() == HitResult.Type.BLOCK;
-    }
-
-    /**
-     * Arrows that cross a ragdolled host's drawn body but miss its vanilla hitbox (which stays an
-     * upright box at the hips while the body lies on the ground): hit it through the normal damage path.
-     */
-    private static void catchArrows(ServerLevel level, Host h) {
-        double[] state = h.body.renderState();
-        AABB area = BodyIO.bounds(state, h.body.size()).inflate(4);
-        for (AbstractArrow arrow : level.getEntitiesOfClass(AbstractArrow.class, area, Entity::isAlive)) {
-            if (((ArrowAccessor) arrow).activeragdoll$isInGround()) continue;
-            if (arrow.getOwner() == h.mob) continue;
-            Vec3 v = arrow.getDeltaMovement();
-            double len = v.length();
-            if (len < 0.1) continue;
-            Wounds.Entry e = Wounds.entry(state, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()}, new double[]{v.x, v.y, v.z}, len + 0.3,
-                    h.body.size());
-            if (e == null) continue;
-            if (h.mob.getBoundingBox().inflate(0.3).clip(arrow.position(), arrow.position().add(v)).isPresent()) continue; // vanilla takes it
-            float dmg = (float) Math.ceil(Mth.clamp(len * arrow.getBaseDamage(), 0, Integer.MAX_VALUE));
-            h.mob.hurt(level.damageSources().arrow(arrow, arrow.getOwner()), dmg);
-            level.playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ARROW_HIT, SoundSource.NEUTRAL, 1.0f, 1.1f);
-            arrow.discard();
-            if (!h.mob.isAlive()) return;
-        }
     }
 
     /** Debug: shove every host mob / dummy near a point. */
@@ -1380,13 +1426,16 @@ public final class BodyManager {
     /** The mob died: its body (taken over now if it had none) goes limp and becomes a corpse entity. */
     public static boolean onDeath(LivingEntity host, DamageSource source, ServerLevel level) {
         if (!(host instanceof Mob mob)) return false;
-        Host h = ACTIVE.remove(mob);
+        AbstractArrow arrow = source.getDirectEntity() instanceof AbstractArrow hit ? hit : null;
+        Host h = ACTIVE.get(mob);
         if (h == null) {
             h = ensure(mob, level);
             if (h == null) return false;
-            ACTIVE.remove(mob);
-            if (isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
+            if (arrow == null && isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
         }
+        ArrowImpact impact = arrow == null ? null : h.lethalArrow != null && h.lethalArrow.arrow() == arrow
+                ? h.lethalArrow : arrowImpact(mob, h.body, arrow);
+        ACTIVE.remove(mob);
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
         r.initFromBody(h.body, true);
@@ -1397,7 +1446,11 @@ public final class BodyManager {
             return false;
         }
         Wounds.transfer(mob, r);
-        GunHits.transfer(mob, r);   // the killing shot lands on the corpse
+        if (impact != null) {
+            applyArrowImpact(r, h.body, impact, 0);
+            h.body.carryArrowImpact(HostEnvironment.xyz(impact.velocity()));
+        }
+        GUN_HITS.transfer(mob, r, source.getDirectEntity());
         if (source.getDirectEntity() instanceof IronGolem) GOLEM_CORPSES.put(mob, r);
         return true;
     }
