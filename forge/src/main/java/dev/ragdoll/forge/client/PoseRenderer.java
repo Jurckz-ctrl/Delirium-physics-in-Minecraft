@@ -33,7 +33,8 @@ public final class PoseRenderer {
     /** `slim`: drawn as a skeleton (its head, torso and 2 px limbs on the 64x32 skin). */
     public static void draw(PoseSource pose, Entity entity, float tickDelta, boolean slim,
                             PoseStack poseStack, VertexConsumer vc, int light, int overlay) {
-        ModelPart[] parts = RagdollModel.parts(slim);
+        boolean piglin=entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin || entity instanceof dev.ragdoll.forge.entity.RagdollEntity corpse && corpse.piglinSkin();
+        ModelPart[] parts = piglin?RagdollModel.piglinParts():RagdollModel.parts(slim);
         double ex = Mth.lerp(tickDelta, entity.xOld, entity.getX());
         double ey = Mth.lerp(tickDelta, entity.yOld, entity.getY());
         double ez = Mth.lerp(tickDelta, entity.zOld, entity.getZ());
@@ -48,11 +49,12 @@ public final class PoseRenderer {
             float scale = (float) pose.size().part(p);
             poseStack.scale(-scale, -scale, scale);
             drawPart(parts[p], PIVOTS[p], poseStack, vc, light, overlay);
-            if (p == Skeleton.HEAD) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
+            if (p == Skeleton.HEAD && !piglin) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
             poseStack.popPose();
         }
         // arms and legs: one bendable mesh each
-        LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
+        if(piglin)LimbMesh.drawPiglin(pose,tickDelta,ex,ey,ez,poseStack,vc,light,overlay);
+        else LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
     }
 
     /** The arrows stuck in this entity, each riding on its body box. Call after the body is drawn. */

@@ -39,6 +39,7 @@ public class RagdollRenderer extends EntityRenderer<RagdollEntity> {
 
     @Override
     public ResourceLocation getTextureLocation(RagdollEntity entity) {
+        if(entity.skinTexture()!=null)return entity.skinTexture();
         return entity.skeletonSkin() ? SKELETON_TEXTURE : TEXTURE;
     }
 }

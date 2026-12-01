@@ -213,4 +213,18 @@ public final class LimbMesh {
             return new double[]{w0[0] - ex, w0[1] - ey, w0[2] - ez};
         }
     }
+    private static Limb[] piglinLimbs() {
+        Limb[] limbs=LIMBS.clone();
+        for(int n=0;n<limbs.length;n++) {
+            Limb l=limbs[n];
+            if(n==1 || n==3)limbs[n]=new Limb(l.upper,l.lower,l.pivot,l.rel,n==1?32:16,48,false,l.joint,l.w);
+        }
+        return limbs;
+    }
+    private static final Limb[] PIGLIN_LIMBS=piglinLimbs();
+    private static final List<C[]>[] PIGLIN_SKIN=buildAll(PIGLIN_LIMBS,0);
+    public static void drawPiglin(PoseSource pose,float delta,double x,double y,double z,PoseStack matrices,VertexConsumer vc,int light,int overlay) {
+        draw(pose,delta,x,y,z,matrices,vc,light,overlay,PIGLIN_LIMBS,PIGLIN_SKIN,0,4,64,1,1,1);
+    }
+
 }

@@ -1446,6 +1446,7 @@ public final class BodyManager {
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
         r.initFromBody(h.body, true);
         r.captureEquipment(host);
+        r.captureSkinTexture(HostTypes.corpseTexture(mob));
         if (!level.addFreshEntity(r)) {
             h.body.destroy();
             BodyIO.sendDrop(mob);
