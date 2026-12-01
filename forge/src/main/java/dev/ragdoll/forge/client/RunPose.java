@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.body.CombatMotion;
 import java.util.Map;
 import java.util.WeakHashMap;
 import net.minecraft.world.entity.LivingEntity;

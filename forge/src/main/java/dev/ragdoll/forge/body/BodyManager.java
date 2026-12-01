@@ -234,6 +234,10 @@ public final class BodyManager {
                     || !(projectile.getOwner() instanceof Mob mob)) return;
             Host host = ACTIVE.get(mob);
             if (host != null && host.combatPoseAllowed()) host.lastRangedShot = level.getGameTime();
+            if (animatedLocomotion() && isHost(mob)) {
+                AnimationCombat.shot(mob);
+                dev.ragdoll.forge.net.Net.toTracking(mob, new dev.ragdoll.forge.net.Net.Shot(mob.getId()));
+            }
         });
         bus.addListener((LevelEvent.Unload event) -> {
             if (event.getLevel() instanceof ServerLevel level) GUN_HITS.discard(level);
@@ -241,6 +245,7 @@ public final class BodyManager {
         bus.addListener((EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide()) return;
             if (event.getEntity() instanceof Mob m) {
+                AnimationCombat.remove(m);
                 GOLEM_CORPSES.remove(m);
                 Host h = ACTIVE.remove(m);
                 if (h != null) {Dismemberment.save(m,h.body);h.body.destroy();}
@@ -351,9 +356,9 @@ public final class BodyManager {
         double vy = mob.onGround() ? 0 : v.y;
         NmBody body = NmBody.takeOver(nm, feet, mob.yBodyRot, mob.walkAnimation.position(),
                 locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
-                BodyIO.collectTerrain(level, feet), mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
+                BodyIO.collectTerrain(level, feet), HostTypes.size(mob));
         body.health = nmHealth(mob);
-        if(animatedLocomotion()) {
+        if (animatedLocomotion() && mob.getPersistentData().getInt(Dismemberment.KEY) == 0) {
             try {body.takeAnimationPose(AnimationFrames.sample(mob,body.origin,1),AnimationFrames.sample(mob,body.origin,0),NmBody.DT);}
             catch(RuntimeException | LinkageError error){body.destroy();throw error;}
         }
@@ -1525,7 +1530,7 @@ public final class BodyManager {
       if(entity instanceof RagdollEntity corpse && corpse.physicsBody()!=null)return corpse.physicsBody().renderState();
       if(entity instanceof Mob mob && isHost(mob))return dev.ragdoll.nm.McRig.renderState(
          dev.ragdoll.nm.McRig.bipedPose(new double[]{0,0,.75},mob.yBodyRot,mob.walkAnimation.position(),mob.walkAnimation.speed(),0),
-         new double[]{mob.getX(),mob.getY(),mob.getZ()},mob.isBaby()?dev.ragdoll.physics.BipedSize.BABY:dev.ragdoll.physics.BipedSize.ADULT);
+         new double[]{mob.getX(),mob.getY(),mob.getZ()},HostTypes.size(mob));
       return null;
    }
     private static boolean canReturnToAnimation(Host h,boolean contact,boolean vehicle) {

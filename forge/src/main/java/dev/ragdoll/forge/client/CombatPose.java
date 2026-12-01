@@ -1,7 +1,8 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
-import dev.ragdoll.forge.client.CombatMotion.Action;
+import dev.ragdoll.forge.body.CombatMotion;
+import dev.ragdoll.forge.body.CombatMotion.Action;
 import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.util.Mth;

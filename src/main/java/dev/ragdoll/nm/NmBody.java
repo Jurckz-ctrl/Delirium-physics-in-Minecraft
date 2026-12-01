@@ -1477,7 +1477,7 @@ public final class NmBody {
         if (world != null) { L.nm_world_destroy(world); world = null; }
     }
    public boolean takeAnimationPose(double[][] current, double[][] previous, float frameSeconds) {
-      if (phase == Phase.DEAD) return false;
+      if (phase == Phase.DEAD || severedMask != 0) return false;
       validateAnimationFrame(current);
       if (previous != null) validateAnimationFrame(previous);
       if (!Float.isFinite(frameSeconds) || frameSeconds <= 0 || frameSeconds > 0.25f)

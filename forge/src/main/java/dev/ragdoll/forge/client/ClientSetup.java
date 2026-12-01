@@ -74,7 +74,11 @@ public final class ClientSetup {
         public static void leave(EntityLeaveLevelEvent event) {
             if (event.getLevel().isClientSide()) { ClientBodies.remove(event.getEntity().getId());
                 BodyBlood.remove(event.getEntity().getId());
-                if (event.getEntity() instanceof LivingEntity living) AnimatedPose.remove(living);
+                if (event.getEntity() instanceof LivingEntity living) {
+                    AnimatedPose.remove(living);
+                    RunPose.remove(living);
+                    dev.ragdoll.forge.body.AnimationCombat.remove(living);
+                }
             }
         }
 

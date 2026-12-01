@@ -3,7 +3,7 @@ package dev.ragdoll.forge.mixin.client;
 import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.client.AnimatedPose;
-import dev.ragdoll.physics.BipedSize;
+import dev.ragdoll.forge.body.HostTypes;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
@@ -36,8 +36,8 @@ public abstract class LivingEntityRendererMixin {
         ci.cancel();
         if (entity.isInvisible()) return;
         PoseSource physical = animated ? AnimatedPose.base(entity, partialTick)
-                : PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
-        PoseSource pose = CombatPose.apply(physical, tracked, entity, partialTick);
+                : PoseSource.sized(tracked, HostTypes.size(entity));
+        PoseSource pose = animated ? physical : CombatPose.apply(physical, tracked, entity, partialTick);
         if (experimental) pose = AnimatedPose.transition(entity, pose, !animated, partialTick);
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
