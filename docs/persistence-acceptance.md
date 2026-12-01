@@ -1,5 +1,15 @@
 # Corpse persistence acceptance
 
-Opt-in fixture, excluded from release jars. From forge/, prepare build/persistence-acceptance/eula.txt and server.properties, using a disposable world and server-ip=127.0.0.1. Copy your existing private config/activeragdoll into build/persistence-acceptance/config/activeragdoll; no assets are supplied here. Run ./gradlew -PpersistenceAcceptance=write runServer, then ./gradlew -PpersistenceAcceptance=read runServer.
+The opt-in fixture uses an isolated world and is excluded from release jars. In the repository root,
+prepare `forge/build/persistence-acceptance/eula.txt` and `server.properties` (bind to `127.0.0.1`).
+Copy your existing private `config/activeragdoll` into that directory.
 
-Require acceptance-write.passed and acceptance-restart-and-chunk-reload.passed, with no acceptance.failed (remove stale markers before a repeat). The server saves and shuts down itself. Covers adult/baby intact/severed corpses, UUIDs, equipment, skin, metadata, advancing lifetime, restart and actual chunk unload/reload. Uses an isolated remote chunk. Native-unavailable protection is a separate guard: keep pending snapshots and pause lifetime rather than deleting an unrestored corpse. Invalid snapshots after a native restore attempt retain the previous failure behavior.
+Run `./gradlew -p forge -PpersistenceAcceptance=write runServer`, followed by
+`./gradlew -p forge -PpersistenceAcceptance=read runServer`. Expect
+`acceptance-write.passed` and `acceptance-restart-and-chunk-reload.passed`.
+The fixture checks intact and severed corpses at both sizes, including equipment, appearance and lifetime.
+
+For the missing-runtime case, move the library out of the fixture config and run the same command
+with `-PpersistenceAcceptance=missing-dll`. Expect `acceptance-missing-dll.passed`.
+Put the library back and run the read stage to confirm the corpses still restore. The fixture saves and
+shuts down after each stage. Clear markers from earlier runs before repeating.

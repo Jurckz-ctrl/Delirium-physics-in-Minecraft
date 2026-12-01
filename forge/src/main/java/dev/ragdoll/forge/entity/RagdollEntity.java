@@ -66,6 +66,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     // ---- server ----
     private NmBody body;
     private double[] pendingBodyState;
+    private boolean restoreAttempted;
     private int corpseAge;
     private boolean dead;
     private int terrainTimer;
@@ -152,7 +153,8 @@ public class RagdollEntity extends Entity implements PoseSource {
       for (var entry : EQUIPMENT.entrySet())
          entityData.set(entry.getValue(), ItemStack.of(tag.getCompound("Equipment_" + entry.getKey().getName())));
       var values = tag.getList("BodyState", net.minecraft.nbt.Tag.TAG_DOUBLE);
-      pendingBodyState = new double[values.size()];
+      pendingBodyState = values.isEmpty() ? null : new double[values.size()];
+      restoreAttempted = false;
       for (int i=0;i<values.size();i++) pendingBodyState[i]=values.getDouble(i);
    }
    protected void addAdditionalSaveData(CompoundTag tag) {
@@ -197,9 +199,14 @@ public class RagdollEntity extends Entity implements PoseSource {
             clientTick();
             return;
         }
-        if(body==null && pendingBodyState!=null)restoreSavedBody();
-        // Preserve serialized corpses if the optional native runtime is unavailable.
-        if(body==null && pendingBodyState!=null)return;
+        if (body == null && pendingBodyState != null) {
+            // Retry on the next entity load after an unavailable SDK or a failed restore.
+            if (!restoreAttempted) {
+                restoreAttempted = true;
+                restoreSavedBody();
+            }
+            if (body == null) return;
+        }
         if(dead)corpseAge++;
         if (body == null || (dead && corpseAge > CORPSE_LIFETIME)) discard();
     }
@@ -310,14 +317,16 @@ public class RagdollEntity extends Entity implements PoseSource {
       try {
          NmSystem system=BodyManager.nm();
          if(system==null) return;
-         pendingBodyState=null;
          double[] feet={getX(),getY()-0.75*size().body,getZ()};
          restored=NmBody.takeOver(system,feet,getYRot(),0,0,0,new double[3],BodyIO.collectTerrain(level(),feet),size());
           restored.restoreBodyState(getPersistentData().getInt(Dismemberment.KEY), saved);
          if(dead) restored.die();
          initFromBody(restored,dead);
-      } catch(RuntimeException ex) {
+         pendingBodyState = null;
+      } catch(RuntimeException | LinkageError ex) {
          if(restored!=null) restored.destroy();
+         body = null;
+         lastState = null;
          RagdollForge.LOG.error("Could not restore saved ragdoll {}",getUUID(),ex);
       }
    }

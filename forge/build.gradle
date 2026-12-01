@@ -104,7 +104,7 @@ if (privateConfig) {
         throw new GradleException("privateConfig: no activeragdoll.properties in ${source}")
     }
     def bundled = fileTree(source) {
-        exclude 'backup-before-numbers/**', '**/*.part', '**/*.jar', 'index.txt'
+        exclude 'backup-before-numbers/**', '**/*.part', '**/*.jar', '**/*.bak', 'index.txt'
     }
     def indexDir = layout.buildDirectory.dir('private-index')
     def writeIndex = tasks.register('privateConfigIndex') {
