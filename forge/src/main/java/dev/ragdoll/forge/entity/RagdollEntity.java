@@ -6,7 +6,6 @@ import dev.ragdoll.forge.body.BodyIO;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.compat.Tacz;
-import dev.ragdoll.forge.mixin.ArrowAccessor;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
 import dev.ragdoll.physics.Skeleton;
@@ -19,8 +18,6 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -108,7 +105,6 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     /** Called after vanilla drops and clears the slots that produced item entities. */
     public void captureEquipment(LivingEntity host) {
-        entityData.set(BLOOD_PIGLIN,host instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin);
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
         for (var entry : EQUIPMENT.entrySet()) {
@@ -123,15 +119,11 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
 
-    private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> BLOOD_PIGLIN = net.minecraft.network.syncher.SynchedEntityData.defineId(RagdollEntity.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
-    public boolean piglinSkin() {return entityData.get(BLOOD_PIGLIN);}
-
     public boolean skeletonSkin() { return entityData.get(SKELETON_SKIN); }
 
     @Override
     protected void defineSynchedData() {
         entityData.define(LEFT_HANDED, false);
-        entityData.define(BLOOD_PIGLIN,false);
         entityData.define(BABY, false);
         entityData.define(SKELETON_SKIN, false);
         for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
@@ -170,8 +162,6 @@ public class RagdollEntity extends Entity implements PoseSource {
         if (isRemoved() || body == null) return;
         try {
             dev.ragdoll.forge.body.Bleeding.tick(this,body);
-            handleArrows();
-            BodyManager.catchBullets(level, this, lastState);
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
             if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
@@ -193,26 +183,10 @@ public class RagdollEntity extends Entity implements PoseSource {
         }
     }
 
-    private void handleArrows() {
-        AABB area = getBoundingBox().inflate(4.0);
-        for (AbstractArrow arrow : level().getEntitiesOfClass(AbstractArrow.class, area, Entity::isAlive)) {
-            if (((ArrowAccessor) arrow).activeragdoll$isInGround()) continue;
-            Vec3 v = arrow.getDeltaMovement();
-            if (v.lengthSqr() < 0.01) continue;
-            // the arrow's path this tick against the drawn body boxes
-            if (Wounds.entry(lastState, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()},
-                    new double[]{v.x, v.y, v.z}, v.length() + 0.3, size()) == null) continue;
-            body.cancelGetUp();
-            BodyManager.projectileHit(this, body, arrow, dead ? 0 : 150);
-            level().playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ARROW_HIT, SoundSource.NEUTRAL, 1.0f, 1.1f);
-            arrow.discard();
-        }
-    }
-
     @Override
     public boolean hurt(DamageSource source, float amount) {
         if (level().isClientSide || body == null || isInvulnerableTo(source)) return false;
-        if (source.getDirectEntity() instanceof AbstractArrow) return false; // handleArrows
+        if (source.getDirectEntity() instanceof AbstractArrow) return false; // handled at impact
         if (!Tacz.isBullet(source.getDirectEntity())) body.cancelGetUp();   // bullets: with this tick's others
         BodyManager.applyHit(this, body, source, amount, dead ? 0 : 180);
         return true;
@@ -275,9 +249,6 @@ public class RagdollEntity extends Entity implements PoseSource {
     public boolean shouldRenderAtSqrDistance(double distance) {
         return distance < 64 * 64 * getViewScale();
     }
-
-
-
    public void setBloodEquipment(EquipmentSlot slot,ItemStack stack) {
       if(EQUIPMENT.containsKey(slot))this.entityData.set(EQUIPMENT.get(slot),stack);
    }
