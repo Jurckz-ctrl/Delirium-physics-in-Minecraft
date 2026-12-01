@@ -198,6 +198,8 @@ public class RagdollEntity extends Entity implements PoseSource {
             return;
         }
         if(body==null && pendingBodyState!=null)restoreSavedBody();
+        // Preserve serialized corpses if the optional native runtime is unavailable.
+        if(body==null && pendingBodyState!=null)return;
         if(dead)corpseAge++;
         if (body == null || (dead && corpseAge > CORPSE_LIFETIME)) discard();
     }
@@ -303,12 +305,12 @@ public class RagdollEntity extends Entity implements PoseSource {
 
    private void restoreSavedBody() {
       double[] saved=pendingBodyState;
-      pendingBodyState=null;
       if(saved==null || !(level() instanceof ServerLevel)) return;
       NmBody restored=null;
       try {
          NmSystem system=BodyManager.nm();
          if(system==null) return;
+         pendingBodyState=null;
          double[] feet={getX(),getY()-0.75*size().body,getZ()};
          restored=NmBody.takeOver(system,feet,getYRot(),0,0,0,new double[3],BodyIO.collectTerrain(level(),feet),size());
           restored.restoreBodyState(getPersistentData().getInt(Dismemberment.KEY), saved);
