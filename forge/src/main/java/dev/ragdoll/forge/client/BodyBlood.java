@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.BloodOptions;
 import dev.ragdoll.forge.body.BloodMarks;
+import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.entity.RagdollEntity;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -19,7 +20,6 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.AbstractSkeleton;
-import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -56,7 +56,8 @@ public final class BodyBlood {
         ListTag marks = new ListTag();
         var skin = MARKS.get(entity.getId());
         if (skin != null && BloodOptions.BODY_BLOOD.get()) marks.addAll(skin);
-        if (BloodOptions.ARMOR_BLOOD.get()) {
+        boolean armorBlood = BloodOptions.ARMOR_BLOOD.get();
+        if (armorBlood) {
             for (EquipmentSlot slot : ARMOR_SLOTS) {
                 var stack = BloodMarks.equipment(entity, slot);
                 if (stack.getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == slot && stack.hasTag()) {
@@ -67,9 +68,13 @@ public final class BodyBlood {
         if (marks.isEmpty()) return;
 
         boolean skeleton = entity instanceof AbstractSkeleton || entity instanceof RagdollEntity corpse && corpse.skeletonSkin();
-        boolean piglin = entity instanceof AbstractPiglin || entity instanceof RagdollEntity corpse && corpse.piglinSkin();
+        boolean piglin = HostTypes.piglinModel(entity);
+        boolean illager = HostTypes.illagerModel(HostTypes.appearanceType(entity));
         boolean pixelStyle = BloodOptions.STYLE.get() == BloodOptions.Style.PIXEL;
         boolean showWounds = BloodOptions.WOUNDS.get();
+        boolean leggings = armorBlood && wearsArmor(entity, EquipmentSlot.LEGS);
+        boolean boots = armorBlood && wearsArmor(entity, EquipmentSlot.FEET);
+        int severed = ClientBodies.severed(entity.getId());
         boolean fades = entity instanceof LivingEntity && entity.isAlive();
         long now = entity.level().getGameTime();
         Vec3 origin = new Vec3(Mth.lerp(delta, entity.xOld, entity.getX()), Mth.lerp(delta, entity.yOld, entity.getY()),
@@ -84,20 +89,32 @@ public final class BodyBlood {
             long age = Math.max(0, now - mark.getLong("Born"));
             float woundOpacity = wound && showWounds && !mark.getBoolean("Dried")
                     ? (fades ? Mth.clamp((BloodMarks.WOUND_LIFETIME - age) / 400f, 0, 1) : 1) : 0;
-            Surface surface = Surface.at(sampled, origin, matrices.last(), light, mark, part, skeleton, piglin);
+            Surface surface = Surface.at(sampled, origin, matrices.last(), light, mark, part, skeleton, piglin, illager);
             if (surface == null) continue;
+            Waist waist = part == Skeleton.BODY && surface.axis != 1 && !skeleton && !illager && !mark.getBoolean("Armor")
+                    ? new Waist(surface, sampled, severed, leggings, boots)
+                    : null;
             float fresh = Math.max(0, 1 - age / 1200f);
             long seed = mark.getLong("Seed");
             if (pixelStyle) {
-                drawPixels(surface, buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE)), kind, wound, seed, age, fresh, woundOpacity);
+                var vertices = buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
+                drawPixels(surface, waist, vertices, kind, seed, age, fresh, woundOpacity);
+                if (wound) drawFlow(surface, waist, vertices, kind, seed, age, fresh, true);
             } else {
                 float radius = Mth.clamp(mark.getFloat("Radius"), .5f, 3f) * (1 + Math.min(1, age / 100f) * .3f);
-                drawDetailed(surface, buffers, wound, kind, seed, radius, fresh, woundOpacity);
+                drawDetailed(surface, waist, buffers, wound, kind, seed, radius, fresh, woundOpacity);
+                if (wound && waist != null && age >= PixelBlood.FLOW_START && PixelBlood.flowLength(seed) > 0) {
+                    drawFlow(surface, waist, buffers.getBuffer(BloodRenderLayer.layer(BLOOD_TEXTURE)), kind, seed, age, fresh, false);
+                }
             }
         }
     }
 
-    private static void drawPixels(Surface surface, VertexConsumer vertices, String kind, boolean wound, long seed,
+    private static boolean wearsArmor(Entity owner, EquipmentSlot slot) {
+        return BloodMarks.equipment(owner, slot).getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == slot;
+    }
+
+    private static void drawPixels(Surface surface, Waist waist, VertexConsumer vertices, String kind, long seed,
                                    long age, float fresh, float woundOpacity) {
         double centerU = PixelBlood.texel(surface.point[surface.u], surface.min[surface.u], surface.max[surface.u]);
         double centerV = PixelBlood.texel(surface.point[surface.v], surface.min[surface.v], surface.max[surface.v]);
@@ -106,26 +123,44 @@ public final class BodyBlood {
         for (PixelBlood.Cell cell : spread) {
             if (cell.delay() > age) continue;
             double u = centerU + cell.u(seed), v = centerV + cell.v(seed);
-            // Each cell is one skin texel. Clip at the original face edge without rescaling the pattern.
-            if (!surface.hasTexel(u, v)) continue;
-            float core = cell.core() ? woundOpacity : 0;
+            Surface target = pixelSurface(surface, waist, u, v);
+            if (target == null) continue;
+            float core = target == surface && cell.core() ? woundOpacity : 0;
             float red = Mth.lerp(core, stainRed, .26f + .10f * fresh);
             float alpha = Mth.lerp(core, .70f, .93f);
-            surface.quad(vertices, u, v, u + 1, v + 1, 0, red, .025f, .022f, alpha);
+            target.pixel(vertices, u, v, red, alpha, true);
         }
-        if (!wound || age < PixelBlood.FLOW_START) return;
+    }
+
+    private static void drawFlow(Surface surface, Waist waist, VertexConsumer vertices, String kind, long seed,
+                                 long age, float fresh, boolean pixelStyle) {
+        if (age < PixelBlood.FLOW_START) return;
         int length = PixelBlood.flowLength(seed);
         if (length == 0) return;
         PixelBlood.Flow flow = FLOWS.computeIfAbsent(seed, key -> new PixelBlood.Flow(length));
         if (FLOWS.size() > MAX_FLOWS) FLOWS.remove(FLOWS.keySet().iterator().next());
-        if (flow.due(age)) flow.advance(spread, seed, age, (u, v) -> surface.texelWorldY(centerU + u, centerV + v));
+        double centerU = PixelBlood.texel(surface.point[surface.u], surface.min[surface.u], surface.max[surface.u]);
+        double centerV = PixelBlood.texel(surface.point[surface.v], surface.min[surface.v], surface.max[surface.v]);
+        if (flow.due(age)) {
+            PixelBlood.Height height = waist == null ? (u, v) -> {
+                double x = centerU + u, y = centerV + v;
+                return surface.hasTexel(x, y) ? surface.texelWorldY(x, y) : Double.POSITIVE_INFINITY;
+            } : waist.gravity(centerU, centerV);
+            flow.advance(PixelBlood.cells(kind), seed, age, height);
+        }
+        float red = (.44f + .17f * fresh) * .87f;
         for (PixelBlood.Point point : flow.trail) {
             double u = centerU + point.u(), v = centerV + point.v();
-            if (surface.hasTexel(u, v)) surface.quad(vertices, u, v, u + 1, v + 1, 0, stainRed * .87f, .025f, .022f, .61f);
+            Surface target = pixelSurface(surface, waist, u, v);
+            if (target != null) target.pixel(vertices, u, v, red, .61f, pixelStyle);
         }
     }
 
-    private static void drawDetailed(Surface surface, MultiBufferSource buffers, boolean wound, String kind,
+    private static Surface pixelSurface(Surface surface, Waist waist, double u, double v) {
+        return waist != null ? waist.at(u, v) : surface.hasTexel(u, v) ? surface : null;
+    }
+
+    private static void drawDetailed(Surface surface, Waist waist, MultiBufferSource buffers, boolean wound, String kind,
                                      long seed, float radius, float fresh, float woundOpacity) {
         // Deterministic lobes expand existing marks without extra NBT records or packets.
         var random = RandomSource.create(seed);
@@ -138,21 +173,98 @@ public final class BodyBlood {
             boolean lobe = patch == 1 || patch == 2;
             double u = surface.point[surface.u] + (lobe ? (random.nextDouble() - .5) * radius * 2.4 : 0);
             double v = surface.point[surface.v] + (lobe ? (random.nextDouble() - .35) * radius * 2.8 : 0);
-            surface.quad(vertices, u - patchRadius, v - patchRadius, u + patchRadius, v + patchRadius, patch * .006,
-                    detail ? 1 : .28f + .3f * fresh, detail ? 1 : .008f, detail ? 1 : .015f,
-                    detail ? .98f * woundOpacity : patch == 0 ? .82f : .9f);
+            double u0 = u - patchRadius, v0 = v - patchRadius, u1 = u + patchRadius, v1 = v + patchRadius;
+            float red = detail ? 1 : .28f + .3f * fresh;
+            float alpha = detail ? .98f * woundOpacity : patch == 0 ? .82f : .9f;
+            double depth = patch * .006;
+            surface.quad(vertices, u0, v0, u1, v1, depth, red, detail ? 1 : .008f, detail ? 1 : .015f, alpha);
+            if (!detail && waist != null && waist.modelY(u1, v1) > Waist.SEAM) {
+                for (int part = Skeleton.R_THIGH; part < Skeleton.PARTS; part++) {
+                    Surface leg = waist.leg(part);
+                    if (leg != null) leg.quad(vertices, u0, v0, u1, v1, depth, red, .008f, .015f, alpha);
+                }
+            }
         }
     }
 
-    private record Surface(Vec3 origin, PoseStack.Pose matrices, int light, LimbMesh.Skin skin, float scale,
+    /** The torso's UV plane continued down the adjacent leg faces in model space. */
+    static final class Waist {
+        private static final double SEAM = Skeleton.BOX_MAX[Skeleton.BODY][1];
+        private final Surface torso;
+        private final PoseSource pose;
+        private final int severed;
+        private final boolean leggings, boots;
+        private final Surface[] legs = new Surface[4];
+
+        Waist(Surface torso, PoseSource pose, int severed, boolean leggings, boolean boots) {
+            this.torso = torso;
+            this.pose = pose;
+            this.severed = severed;
+            this.leggings = leggings;
+            this.boots = boots;
+        }
+
+        double modelY(double u, double v) { return torso.u == 1 ? u : v; }
+
+        Surface at(double u, double v) {
+            if (torso.hasTexel(u, v)) return torso;
+            double y = modelY(u, v);
+            if (y < SEAM || y >= Skeleton.BOX_MAX[Skeleton.L_SHIN][1]) return null;
+            boolean left = torso.axis == 0 ? torso.sign > 0 : u + .5 >= 0;
+            int part = left ? Skeleton.L_THIGH : Skeleton.R_THIGH;
+            if (y >= Skeleton.BOX_MAX[part][1]) part++;
+            Surface leg = leg(part);
+            return leg != null && leg.hasTexel(u + .5, v + .5) ? leg : null;
+        }
+
+        Surface leg(int part) {
+            boolean left = part >= Skeleton.L_THIGH;
+            if ((severed & 1 << part) != 0 || torso.axis == 0 && left != (torso.sign > 0)) return null;
+            int index = part - Skeleton.R_THIGH;
+            if (legs[index] == null) {
+                boolean shin = part == Skeleton.R_SHIN || part == Skeleton.L_SHIN;
+                double[] min = Skeleton.BOX_MIN[part].clone(), max = Skeleton.BOX_MAX[part].clone();
+                // Both thighs slightly overlap the midline in the bind pose.
+                if (left) min[0] = Math.max(0, min[0]);
+                else max[0] = Math.min(0, max[0]);
+                double pad = (shin ? boots : leggings) ? (shin ? 1.02 : .52) : .27;
+                legs[index] = Surface.onFace(pose, torso.origin, torso.matrices, torso.light, part, min, max,
+                        new double[3], torso.axis, torso.sign, pad);
+            }
+            return legs[index];
+        }
+
+        PixelBlood.Height gravity(double centerU, double centerV) {
+            return new PixelBlood.Height() {
+                @Override public double worldY(int u, int v) {
+                    double x = centerU + u, y = centerV + v;
+                    Surface target = at(x, y);
+                    return target == null ? Double.POSITIVE_INFINITY : target.texelWorldY(x, y);
+                }
+
+                @Override public boolean connects(PixelBlood.Point from, PixelBlood.Point to) {
+                    double fromU = centerU + from.u(), fromV = centerV + from.v();
+                    double toU = centerU + to.u(), toV = centerV + to.v();
+                    return torso.axis == 0 || modelY(fromU, fromV) < SEAM || modelY(toU, toV) < SEAM
+                            || (fromU + .5 < 0) == (toU + .5 < 0);
+                }
+            };
+        }
+    }
+
+    record Surface(int part, Vec3 origin, PoseStack.Pose matrices, int light, LimbMesh.Skin skin, float scale,
                            int axis, int sign, int u, int v, double[] point, double[] min, double[] max,
                            double[] position, Quaternionf rotation, Vector3f normal) {
         static Surface at(PoseSource pose, Vec3 origin, PoseStack.Pose matrices, int light, CompoundTag mark, int part,
-                          boolean skeleton, boolean piglin) {
+                          boolean skeleton, boolean piglin, boolean illager) {
             double[] point = {mark.getDouble("X"), mark.getDouble("Y"), mark.getDouble("Z")};
             if (!Double.isFinite(point[0] + point[1] + point[2])) return null;
             double[] min = Skeleton.BOX_MIN[part].clone(), max = Skeleton.BOX_MAX[part].clone();
             boolean armored = mark.getBoolean("Armor");
+            if (illager && !armored) {
+                if (part == Skeleton.HEAD) min[1] -= 2;
+                if (part == Skeleton.BODY) { min[2]--; max[2]++; }
+            }
             if (skeleton && part >= 2 && !armored) {
                 min[0]++;
                 max[0]--;
@@ -172,13 +284,19 @@ public final class BodyBlood {
                 }
             }
             double pad = skeleton ? 0 : part == 0 ? (piglin ? .02 : .52) : .27;
+            if (illager) pad = part == Skeleton.BODY ? .52 : .02;
             if (armored) pad = BloodMarks.slot(part) == EquipmentSlot.LEGS ? .52 : 1.02;
+            return onFace(pose, origin, matrices, light, part, min, max, point, axis, sign, pad);
+        }
+
+        private static Surface onFace(PoseSource pose, Vec3 origin, PoseStack.Pose matrices, int light, int part,
+                                      double[] min, double[] max, double[] point, int axis, int sign, double pad) {
             point[axis] = (sign < 0 ? min[axis] - pad : max[axis] + pad) + sign * .018;
             double[] position = new double[3];
             Quaternionf rotation = new Quaternionf();
             pose.lerpPart(part, 0, position, rotation);
             Vector3f normal = new Vector3f(axis == 0 ? -sign : 0, axis == 1 ? -sign : 0, axis == 2 ? sign : 0).rotate(rotation);
-            return new Surface(origin, matrices, light, part < 2 ? null : LimbMesh.decalSkin(pose, (part - 2) / 2),
+            return new Surface(part, origin, matrices, light, part < 2 ? null : LimbMesh.decalSkin(pose, (part - 2) / 2),
                     (float) pose.size().part(part) / 16, axis, sign, (axis + 1) % 3, (axis + 2) % 3,
                     point, min, max, position, rotation, normal);
         }
@@ -188,11 +306,20 @@ public final class BodyBlood {
         }
 
         double texelWorldY(double x, double y) {
-            if (!hasTexel(x, y)) return Double.POSITIVE_INFINITY;
             double[] local = point.clone();
-            local[u] = Math.min(x + .5, max[u]);
-            local[v] = Math.min(y + .5, max[v]);
+            local[u] = Math.min(texelU(x) + .5, max[u]);
+            local[v] = Math.min(texelV(y) + .5, max[v]);
             return world(local)[1];
+        }
+
+        private double texelU(double x) { return PixelBlood.texel(x + .5, min[u], max[u]); }
+        private double texelV(double y) { return PixelBlood.texel(y + .5, min[v], max[v]); }
+
+        void pixel(VertexConsumer vertices, double x, double y, float red, float alpha, boolean pixelStyle) {
+            double left = texelU(x), top = texelV(y);
+            double edge = pixelStyle ? 0 : .18;
+            quad(vertices, left - edge, top - edge, left + 1 + edge, top + 1 + edge,
+                    pixelStyle ? 0 : .025, red, .025f, .022f, alpha);
         }
 
         private double[] world(double[] p) {
@@ -203,6 +330,7 @@ public final class BodyBlood {
 
         void quad(VertexConsumer vertices, double u0, double v0, double u1, double v1, double depth,
                   float red, float green, float blue, float alpha) {
+            if (u1 <= min[u] || u0 >= max[u] || v1 <= min[v] || v0 >= max[v]) return;
             double[] p = new double[3];
             p[axis] = point[axis] + sign * depth;
             for (int corner = 0; corner < 4; corner++) {
@@ -211,7 +339,7 @@ public final class BodyBlood {
                 p[v] = Mth.clamp(top ? v0 : v1, min[v], max[v]);
                 double[] world = world(p);
                 vertices.vertex(matrices.pose(), (float) (world[0] - origin.x), (float) (world[1] - origin.y), (float) (world[2] - origin.z))
-                        .color(red, green, blue, alpha).uv(left ? 0 : 1, top ? 0 : 1)
+                        .color(red, green, blue, alpha).uv((float) ((p[u] - u0) / (u1 - u0)), (float) ((p[v] - v0) / (v1 - v0)))
                         .overlayCoords(OverlayTexture.NO_OVERLAY).uv2(light)
                         .normal(matrices.normal(), normal.x, normal.y, normal.z).endVertex();
             }

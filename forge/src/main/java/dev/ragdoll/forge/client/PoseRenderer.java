@@ -3,11 +3,15 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityType;
 import org.joml.Quaternionf;
 
 /**
@@ -25,23 +29,43 @@ public final class PoseRenderer {
             for (int a = 0; a < 3; a++) PIVOTS[p][a] = (float) Skeleton.PIVOT[p][a];
     }
 
-    public static void draw(PoseSource pose, Entity entity, float tickDelta,
-                            PoseStack poseStack, VertexConsumer vc, int light, int overlay) {
-        draw(pose, entity, tickDelta, false, poseStack, vc, light, overlay);
-    }
+    private static final ResourceLocation DROWNED_CLOTHING = new ResourceLocation("textures/entity/zombie/drowned_outer_layer.png");
+    private static final ResourceLocation STRAY_CLOTHING = new ResourceLocation("textures/entity/skeleton/stray_overlay.png");
 
     /** `slim`: drawn as a skeleton (its head, torso and 2 px limbs on the 64x32 skin). */
-    public static void draw(PoseSource pose, Entity entity, float tickDelta, boolean slim,
-                            PoseStack poseStack, VertexConsumer vc, int light, int overlay) {
-        boolean piglin=entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin || entity instanceof dev.ragdoll.forge.entity.RagdollEntity corpse && corpse.piglinSkin();
-        ModelPart[] parts = piglin?RagdollModel.piglinParts():RagdollModel.parts(slim);
+    public static void draw(PoseSource pose, Entity entity, float tickDelta, boolean slim, PoseStack poseStack,
+                            MultiBufferSource buffers, ResourceLocation texture, int light, int overlay) {
+        EntityType<?> type = HostTypes.appearanceType(entity);
+        boolean piglin = HostTypes.piglinModel(entity);
+        boolean illager = HostTypes.illagerModel(type);
+        boolean drowned = type == EntityType.DROWNED;
+        ModelPart[] parts = illager ? RagdollModel.illagerParts() : piglin ? RagdollModel.piglinParts() : RagdollModel.parts(slim);
+        VertexConsumer vc = buffers.getBuffer(RenderType.entityCutout(texture));
         double ex = Mth.lerp(tickDelta, entity.xOld, entity.getX());
         double ey = Mth.lerp(tickDelta, entity.yOld, entity.getY());
         double ez = Mth.lerp(tickDelta, entity.zOld, entity.getZ());
+        ModelPart hat = piglin || illager ? null : RagdollModel.hat(slim);
+        ModelPart jacket = slim || piglin || illager || drowned ? null : RagdollModel.jacket();
+        drawRigid(pose, tickDelta, ex, ey, ez, parts, hat, jacket, poseStack, vc, light, overlay);
+        if (illager) LimbMesh.drawIllager(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay);
+        else if (piglin || drowned) LimbMesh.drawAsymmetric(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay);
+        else LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
+        if (!slim && !illager && !drowned) LimbMesh.drawOuter(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, piglin);
+
+        if (drowned || type == EntityType.STRAY) {
+            ModelPart[] clothing = RagdollModel.clothing(drowned);
+            VertexConsumer outer = buffers.getBuffer(RenderType.entityCutoutNoCull(drowned ? DROWNED_CLOTHING : STRAY_CLOTHING));
+            drawRigid(pose, tickDelta, ex, ey, ez, clothing, clothing[2], null, poseStack, outer, light, overlay);
+            LimbMesh.drawClothing(pose, tickDelta, ex, ey, ez, poseStack, outer, light, overlay, drowned);
+        }
+    }
+
+    private static void drawRigid(PoseSource pose, float tickDelta, double ex, double ey, double ez,
+                                  ModelPart[] parts, ModelPart hat, ModelPart jacket, PoseStack poseStack,
+                                  VertexConsumer vc, int light, int overlay) {
         double[] t = new double[3];
         Quaternionf q = new Quaternionf();
-        // head and torso: rigid boxes
-        for (int p : new int[]{Skeleton.HEAD, Skeleton.BODY}) {
+        for (int p = Skeleton.HEAD; p <= Skeleton.BODY; p++) {
             pose.lerpPart(p, tickDelta, t, q);
             poseStack.pushPose();
             poseStack.translate(t[0] - ex, t[1] - ey, t[2] - ez);
@@ -49,14 +73,10 @@ public final class PoseRenderer {
             float scale = (float) pose.size().part(p);
             poseStack.scale(-scale, -scale, scale);
             drawPart(parts[p], PIVOTS[p], poseStack, vc, light, overlay);
-            if (p == Skeleton.HEAD && !piglin) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
-            if(p==Skeleton.BODY && !slim && !piglin)drawPart(RagdollModel.jacket(),PIVOTS[p],poseStack,vc,light,overlay);
+            ModelPart outer = p == Skeleton.HEAD ? hat : jacket;
+            if (outer != null) drawPart(outer, PIVOTS[p], poseStack, vc, light, overlay);
             poseStack.popPose();
         }
-        // arms and legs: one bendable mesh each
-        if(piglin)LimbMesh.drawPiglin(pose,tickDelta,ex,ey,ez,poseStack,vc,light,overlay);
-        else LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
-        if(!slim)LimbMesh.drawOuter(pose,tickDelta,ex,ey,ez,poseStack,vc,light,overlay,piglin);
     }
 
     /** The arrows stuck in this entity, each riding on its body box. Call after the body is drawn. */

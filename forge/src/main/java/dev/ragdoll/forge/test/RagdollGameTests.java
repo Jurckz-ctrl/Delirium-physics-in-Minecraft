@@ -5,6 +5,7 @@ import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BloodMarks;
 import dev.ragdoll.forge.body.BodyManager;
+import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.client.ClientBodies;
 import dev.ragdoll.forge.client.MeleePicking;
@@ -26,6 +27,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.projectile.Arrow;
@@ -48,6 +50,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 /** Forge wiring checks (`gradlew -p forge runGameTestServer`): hits reach the body, deaths become corpses. */
@@ -264,6 +267,102 @@ public final class RagdollGameTests {
             helper.assertTrue(corpse.getBoundingBox().getYsize() < 1.35, "the baby corpse uses adult render bounds");
             helper.succeed();
         });
+    }
+
+    @GameTest(template = "empty5x5", timeoutTicks = 320)
+    public static void corpseSleepsAndWakesOnImpulseAndTerrainChange(GameTestHelper helper) {
+        for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) {
+            helper.setBlock(new BlockPos(x, 3, z), Blocks.STONE);
+        }
+        RagdollEntity corpse = spawnTestCorpse(helper, new BlockPos(2, 4, 2));
+        var body = corpse.physicsBody();
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(body.corpseSleeping(), "still corpse kept simulating"))
+                .thenExecute(() -> {
+                    int before = body.ticks;
+                    helper.runAfterDelay(5, () -> helper.assertTrue(body.ticks == before, "sleeping corpse still steps"));
+                })
+                .thenIdle(8)
+                .thenExecute(() -> {
+                    corpse.shove(new double[]{5, 0, 0}, null);
+                    helper.assertTrue(!body.corpseSleeping(), "a shove did not wake the corpse");
+                })
+                .thenWaitUntil(() -> helper.assertTrue(body.corpseSleeping(), "corpse never settled again"))
+                .thenExecute(() -> {
+                    for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) {
+                        helper.setBlock(new BlockPos(x, 3, z), Blocks.AIR);
+                    }
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!body.corpseSleeping(), "removing support did not wake the corpse"))
+                .thenSucceed();
+    }
+
+    @GameTest(template = "empty5x5", timeoutTicks = 150)
+    public static void corpseFloatsAndReleasesBuoyancyWhenTheWaterIsRemoved(GameTestHelper helper) {
+        for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) {
+            helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+            for (int y = 1; y <= 3; y++) {
+                helper.setBlock(new BlockPos(x, y, z), x == 0 || x == 4 || z == 0 || z == 4 ? Blocks.GLASS : Blocks.WATER);
+            }
+        }
+        RagdollEntity corpse = spawnTestCorpse(helper, new BlockPos(2, 1, 2));
+        var body = corpse.physicsBody();
+        double initialY = body.hipsMc()[1];
+        helper.startSequence()
+                .thenWaitUntil(() -> helper.assertTrue(body.floating() && body.hipsMc()[1] > initialY + .35,
+                        "the submerged corpse did not float up"))
+                .thenExecute(() -> {
+                    for (int x = 1; x < 4; x++) for (int z = 1; z < 4; z++) for (int y = 1; y <= 3; y++) {
+                        helper.setBlock(new BlockPos(x, y, z), Blocks.STONE);
+                    }
+                })
+                .thenWaitUntil(() -> helper.assertTrue(!body.floating(), "buoyancy was retained outside water"))
+                .thenSucceed();
+    }
+
+    private static RagdollEntity spawnTestCorpse(GameTestHelper helper, BlockPos spot) {
+        Zombie zombie = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, spot);
+        zombie.hurt(helper.getLevel().damageSources().generic(), 1000);
+        var corpses = helper.getLevel().getEntitiesOfClass(RagdollEntity.class, zombie.getBoundingBox().inflate(2), RagdollEntity::isCorpse);
+        helper.assertTrue(corpses.size() == 1, "expected one corpse");
+        return corpses.get(0);
+    }
+
+    @GameTest(template = "empty5x5")
+    public static void humanoidVariantsUsePhysicsAndKeepTheirCorpseAppearance(GameTestHelper helper) {
+        BlockPos spot = new BlockPos(2, 1, 2);
+        helper.setBlock(spot.below(), Blocks.STONE);
+        List<EntityType<? extends Mob>> types = List.of(EntityType.HUSK, EntityType.DROWNED, EntityType.STRAY,
+                EntityType.WITHER_SKELETON, EntityType.ZOMBIFIED_PIGLIN, EntityType.PIGLIN, EntityType.PIGLIN_BRUTE,
+                EntityType.PILLAGER, EntityType.VINDICATOR, EntityType.EVOKER);
+        var level = helper.getLevel();
+        for (EntityType<? extends Mob> type : types) {
+            Mob mob = helper.spawn(type, spot);
+            mob.setNoAi(true);
+            Arrow arrow = new Arrow(level, mob.getX() - 2, mob.getEyeY(), mob.getZ());
+            arrow.setDeltaMovement(2.5, 0, 0);
+            mob.hurt(level.damageSources().arrow(arrow, null), 3);
+            helper.assertTrue(BodyManager.hasBody(mob), "nonlethal hit did not activate " + type);
+
+            mob.invulnerableTime = 0;
+            mob.hurt(level.damageSources().generic(), 1000);
+            var corpses = level.getEntitiesOfClass(RagdollEntity.class, mob.getBoundingBox().inflate(2), RagdollEntity::isCorpse);
+            helper.assertTrue(corpses.size() == 1, "missing corpse for " + type);
+            RagdollEntity corpse = corpses.get(0);
+            helper.assertTrue(HostTypes.appearanceType(corpse) == type, "wrong corpse skin for " + type);
+            helper.assertTrue(corpse.piglinSkin() == HostTypes.piglinModel(mob), "wrong piglin mesh for " + type);
+            helper.assertTrue(corpse.size() == HostTypes.size(mob) && corpse.physicsBody().size() == corpse.size(),
+                    "wrong corpse size for " + type);
+            helper.assertTrue(corpse.physicsBody().finite(), "nonfinite corpse pose for " + type);
+            var saved = new net.minecraft.nbt.CompoundTag();
+            helper.assertTrue(corpse.save(saved), "unable to save corpse for " + type);
+            var restored = (RagdollEntity) EntityType.loadEntityRecursive(saved, level, entity -> entity);
+            helper.assertTrue(restored != null && HostTypes.appearanceType(restored) == type && restored.size() == corpse.size(),
+                    "appearance or size missing after loading " + type);
+            corpse.discard();
+            mob.discard();
+        }
+        helper.succeed();
     }
 
     @GameTest(template = "empty5x5")

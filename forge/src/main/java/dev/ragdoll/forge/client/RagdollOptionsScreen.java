@@ -22,10 +22,13 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 final class RagdollOptionsScreen extends Screen {
+    private enum MistStyle { OFF, NORMAL, SUBTLE }
+
     private final Screen parent;
     private SkeletonHitbox skeletonHitbox = RagdollOptions.skeletonHitbox();
     private final Map<ForgeConfigSpec.BooleanValue, Boolean> bloodSettings = new LinkedHashMap<>();
     private Style bloodStyle;
+    private MistStyle bloodMist;
     private Boolean animatedLocomotion;
     private TurnStyle turnStyle;
     private Mode dismemberment;
@@ -99,9 +102,23 @@ final class RagdollOptionsScreen extends Screen {
             var style = CycleButton.<Style>builder(value -> Component.translatable(value == Style.PIXEL
                             ? "activeragdoll.options.blood_style_pixel" : "activeragdoll.options.blood_style_detailed"))
                     .withValues(Style.values()).withInitialValue(bloodStyle)
-                    .create(left, y - row, 244, 20, Component.translatable("activeragdoll.options.blood_style"),
+                    .create(left, y - row, 132, 20, Component.translatable("activeragdoll.options.blood_style"),
                             (button, value) -> bloodStyle = value);
             addRenderableWidget(style);
+            if (bloodMist == null) {
+                bloodMist = !BloodOptions.BLOOD_MIST.get() ? MistStyle.OFF
+                        : BloodOptions.SUBTLE_BLOOD_MIST.get() ? MistStyle.SUBTLE : MistStyle.NORMAL;
+            }
+            var mist = CycleButton.<MistStyle>builder(value -> Component.translatable(switch (value) {
+                        case OFF -> "options.off";
+                        case NORMAL -> "activeragdoll.options.blood_mist_normal";
+                        case SUBTLE -> "activeragdoll.options.blood_mist_subtle";
+                    }))
+                    .withValues(MistStyle.values()).withInitialValue(bloodMist)
+                    .create(left + 136, y - row, 108, 20, Component.translatable("activeragdoll.options.blood_mist"),
+                            (button, value) -> bloodMist = value);
+            mist.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options.blood_mist_hint")));
+            addRenderableWidget(mist);
             addBloodToggle("ground_blood", BloodOptions.GROUND_BLOOD, left, y);
             addBloodToggle("body_blood", BloodOptions.BODY_BLOOD, left + 124, y);
             addBloodToggle("armor_blood", BloodOptions.ARMOR_BLOOD, left, y + row);
@@ -123,6 +140,8 @@ final class RagdollOptionsScreen extends Screen {
             if (!bloodSettings.isEmpty() && BloodOptions.CLIENT.isLoaded()) {
                 bloodSettings.forEach(ForgeConfigSpec.BooleanValue::set);
                 BloodOptions.STYLE.set(bloodStyle);
+                BloodOptions.BLOOD_MIST.set(bloodMist != MistStyle.OFF);
+                if (bloodMist != MistStyle.OFF) BloodOptions.SUBTLE_BLOOD_MIST.set(bloodMist == MistStyle.SUBTLE);
                 BloodOptions.CLIENT.save();
                 if (!BloodOptions.GROUND_BLOOD.get()) ClientBlood.clear();
             }

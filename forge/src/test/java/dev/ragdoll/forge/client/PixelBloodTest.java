@@ -1,5 +1,11 @@
 package dev.ragdoll.forge.client;
 
+import com.mojang.blaze3d.vertex.PoseStack;
+import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.physics.BipedSize;
+import dev.ragdoll.physics.Skeleton;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashSet;
@@ -7,6 +13,8 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 class PixelBloodTest {
     @Test
@@ -60,6 +68,57 @@ class PixelBloodTest {
         assertEquals(3, flow.trail.size());
         assertEquals(first, flow.trail.get(0));
         assertTrue(flow.trail.get(1).v() < first.v());
+    }
+
+    @Test
+    void waistStainsFollowTheMatchingLegFacesAtBothSizes() {
+        for (BipedSize size : List.of(BipedSize.ADULT, BipedSize.BABY)) {
+            var pose = PoseSource.sized((part, delta, p, q) -> q.identity(), size);
+            for (int facing : new int[]{-1, 1}) {
+                var torso = torso(pose, 1.2, 10.5, facing * 2);
+                var waist = new BodyBlood.Waist(torso, pose, 0, false, false);
+                assertEquals(Skeleton.BODY, waist.at(1, 11).part());
+                assertEquals(Skeleton.R_THIGH, waist.at(-2, 12).part());
+                assertEquals(Skeleton.L_THIGH, waist.at(2, 12).part());
+                assertEquals(Skeleton.L_SHIN, waist.at(2, 18).part());
+                assertEquals(facing, waist.at(2, 12).sign());
+                assertNull(waist.at(4, 12));
+                assertNull(waist.at(1, 24));
+
+                var flow = new PixelBlood.Flow(3);
+                flow.advance(PixelBlood.cells("gun"), 0, 250, waist.gravity(1, 10));
+                assertFalse(flow.trail.isEmpty());
+                assertTrue(flow.trail.stream().anyMatch(point -> waist.at(1 + point.u(), 10 + point.v()).part() == Skeleton.L_THIGH));
+            }
+        }
+    }
+
+    @Test
+    void runoffCannotJumpBetweenLegsOrReachADetachedThigh() {
+        PoseSource upright = (part, delta, p, q) -> q.identity();
+        var front = torso(upright, 1.2, 10.5, -2);
+        var waist = new BodyBlood.Waist(front, upright, 1 << Skeleton.L_THIGH, false, false);
+        assertNull(waist.at(1, 12));
+        assertFalse(waist.gravity(-1, 12).connects(new PixelBlood.Point(0, 0), new PixelBlood.Point(1, 0)));
+        var left = new BodyBlood.Waist(torso(upright, 4, 10.5, 0), upright, 0, false, false);
+        assertEquals(Skeleton.L_THIGH, left.at(12, 0).part());
+        assertEquals(0, left.at(12, 0).axis());
+
+        PoseSource raisedLeg = (part, delta, p, q) -> {
+            q.identity();
+            if (part == Skeleton.L_THIGH || part == Skeleton.L_SHIN) p[1] = 1;
+        };
+        var folded = new BodyBlood.Waist(torso(raisedLeg, 1.2, 10.5, -2), raisedLeg, 0, false, false);
+        var gravity = folded.gravity(1, 11);
+        assertTrue(gravity.worldY(0, 1) > gravity.worldY(0, 0));
+    }
+
+    private static BodyBlood.Surface torso(PoseSource pose, double x, double y, double z) {
+        var mark = new CompoundTag();
+        mark.putDouble("X", x);
+        mark.putDouble("Y", y);
+        mark.putDouble("Z", z);
+        return BodyBlood.Surface.at(pose, Vec3.ZERO, new PoseStack().last(), 0, mark, Skeleton.BODY, false, false, false);
     }
 
     @Test

@@ -108,7 +108,7 @@ What works (checked by headless tests; in-game feel still being tried out):
 Not yet / known issues:
 
 - Large turns can still take several steps, especially when the target is behind the body
-- Only **zombies** and (Forge) **skeletons** are taken over for now; other humanoids need their own body tuning
+- Forge also supports husks, drowned, strays, wither skeletons, piglins, piglin brutes, zombified piglins, pillagers, vindicators, and evokers. In-game testing has focused on regular zombies and skeletons. The other listed mobs have had limited in-game testing and their ragdoll support is experimental.
 - Fabric is behind Forge: no skeletons and no TACZ there; new features land on Forge first
 - A hit zombie often clutches its neck (GTA IV's reach-for-wound reaction): may be toned down
 - Walking into a ragdoll pushes it like a bulldozer

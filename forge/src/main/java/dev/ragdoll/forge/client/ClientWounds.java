@@ -3,7 +3,9 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.IllagerModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.util.Mth;
@@ -50,7 +52,18 @@ public final class ClientWounds {
     }
 
     /** For the vanilla-animated body: the vanilla part a render box belongs to. */
-    static ModelPart vanillaPart(HumanoidModel<?> m, int box) {
+    static ModelPart vanillaPart(EntityModel<?> model, int box) {
+        if (model instanceof IllagerModel<?> illager) {
+            return illager.root().getChild(switch (box) {
+                case Skeleton.HEAD -> "head";
+                case Skeleton.BODY -> "body";
+                case Skeleton.R_UARM, Skeleton.R_LARM -> "right_arm";
+                case Skeleton.L_UARM, Skeleton.L_LARM -> "left_arm";
+                case Skeleton.R_THIGH, Skeleton.R_SHIN -> "right_leg";
+                default -> "left_leg";
+            });
+        }
+        HumanoidModel<?> m = (HumanoidModel<?>) model;
         return switch (box) {
             case Skeleton.HEAD -> m.head;
             case Skeleton.BODY -> m.body;

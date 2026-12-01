@@ -35,13 +35,14 @@ public final class BodyContacts {
             for (int j = i + 1; j < snapshots.size(); j++) {
                 Snapshot b = snapshots.get(j);
                 if (b.bounds.minX > a.bounds.maxX) break;
-                if (a.bounds.intersects(b.bounds)) resolvePair(a, b, cullSeparatedParts);
+                if (!(a.sleeping && b.sleeping) && a.bounds.intersects(b.bounds)) resolvePair(a, b, cullSeparatedParts);
             }
         }
     }
 
     private static final class Snapshot {
         final NmBody body;
+        final boolean sleeping;
         final V3 hips;
         final V3 velocity;
         final Bounds bounds;
@@ -51,7 +52,8 @@ public final class BodyContacts {
         Snapshot(NmBody body) {
             this.body = body;
             hips = vector(body.hipsMc());
-            velocity = vector(body.motionMc());
+            sleeping = body.corpseSleeping();
+            velocity = sleeping ? new V3(0, 0, 0) : vector(body.motionMc());
             bounds = new Bounds(hips, hips).expand(1.35).stretch(velocity.multiply(NmBody.DT));
         }
 

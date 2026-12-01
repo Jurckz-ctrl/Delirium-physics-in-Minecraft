@@ -7,13 +7,16 @@ public final class BloodOptions {
     public enum Style { DETAILED, PIXEL }
 
     public static final ForgeConfigSpec CLIENT, SERVER;
-    public static final ForgeConfigSpec.BooleanValue GROUND_BLOOD, BODY_BLOOD, ARMOR_BLOOD, WOUNDS, NEARBY_SPLASHES;
+    public static final ForgeConfigSpec.BooleanValue GROUND_BLOOD, BLOOD_MIST, SUBTLE_BLOOD_MIST, BODY_BLOOD, ARMOR_BLOOD, WOUNDS, NEARBY_SPLASHES;
     public static final ForgeConfigSpec.EnumValue<Style> STYLE;
     public static final ForgeConfigSpec.IntValue SPLASH_BUDGET;
 
     static {
         var client = new ForgeConfigSpec.Builder();
         GROUND_BLOOD = client.comment("Display falling blood droplets and ground stains.").define("groundBlood", true);
+        BLOOD_MIST = client.comment("Display a brief blood mist at impacts.").define("bloodMist", true);
+        SUBTLE_BLOOD_MIST = client.comment("Use smaller, sparser blood mist when bloodMist is enabled.")
+                .define("subtleBloodMist", false);
         BODY_BLOOD = client.comment("Display blood marks on entity skin.").define("bodyBlood", true);
         ARMOR_BLOOD = client.define("armorBlood", true);
         WOUNDS = client.define("woundTextures", true);

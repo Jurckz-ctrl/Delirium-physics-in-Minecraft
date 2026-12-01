@@ -1,5 +1,8 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.physics.BipedSize;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -7,33 +10,67 @@ import java.util.function.Function;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 
 /** Types whose humanoid model can be driven by the current physics rig. */
 public final class HostTypes {
    private static final Map<EntityType<? extends Mob>, Profile> PROFILES = new LinkedHashMap<>();
 
+   private static final Map<ResourceLocation, EntityType<?>> VANILLA_SKINS = new HashMap<>();
+
    static {
-      register(
-         EntityType.ZOMBIE,
-         new Profile(-1.4, true),
-         mob -> new ResourceLocation("textures/entity/zombie/zombie.png")
-      );
-      register(
-         EntityType.SKELETON,
-         new Profile(0, true),
-         mob -> new ResourceLocation("textures/entity/skeleton/skeleton.png")
-      );
-
-      register(EntityType.PIGLIN,new Profile(0,true),mob->new ResourceLocation("textures/entity/piglin/piglin.png"));
-      register(EntityType.PIGLIN_BRUTE,new Profile(0,true),mob->new ResourceLocation("textures/entity/piglin/piglin_brute.png"));
-
+      Profile zombie = new Profile(-1.4, true);
+      Profile humanoid = new Profile(0, true);
+      registerVanilla(EntityType.ZOMBIE, zombie, "zombie/zombie");
+      registerVanilla(EntityType.HUSK, zombie, "zombie/husk");
+      registerVanilla(EntityType.DROWNED, zombie, "zombie/drowned");
+      registerVanilla(EntityType.SKELETON, humanoid, "skeleton/skeleton");
+      registerVanilla(EntityType.STRAY, humanoid, "skeleton/stray");
+      registerVanilla(EntityType.WITHER_SKELETON, humanoid, "skeleton/wither_skeleton");
+      registerVanilla(EntityType.PIGLIN, humanoid, "piglin/piglin");
+      registerVanilla(EntityType.PIGLIN_BRUTE, humanoid, "piglin/piglin_brute");
+      registerVanilla(EntityType.ZOMBIFIED_PIGLIN, humanoid, "piglin/zombified_piglin");
+      registerVanilla(EntityType.PILLAGER, humanoid, "illager/pillager");
+      registerVanilla(EntityType.VINDICATOR, humanoid, "illager/vindicator");
+      registerVanilla(EntityType.EVOKER, humanoid, "illager/evoker");
    }
 
-   public static dev.ragdoll.physics.BipedSize size(Entity entity) {
-      if (entity instanceof dev.ragdoll.forge.entity.RagdollEntity corpse) return corpse.size();
-      return entity instanceof net.minecraft.world.entity.LivingEntity living && living.isBaby()
-         ? dev.ragdoll.physics.BipedSize.BABY : dev.ragdoll.physics.BipedSize.ADULT;
+   private static void registerVanilla(EntityType<? extends Mob> type, Profile profile, String skin) {
+      ResourceLocation texture = new ResourceLocation("textures/entity/" + skin + ".png");
+      register(type, profile, mob -> texture);
+      VANILLA_SKINS.put(texture, type);
+   }
+
+   /** Corpses already retain their vanilla skin through tracking and saves. */
+   public static EntityType<?> appearanceType(Entity entity) {
+      return entity instanceof RagdollEntity corpse
+         ? VANILLA_SKINS.getOrDefault(corpse.skinTexture(), entity.getType()) : entity.getType();
+   }
+
+   public static boolean piglinModel(Entity entity) {
+      if (entity instanceof RagdollEntity corpse) return corpse.piglinSkin();
+      return entity instanceof AbstractPiglin || entity.getType() == EntityType.ZOMBIFIED_PIGLIN;
+   }
+
+   public static boolean illagerModel(EntityType<?> type) {
+      return type == EntityType.PILLAGER || type == EntityType.VINDICATOR || type == EntityType.EVOKER;
+   }
+
+   public static boolean usesVanillaSwimming(Entity entity) {
+      return entity.getType() == EntityType.DROWNED && entity.isSwimming();
+   }
+
+   public static BipedSize size(Entity entity) {
+      if (entity instanceof RagdollEntity corpse) return corpse.size();
+      return vanillaSize(entity.getType(), entity instanceof LivingEntity living && living.isBaby());
+   }
+
+   public static BipedSize vanillaSize(EntityType<?> type, boolean baby) {
+      if (type == EntityType.HUSK) return baby ? BipedSize.HUSK_BABY : BipedSize.HUSK;
+      if (type == EntityType.WITHER_SKELETON) return BipedSize.TALL;
+      return baby ? BipedSize.BABY : BipedSize.ADULT;
    }
 
    private HostTypes() {

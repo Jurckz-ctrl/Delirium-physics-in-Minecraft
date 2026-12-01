@@ -3,6 +3,7 @@ package dev.ragdoll.forge.client;
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.model.geom.ModelLayers;
 import net.minecraft.client.model.geom.ModelLayerLocation;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.model.geom.PartPose;
@@ -109,6 +110,30 @@ public final class RagdollModel {
       }
       return piglinParts;
    }
+    private static ModelPart[] illagerParts, drownedClothing, strayClothing;
+
+    static ModelPart[] illagerParts() {
+        if (illagerParts == null) {
+            ModelPart root = Minecraft.getInstance().getEntityModels().bakeLayer(ModelLayers.PILLAGER);
+            ModelPart head = root.getChild("head");
+            head.getChild("hat").visible = false;
+            illagerParts = new ModelPart[]{head, root.getChild("body")};
+        }
+        return illagerParts;
+    }
+
+    static ModelPart[] clothing(boolean drowned) {
+        ModelPart[] parts = drowned ? drownedClothing : strayClothing;
+        if (parts == null) {
+            ModelPart root = Minecraft.getInstance().getEntityModels()
+                    .bakeLayer(drowned ? ModelLayers.DROWNED_OUTER_LAYER : ModelLayers.STRAY_OUTER_LAYER);
+            parts = new ModelPart[]{root.getChild("head"), root.getChild("body"), root.getChild("hat")};
+            if (drowned) drownedClothing = parts;
+            else strayClothing = parts;
+        }
+        return parts;
+    }
+
     private static ModelPart jacket;
     public static ModelPart jacket() {
         if(jacket==null) {

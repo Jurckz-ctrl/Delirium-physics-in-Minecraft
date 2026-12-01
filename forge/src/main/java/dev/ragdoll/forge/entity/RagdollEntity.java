@@ -5,6 +5,7 @@ import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BodyIO;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.Dismemberment;
+import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.nm.NmBody;
@@ -99,7 +100,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         body = b;
         getPersistentData().putInt(Dismemberment.KEY, b.severedMask());
         dead = isDead;
-        entityData.set(BABY, b.size() == BipedSize.BABY);
+        entityData.set(BABY, b.size().body < 1);
         lastState = b.renderState();
         double[] h = b.hipsMc();
         setPos(h[0], h[1], h[2]);
@@ -115,7 +116,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         getPersistentData().putUUID("RagdollSource",host.getUUID());
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
-        entityData.set(PIGLIN_SKIN,host instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin);
+        entityData.set(PIGLIN_SKIN, HostTypes.piglinModel(host));
         for (var entry : EQUIPMENT.entrySet()) {
             ItemStack stack = host.getItemBySlot(entry.getKey());
             if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) {
@@ -161,7 +162,7 @@ public class RagdollEntity extends Entity implements PoseSource {
       tag.putInt("BodyStateVersion", 1);
       tag.putBoolean("Corpse",dead);
       tag.putInt("CorpseAge",corpseAge);
-      tag.putBoolean("BabyBody",size()==dev.ragdoll.physics.BipedSize.BABY);
+      tag.putBoolean("BabyBody", entityData.get(BABY));
       tag.putBoolean("LeftHanded",entityData.get(LEFT_HANDED));
       tag.putBoolean("SkeletonSkin",skeletonSkin());
       tag.putBoolean("PiglinSkin",piglinSkin());
@@ -219,11 +220,15 @@ public class RagdollEntity extends Entity implements PoseSource {
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
             if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
-            body.setMovers(BodyManager.playerBoxes(level, getBoundingBox().inflate(1.5)));
+            body.setWaterLevel(BodyIO.waterSurface(level, body.hipsMc()));
+            var movers = BodyManager.corpseMovers(level, this);
+            boolean movingBoxNearby = movers.stream().anyMatch(box -> box[6] * box[6] + box[7] * box[7] + box[8] * box[8] > 0.01);
+            if (body.sleepCorpse(movingBoxNearby)) return;
+            body.setMovers(movers);
             body.tick();
             if (!body.finite()) { discard(); return; }
             if (!dead) {
-                if (body.shouldGetUp(1.0f)) body.startGetUp();
+                if (!body.floating() && body.shouldGetUp(1.0f)) body.startGetUp();
                 if (body.getUpDone()) body.finishGetUpAndBalance();
             }
             lastState = body.renderState();
@@ -288,7 +293,9 @@ public class RagdollEntity extends Entity implements PoseSource {
     }
 
     @Override
-    public BipedSize size() { return entityData.get(BABY) ? BipedSize.BABY : BipedSize.ADULT; }
+    public BipedSize size() {
+        return HostTypes.vanillaSize(HostTypes.appearanceType(this), entityData.get(BABY));
+    }
 
     @Override
     public void lerpPart(int part, float tickDelta, double[] tOut, Quaternionf qOut) {

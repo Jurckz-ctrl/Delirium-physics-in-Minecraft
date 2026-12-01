@@ -156,6 +156,7 @@ public final class BodyManager {
             guided = false;
             airborneGuidance = false;
             reactionTick = body.ticks;
+            body.refreshWaterAfterReaction();
         }
 
         boolean combatPoseAllowed() {
@@ -216,7 +217,8 @@ public final class BodyManager {
     }
 
     public static boolean isAnimatedHost(Entity target) {
-        return animatedLocomotion() && target instanceof Mob mob && mob.isAlive() && isHost(mob);
+        return animatedLocomotion() && target instanceof Mob mob && mob.isAlive() && isHost(mob)
+                && !HostTypes.usesVanillaSwimming(mob);
     }
 
     /** The vanilla box is adequate for finding nearby bodies, with room for extended limbs. */
@@ -295,7 +297,7 @@ public final class BodyManager {
                 try {
                     Host h = animatedLocomotion() ? ACTIVE.get(mob) : ensure(mob, player.serverLevel(), true);
                     if (h != null) BodyIO.sendState(mob, h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
-                    else if (animatedLocomotion()) Net.toPlayer(player, new Net.AnimationGait(mob.getId(), AnimationFrames.gait(mob)));
+                    else if (isAnimatedHost(mob)) Net.toPlayer(player, new Net.AnimationGait(mob.getId(), AnimationFrames.gait(mob)));
                 } catch (RuntimeException e) {
                     RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
                 }
@@ -385,7 +387,7 @@ public final class BodyManager {
         Host h = ACTIVE.get(mob);
         if (h != null) return h;
         HostTypes.Profile profile=HostTypes.profile(mob);
-        if(profile==null || locomotion && !profile.autoWalkingTakeover())return null;
+        if (profile == null || locomotion && (!profile.autoWalkingTakeover() || HostTypes.usesVanillaSwimming(mob))) return null;
         NmSystem nm = nm();
         if (nm == null) return null;
         double[] feet = {mob.getX(), mob.getY(), mob.getZ()};
@@ -396,7 +398,8 @@ public final class BodyManager {
                 locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
                 BodyIO.collectTerrain(level, feet), HostTypes.size(mob));
         body.health = nmHealth(mob);
-        if (animatedLocomotion() && mob.getPersistentData().getInt(Dismemberment.KEY) == 0) {
+        if (animatedLocomotion() && !HostTypes.usesVanillaSwimming(mob)
+                && mob.getPersistentData().getInt(Dismemberment.KEY) == 0) {
             try {
                 Vec3 displacement = mob.position().subtract(mob.xo, mob.yo, mob.zo);
                 // Ignore placement jumps. A large displacement consistent with velocity can be a real fall.
@@ -457,11 +460,20 @@ public final class BodyManager {
         return out;
     }
 
+    public static List<double[]> corpseMovers(ServerLevel level, RagdollEntity corpse) {
+        AABB bounds = corpse.getBoundingBox().inflate(1.5);
+        List<double[]> movers = playerBoxes(level, bounds);
+        for (Entity vehicle : level.getEntities(corpse, bounds, HostEnvironment::isVehicle)) {
+            movers.add(HostEnvironment.vehicle(vehicle).mover());
+        }
+        return movers;
+    }
+
     private static void tickWorld(ServerLevel level) {
         if (nm() == null) {
             if (animatedLocomotion()) {
                 for (Mob mob : level.getEntities(EntityTypeTest.forClass(Mob.class),
-                        e -> e.isAlive() && isHost(e) && level.isPositionEntityTicking(e.blockPosition()))) {
+                        e -> isAnimatedHost(e) && level.isPositionEntityTicking(e.blockPosition()))) {
                     publishAnimationGait(mob);
                 }
             }
@@ -536,7 +548,7 @@ public final class BodyManager {
                         : HostEnvironment.walking(mob) || mob.onGround() && bowTarget(mob) != null)) {
                     ensure(mob, level, true);
                 }
-                if (animated && !ACTIVE.containsKey(mob)) publishAnimationGait(mob);
+                if (isAnimatedHost(mob) && !ACTIVE.containsKey(mob)) publishAnimationGait(mob);
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Could not take over {}", mob, e);
                 WALK_RETRY.put(mob, mob.tickCount + 60);
@@ -607,6 +619,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
+        if (h.locomotion && b.severedMask() == 0 && HostTypes.usesVanillaSwimming(mob)) return false;
         Bleeding.tick(mob,b);
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
@@ -615,6 +628,8 @@ public final class BodyManager {
         BodyIO.refreshTerrain(level, b, refreshMesh);
         if (refreshMesh) h.terrainTimer = TERRAIN_INTERVAL;
 
+        b.setWaterLevel(!h.locomotion && b.phase == NmBody.Phase.ACTIVE
+                ? BodyIO.waterSurface(level, b.hipsMc()) : Double.NaN);
         b.updateLivingHealth(nmHealth(mob));
         if (h.riseFeet != null && !HostEnvironment.canStandAt(level, mob, h.riseFeet)) h.react();
         if (b.phase == NmBody.Phase.ACTIVE) {
@@ -710,9 +725,15 @@ public final class BodyManager {
             }
             h.react();
         }
+        boolean floating = b.floating();
         if (h.locomotion) {
             if (!landing && !lowStep) moveWithLocomotion(level, h, vanillaFeet, movement, hips,
                     walkingDirection, followBalance, step == StepWalk.BALANCE);
+        } else if (floating) {
+            mob.getNavigation().stop();
+            mob.setDeltaMovement(Vec3.ZERO);
+            mob.setOnGround(false);
+            mob.setPos(hips.x, hips.y - 0.4 * b.size().body, hips.z);
         } else {
             mob.getNavigation().stop();
             double y = h.riseFeet != null ? h.riseFeet.y : mob.getY();
@@ -736,7 +757,14 @@ public final class BodyManager {
             mob.setPos(feet.x, feet.y, feet.z);
             if (h.riseFeet != null) mob.setOnGround(true);
         }
-        updateRecovery(level, h, hips);
+        if (floating) {
+            b.resetGetUpWait();
+            // A swimmer resumes vanilla navigation once the physical hit reaction has settled.
+            if (HostTypes.usesVanillaSwimming(mob) && b.severedMask() == 0 && !h.burning
+                    && b.ticks - h.reactionTick >= 12 && b.movingSlowly(1.25)) return false;
+        } else {
+            updateRecovery(level, h, hips);
+        }
         if(canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
@@ -1632,9 +1660,9 @@ public final class BodyManager {
         ACTIVE.remove(mob);
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
+        r.captureSkinTexture(HostTypes.corpseTexture(mob));
         r.initFromBody(h.body, true);
         r.captureEquipment(host);
-        r.captureSkinTexture(HostTypes.corpseTexture(mob));
         if (!level.addFreshEntity(r)) {
             h.body.destroy();
             BodyIO.sendDrop(mob);

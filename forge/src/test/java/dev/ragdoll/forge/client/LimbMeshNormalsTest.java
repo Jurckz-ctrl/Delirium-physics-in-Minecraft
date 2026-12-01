@@ -53,7 +53,7 @@ class LimbMeshNormalsTest {
    @Test
    void piglinUsesSeparateLeftLimbTextureRegions() {
       Capture capture = new Capture();
-      LimbMesh.drawPiglin(pose(0), 0, 0, 0, 0, new PoseStack(), capture, 0, 0);
+      LimbMesh.drawAsymmetric(pose(0), 0, 0, 0, 0, new PoseStack(), capture, 0, 0);
       boolean leftArm=false, leftLeg=false;
       for (float[] uv : capture.uvs) {
          if (uv[1] > 0.75f && uv[0] >= 0.5f) leftArm=true;

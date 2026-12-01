@@ -6,14 +6,12 @@ import dev.ragdoll.forge.client.AnimatedPose;
 import dev.ragdoll.forge.body.HostTypes;
 
 import com.mojang.blaze3d.vertex.PoseStack;
-import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.forge.client.ClientBodies;
 import dev.ragdoll.forge.client.CombatPose;
 import dev.ragdoll.forge.client.EquipmentRenderer;
 import dev.ragdoll.forge.client.PoseRenderer;
 import dev.ragdoll.forge.client.RagdollModel;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
@@ -31,7 +29,7 @@ public abstract class LivingEntityRendererMixin {
                                           MultiBufferSource buffers, int light, CallbackInfo ci) {
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
         boolean experimental = BodyManager.animatedLocomotion();
-        boolean animated = tracked == null && experimental && entity.isAlive() && BodyManager.isHost(entity);
+        boolean animated = tracked == null && BodyManager.isAnimatedHost(entity);
         if (tracked == null && !animated) return;
         ci.cancel();
         if (entity.isInvisible()) return;
@@ -43,9 +41,8 @@ public abstract class LivingEntityRendererMixin {
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
         ResourceLocation texture = self.getTextureLocation(entity);
-        VertexConsumer vc = buffers.getBuffer(RenderType.entityCutout(texture));
         int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0f);
-        PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, vc, light, overlay);
+        PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, buffers, texture, light, overlay);
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);
         dev.ragdoll.forge.client.BodyBlood.draw(pose,entity,partialTick,poseStack,buffers,light);
         PoseRenderer.drawArrows(pose, entity, partialTick, poseStack, buffers, light);

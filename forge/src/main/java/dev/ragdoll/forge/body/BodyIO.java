@@ -1,13 +1,18 @@
 package dev.ragdoll.forge.body;
 
 import dev.ragdoll.forge.net.Net;
+import dev.ragdoll.nm.BlockMesh;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.physics.BipedSize;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
@@ -29,6 +34,7 @@ public final class BodyIO {
 
     /** Refresh every tick while falling fast, including after a living body becomes a corpse. */
     public static void refreshTerrain(Level level, NmBody body, boolean refreshMesh) {
+        if (!refreshMesh && body.corpseSleeping()) return;
         double[] motion = body.motionMc();
         boolean falling = body.needsFallTerrain(motion[1]);
         if (!refreshMesh && !falling) return;
@@ -50,9 +56,32 @@ public final class BodyIO {
     private static List<double[]> collectTerrain(Level level, AABB query) {
         List<double[]> out = new ArrayList<>();
         for (VoxelShape shape : level.getBlockCollisions(null, query)) {
-            for (AABB b : shape.toAabbs()) out.add(new double[]{b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ});
+            for (AABB b : shape.toAabbs()) {
+                var state = level.getBlockState(BlockPos.containing((b.minX + b.maxX) / 2, b.minY + 0.001, (b.minZ + b.maxZ) / 2));
+                int surface = state.is(BlockTags.ICE) ? BlockMesh.ICE : state.is(Blocks.SLIME_BLOCK) ? BlockMesh.SLIME : 0;
+                out.add(BlockMesh.surfaceBox(b.minX, b.minY, b.minZ, b.maxX, b.maxY, b.maxZ, surface));
+            }
         }
         return out;
+    }
+
+    /** Sample the water column under the pelvis. A bounded search suffices while the body is still deeply submerged. */
+    public static double waterSurface(Level level, double[] hips) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos().set(hips[0], hips[1], hips[2]);
+        var fluid = level.getFluidState(pos);
+        if (!fluid.is(FluidTags.WATER)) {
+            pos.move(0, -1, 0);
+            fluid = level.getFluidState(pos);
+            if (!fluid.is(FluidTags.WATER) || hips[1] - (pos.getY() + fluid.getHeight(level, pos)) > 0.75) return Double.NaN;
+        }
+        double surface = pos.getY() + fluid.getHeight(level, pos);
+        for (int blocks = 0; blocks < 12; blocks++) {
+            pos.move(0, 1, 0);
+            fluid = level.getFluidState(pos);
+            if (!fluid.is(FluidTags.WATER)) break;
+            surface = pos.getY() + fluid.getHeight(level, pos);
+        }
+        return surface;
     }
 
     /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */

@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.EnumMap;
 import java.util.Properties;
 
 /**
@@ -25,7 +26,7 @@ public final class NmSystem {
     public final Pointer build;
     public final float scale;
     private final FittedBody adult;
-    private FittedBody baby;
+    private final EnumMap<BipedSize, FittedBody> resized = new EnumMap<>(BipedSize.class);
     public final int[] map;
     public final int[] parents = McRig.PARENT.clone();
     public final Path dir;
@@ -114,6 +115,8 @@ public final class NmSystem {
         lib.nm_set_step_limit(0);
         // Minecraft decides whether a head hit kills the host. Dummies have no vanilla health.
         lib.nm_set_headshot_kills(0);
+        check(lib.nm_set_surface(BlockMesh.ICE, 0.05f, 0.08f), "register ice surface");
+        check(lib.nm_set_surface(BlockMesh.SLIME, 0.65f, 0.85f), "register slime surface");
         lib.nm_tune_file(utf8(configDir.resolve("tune.txt").toAbsolutePath().toString()));
         baseBuild = lib.nm_build_load(utf8(nmDir.resolve("build.txt").toAbsolutePath().toString()));
         if (baseBuild == null) throw new IllegalStateException("nm_build_load: " + lastError());
@@ -153,25 +156,26 @@ public final class NmSystem {
 
     synchronized FittedBody body(BipedSize size) {
         if (size == BipedSize.ADULT) return adult;
-        if (baby == null) {
-            float[] joints = new float[21 * 3];
-            float[] rest = McRig.bindPositions();
-            for (int i = 0; i < rest.length; i++) rest[i] *= (float) size.body;
-            check(lib.nm_rig_joints(McRig.BONES, parents, rest, map.clone(), joints), "map baby zombie joints");
-            Pointer fitted = lib.nm_build_fit_sized(baseBuild, joints, 2 /* NM_SIZE_AUTO */);
-            if (fitted == null) throw new IllegalStateException("fit baby zombie body: " + lastError());
-            try {
-                float fittedScale = lib.nm_build_get_scale(fitted);
-                float headRatio = (float) (size.part(Skeleton.HEAD) / size.body);
-                check(lib.nm_build_set_head(fitted, 0.06f * fittedScale * headRatio, 1.9f * headRatio), "fit baby head");
-                check(lib.nm_build_tune(fitted, 64), "tune baby balance");
-                baby = fittedBody(fitted, fittedScale, size);
-            } catch (RuntimeException e) {
-                lib.nm_build_destroy(fitted);
-                throw e;
-            }
+        return resized.computeIfAbsent(size, this::fitBodySize);
+    }
+
+    private FittedBody fitBodySize(BipedSize size) {
+        float[] joints = new float[21 * 3];
+        float[] rest = McRig.bindPositions();
+        for (int i = 0; i < rest.length; i++) rest[i] *= (float) size.body;
+        check(lib.nm_rig_joints(McRig.BONES, parents, rest, map.clone(), joints), "map " + size + " joints");
+        Pointer fitted = lib.nm_build_fit_sized(baseBuild, joints, 2 /* NM_SIZE_AUTO */);
+        if (fitted == null) throw new IllegalStateException("fit " + size + " body: " + lastError());
+        try {
+            float fittedScale = lib.nm_build_get_scale(fitted);
+            float headRatio = (float) (size.part(Skeleton.HEAD) / size.body);
+            check(lib.nm_build_set_head(fitted, 0.06f * fittedScale * headRatio, 1.9f * headRatio), "fit " + size + " head");
+            check(lib.nm_build_tune(fitted, 64), "tune " + size + " balance");
+            return fittedBody(fitted, fittedScale, size);
+        } catch (RuntimeException e) {
+            lib.nm_build_destroy(fitted);
+            throw e;
         }
-        return baby;
     }
 
     private FittedBody fittedBody(Pointer build, float scale, BipedSize size) {

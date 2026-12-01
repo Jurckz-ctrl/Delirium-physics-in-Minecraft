@@ -29,6 +29,7 @@ public interface NmLib extends Library {
     int nm_world_set_mesh(Pointer w, int id, float[] positions, int vertices, int[] triangles, int count, byte[] materials);
     int nm_world_raycast(Pointer w, float[] from, float[] direction, float length, float[] distance, float[] normal);
     /** Moving boxes: 13 floats each (centre, quaternion x y z w, half size, velocity), set before each step. */
+    int nm_set_surface(int material, float friction, float elasticity);
     int nm_world_set_boxes(Pointer w, float[] boxes, int count);
     int nm_world_set_box_kinds(Pointer w, int[] kinds, int count);
     void nm_set_step_limit(int on);
@@ -52,6 +53,10 @@ public interface NmLib extends Library {
     int nm_agent_get_part_transforms(Pointer a, float[] out, int parts);
     int nm_agent_set_part_state(Pointer a, int i, float[] pos, float[] rot, float[] vel, float[] angvel);
     int nm_agent_set_part_states(Pointer a, float[] states, int parts);
+    int nm_agent_get_part_contact(Pointer a, int part);
+    int nm_agent_is_resting(Pointer a, Pointer w);
+    int nm_agent_set_water(Pointer a, Pointer w, float level);
+    int nm_agent_in_water(Pointer a);
     int nm_agent_get_com(Pointer a, float[] pos, float[] vel);
     int nm_agent_get_part_velocity(Pointer a, int part, float[] vel, float[] angvel);
     int nm_agent_apply_impulse(Pointer a, int i, float[] at, float[] impulse);

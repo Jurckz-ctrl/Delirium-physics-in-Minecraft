@@ -60,7 +60,11 @@ final class PixelBlood {
     record Point(int u, int v) {}
 
     @FunctionalInterface
-    interface Height { double worldY(int u, int v); }
+    interface Height {
+        double worldY(int u, int v);
+
+        default boolean connects(Point from, Point to) { return true; }
+    }
 
     static int flowLength(long seed) {
         int bucket = Math.floorMod((int) (seed ^ (seed >>> 32)), 100);
@@ -114,8 +118,9 @@ final class PixelBlood {
             Point next = null;
             for (int[] offset : NEIGHBORS) {
                 Point point = new Point(from.u + offset[0], from.v + offset[1]);
+                if (trail.contains(point) || !height.connects(from, point)) continue;
                 double y = height.worldY(point.u, point.v);
-                if (y >= lowest || trail.contains(point)) continue;
+                if (y >= lowest) continue;
                 boolean painted = false;
                 for (Cell cell : spread) {
                     if (cell.u(seed) == point.u && cell.v(seed) == point.v) {

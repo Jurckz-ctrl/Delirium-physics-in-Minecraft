@@ -4,6 +4,7 @@ import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BodyManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.IllagerModel;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.EntityType;
@@ -49,7 +50,7 @@ public final class ClientSetup {
         public static void addLayers(EntityRenderersEvent.AddLayers event) {
             for (EntityType<?> type : BodyManager.HOST_TYPES) {
                 EntityRenderer<?> renderer = event.getRenderer((EntityType) type);
-                if (renderer instanceof LivingEntityRenderer<?, ?> living && living.getModel() instanceof HumanoidModel<?>) {
+                if (renderer instanceof LivingEntityRenderer<?, ?> living && (living.getModel() instanceof HumanoidModel<?> || living.getModel() instanceof IllagerModel<?>)) {
                     ((LivingEntityRenderer) living).addLayer(new StuckArrowsLayer((LivingEntityRenderer) living));
                 }
             }

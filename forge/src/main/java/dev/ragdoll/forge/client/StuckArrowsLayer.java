@@ -2,7 +2,7 @@ package dev.ragdoll.forge.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.physics.Skeleton;
-import net.minecraft.client.model.HumanoidModel;
+import net.minecraft.client.model.EntityModel;
 import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.RenderLayerParent;
@@ -12,7 +12,7 @@ import net.minecraft.world.entity.LivingEntity;
 import java.util.List;
 
 /** Our real-hit-point arrows on a mob drawn by its vanilla animation (not ragdolled). */
-public class StuckArrowsLayer<T extends LivingEntity, M extends HumanoidModel<T>> extends RenderLayer<T, M> {
+public class StuckArrowsLayer<T extends LivingEntity, M extends EntityModel<T>> extends RenderLayer<T, M> {
     public StuckArrowsLayer(RenderLayerParent<T, M> parent) {
         super(parent);
     }

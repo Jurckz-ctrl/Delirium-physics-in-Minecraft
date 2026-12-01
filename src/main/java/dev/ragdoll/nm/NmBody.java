@@ -112,6 +112,9 @@ public final class NmBody {
 
     /** A fresh agent + rig in this world, taken over from bone frames `now` (moving from `before`). */
     private void createAgent(double[][] now, double[][] before) {
+        waterLevel = Double.NaN; // a replacement agent has no buoyancy state yet
+        buoyancyMessage = null;
+        waterTaskRunning = false;
         agent = L.nm_agent_create(fitted.build(), new float[]{0, 0, 0}, 0, (float) Math.random());
         if (agent == null) throw new IllegalStateException("nm_agent_create: " + nm.lastError());
         // parts exactly on the fitted build's pose (= our bind pose) before making the rig
@@ -217,10 +220,11 @@ public final class NmBody {
 
     /** Test hook: a flat NM floor at a Minecraft height. */
     public void addFloor(double yMc) {
+        if (corpseSleeping) wakeCorpse();
         L.nm_world_add_floor(world, 0, 0, (float) (yMc - origin[1]), 50);
     }
 
-    private int lastTerrainHash;
+    private long lastTerrainHash;
     private StairGait stairGait;
     // The fitted Minecraft biped clears a thin rise and can lower its feet much farther than it can lift them.
     public static final double BALANCE_STEP_UP = 1.0 / 16, BALANCE_STEP_DOWN = 0.5;
@@ -262,6 +266,15 @@ public final class NmBody {
         nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "guide stair foot placement");
     }
 
+    boolean footPlanted(int leg, V3 landing) {
+        int bone = leg == 0 ? McRig.L_FOOT : McRig.R_FOOT;
+        int part = nm.map[bone];
+        if (part < 0 || (nm.check(L.nm_agent_get_part_contact(agent, part), "foot contact") & 0x40) == 0) return false;
+        double[] foot = boneMc(bone);
+        return Math.hypot(foot[0] - landing.x, foot[2] - landing.z) <= 0.12 * size.body
+                && Math.abs(foot[1] - landing.y) <= 0.12 * size.body;
+    }
+
     public boolean clearingStepObstacle() {
         return stairGait != null && stairGait.clearingObstacle();
     }
@@ -295,16 +308,19 @@ public final class NmBody {
     private List<double[]> fallSurfaces = List.of();
 
     /**
-     * Solid block boxes {minX,minY,minZ,maxX,maxY,maxZ} (MC world) as the NM level: an outward
+     * Solid block boxes in Minecraft coordinates, optionally tagged with a surface row, as an outward
      * wound triangle mesh (walls made of boxes don't let the balancer stand). Rebuilt only when the
      * blocks around changed, so a lying body's floor never jumps under it.
      */
     public void setTerrain(List<double[]> boxes) {
         if (boxes == null) return;
-        int hash = 1;
-        for (double[] b : boxes) for (double v : b) hash = hash * 31 + Double.hashCode(v);
+        long hash = 0xcbf29ce484222325L;
+        for (double[] b : boxes) {
+            hash = (hash ^ b.length) * 0x100000001b3L;
+            for (double v : b) hash = (hash ^ Double.doubleToLongBits(v)) * 0x100000001b3L;
+        }
         if (hash == lastTerrainHash) return;
-        lastTerrainHash = hash;
+        if (corpseSleeping) wakeCorpse();
         BlockMesh.Mesh mesh = BlockMesh.build(boxes);
         float[] pos = new float[mesh.verts.size() * 3];
         for (int i = 0; i < mesh.verts.size(); i++) {
@@ -313,7 +329,8 @@ public final class NmBody {
         }
         int[] tri = new int[mesh.tris.size() * 3];
         for (int i = 0; i < mesh.tris.size(); i++) System.arraycopy(mesh.tris.get(i), 0, tri, i * 3, 3);
-        nm.check(L.nm_world_set_mesh(world, 0, pos, mesh.verts.size(), tri, mesh.tris.size(), null), "terrain mesh");
+        nm.check(L.nm_world_set_mesh(world, 0, pos, mesh.verts.size(), tri, mesh.tris.size(), mesh.materialRows()), "terrain mesh");
+        lastTerrainHash = hash;
     }
 
     public boolean needsFallTerrain(double verticalSpeed) {
@@ -393,6 +410,62 @@ public final class NmBody {
         nm.check(L.nm_world_set_box_kinds(world, kinds, kinds.length), "moving box kinds");
     }
 
+    private double waterLevel = Double.NaN;
+    private String buoyancyMessage;
+    private boolean waterNeedsRefresh, waterTaskRunning;
+    private boolean corpseSleeping;
+    private int corpseAwakeUntil;
+
+    /** Water surface in Minecraft Y, or NaN when the current column is dry. */
+    public void setWaterLevel(double level) {
+        if (Double.compare(level, waterLevel) == 0) return;
+        if (corpseSleeping) wakeCorpse();
+        float surface = (float) (level - origin[1]);
+        nm.check(L.nm_agent_set_water(agent, world, surface), "water level");
+        waterLevel = level;
+        buoyancyMessage = Double.isFinite(level)
+                ? "buoyancy start=true surfacePoint=1,0," + surface / fitted.scale() + " righting=false"
+                : null;
+        waterNeedsRefresh = true;
+        if (buoyancyMessage == null) waterTaskRunning = false;
+    }
+
+    public boolean floating() {
+        return Double.isFinite(waterLevel) && L.nm_agent_in_water(agent) == 1;
+    }
+
+    public void refreshWaterAfterReaction() { waterNeedsRefresh = true; }
+
+    private void maintainBuoyancy() {
+        if (buoyancyMessage == null) return;
+        boolean running = taskRunning();
+        // The SDK's wet flag survives stopAllBehaviours even though its buoyancy force does not.
+        // Reassert the force across a reaction and its final step without restarting face-up righting.
+        if ((waterNeedsRefresh || running || waterTaskRunning) && floating()) {
+            nm.check(L.nm_msg_send_text(agent, world, buoyancyMessage), "restore water buoyancy");
+        }
+        waterNeedsRefresh = false;
+        waterTaskRunning = running;
+    }
+
+    public boolean corpseSleeping() { return corpseSleeping; }
+
+    private void wakeCorpse() {
+        if (phase != Phase.DEAD) return;
+        corpseSleeping = false;
+        // Native resting flags can still describe the previous frame while an impulse is queued.
+        corpseAwakeUntil = ticks + 10;
+    }
+
+    /** Corpses stay as collision bodies while asleep. The Forge host keeps checking their surroundings. */
+    public boolean sleepCorpse(boolean moverNearby) {
+        if (phase != Phase.DEAD || severedMask != 0 || Double.isFinite(waterLevel)) return false;
+        if (moverNearby) wakeCorpse();
+        if (ticks < corpseAwakeUntil || !fallSurfaces.isEmpty()) return false;
+        if (!corpseSleeping) corpseSleeping = L.nm_agent_is_resting(agent, world) == 1;
+        return corpseSleeping;
+    }
+
     // ------------------------------------------------------------------ stepping
 
     public void tick() {
@@ -434,6 +507,7 @@ public final class NmBody {
         }
         steerFacing();
         double[] before = phase != Phase.GETUP && !fallSurfaces.isEmpty() ? hipsMc() : null;
+        maintainBuoyancy();
         nm.check(L.nm_agent_step(agent, world, DT), "physics step");
         readPose();
         if (before != null) preventFloorCrossing(before, hipsMc());
@@ -635,6 +709,8 @@ public final class NmBody {
 
     /** Keep the impulse's local limb motion when giving the body the host's outgoing velocity. */
     public void launch(double[] motion) {
+        wakeCorpse();
+        refreshWaterAfterReaction();
         if (phase != Phase.DEAD) {
             L.nm_agent_task_stop(agent);
             L.nm_msg_send_text(agent, world, "stopAllBehaviours");
@@ -763,6 +839,7 @@ public final class NmBody {
     double inverseContactMass() { return fitted.inverseBodyMass(); }
 
     void applyBodyContact(int part, V3 point, V3 impulse, boolean impact, double closingSpeed) {
+        wakeCorpse();
         if (detachedNative(part)) {
             nm.check(L.nm_agent_apply_impulse(agent,part,f(toNm(new double[]{point.x,point.y,point.z})),
                 new float[]{(float)impulse.x,(float)-impulse.z,(float)impulse.y}),"detached contact impulse");
@@ -1281,6 +1358,8 @@ public final class NmBody {
 
     /** A punch / kick / melee weapon blow on the part the attacker's look ray hits (GTA IV's melee reaction). */
     public int melee(double[] eyeMc, double[] lookMc, double impulseNs) {
+        wakeCorpse();
+        refreshWaterAfterReaction();
         double[] at = new double[3];
         int part = aim(eyeMc, lookMc, at);
         double[] imp = M.mul(M.norm(lookMc), imp(impulseNs));
@@ -1297,6 +1376,8 @@ public final class NmBody {
 
     /** React at the already validated contact. On a corpse, apply the impulse directly to the struck part. */
     public void meleeAtRenderPart(int renderPart, double[] at, double[] from, double[] direction, double impulseNs) {
+        wakeCorpse();
+        refreshWaterAfterReaction();
         lastHit = at.clone();
         float[] point = f(toNm(at));
         float[] impulse = f(dirToNm(M.mul(M.norm(direction), imp(impulseNs))));
@@ -1353,6 +1434,7 @@ public final class NmBody {
     }
 
     private void shotReaction(int part, double[] at, double[] direction, double health, boolean livingHost) {
+        wakeCorpse();
         this.health = health;
         if (phase == Phase.DEAD) return;
         // Delirium's shot task uses 50 as the dying threshold. A standing living host should attempt to balance.
@@ -1392,6 +1474,7 @@ public final class NmBody {
      */
     public int gunShot(double[] fromMc, double[] dirMc, double health, double pushNs, String set, double force,
                        boolean livingHost) {
+        wakeCorpse();
         double[] at = new double[3];
         int part = aim(fromMc, dirMc, at);
         double[] dir = M.norm(dirMc);
@@ -1476,6 +1559,7 @@ public final class NmBody {
 
     /** A shove (or a body bump) at a point, then the game's balance task so it staggers on its own. */
     public void shove(double[] atMc, double[] impulseMc, double[] lookAtMc) {
+        wakeCorpse();
         double[] at = atMc != null ? atMc : chestMc();
         L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(imp(impulseMc))));
         if (phase != Phase.DEAD) {
@@ -1488,6 +1572,7 @@ public final class NmBody {
      * at a point only flings the limb it strikes off a limp body; the rest stays where it falls.
      */
     public void kick(double[] velocityMc) {
+        wakeCorpse();
         nm.check(addAttachedVelocity( f(dirToNm(velocityMc))), "kick the body");
     }
 
@@ -1498,6 +1583,8 @@ public final class NmBody {
     }
 
     public void explosion(double[] atMc, double radius, double speed) {
+        wakeCorpse();
+        refreshWaterAfterReaction();
         L.nm_agent_task_explosion(agent, world, f(toNm(atMc)), (float) radius, (float) speed);
         // The SDK has already queued the blast impulses. The remaining task animates a living victim's reaction.
         if (phase == Phase.DEAD) L.nm_agent_task_stop(agent);
@@ -1509,6 +1596,7 @@ public final class NmBody {
 
     /** Killed: limp, never gets up (the guide's kill recipe). */
     public void die() {
+        refreshWaterAfterReaction();
         stopCrawling();
         releaseIdleArms();
         finishStepSupport();
@@ -1887,6 +1975,7 @@ public final class NmBody {
    private boolean severLimb(int upper, Runnable beforeSever) {
       if(upper!=0 && upper!=2 && upper!=4 && upper!=6 && upper!=8) return false;
       if((severedMask&(1<<upper))!=0) return false;
+      wakeCorpse();
       finishStepSupport();cancelNavigationLanding();stopWalking();
       double[] state=renderState();
       float[] nativePose=new float[fitted.contactShapes().length*7];

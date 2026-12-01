@@ -3,7 +3,6 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.forge.entity.RagdollEntity;
 import net.minecraft.client.renderer.MultiBufferSource;
-import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.EntityRendererProvider;
@@ -25,8 +24,7 @@ public class RagdollRenderer extends EntityRenderer<RagdollEntity> {
                        MultiBufferSource buffers, int light) {
         if (!entity.hasState()) return;
         boolean slim = entity.skeletonSkin();
-        PoseRenderer.draw(entity, entity, tickDelta, slim, poseStack,
-                buffers.getBuffer(RenderType.entityCutout(getTextureLocation(entity))), light, OverlayTexture.NO_OVERLAY);
+        PoseRenderer.draw(entity, entity, tickDelta, slim, poseStack, buffers, getTextureLocation(entity), light, OverlayTexture.NO_OVERLAY);
         EquipmentRenderer.draw(entity, entity, tickDelta, poseStack, buffers, light);
         BodyBlood.draw(entity,entity,tickDelta,poseStack,buffers,light);
         PoseRenderer.drawArrows(entity, entity, tickDelta, poseStack, buffers, light);

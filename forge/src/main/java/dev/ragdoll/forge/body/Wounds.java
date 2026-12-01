@@ -4,15 +4,10 @@ import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.M;
-import net.minecraft.core.particles.BlockParticleOption;
-import net.minecraft.core.particles.DustParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
-import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -178,17 +173,14 @@ public final class Wounds {
 
     // ------------------------------------------------------------------ blood
 
-    private static final DustParticleOptions MIST = new DustParticleOptions(new Vector3f(0.45f, 0.02f, 0.02f), 1.0f);
-
     /**
      * Blood from a hit at `at`, sprayed back out of the wound against the blow `dirMc`
      * (strength: 1 an arrow, about 0.4 a punch).
      */
-   public static void bleed(ServerLevel level, double[] at, double[] dirMc, double strength) {
-      if (at != null) {
-         double[] back = M.mul(M.norm(dirMc), -1.0);
-         int n = (int)Math.round(10.0 * strength) + 2;
-           Net.blood(level,at,new double[]{back[0]*.14,back[1]*.14+.04,back[2]*.14},n);
-      }
-   }
+    public static void bleed(ServerLevel level, double[] at, double[] dirMc, double strength) {
+        if (at == null || !Double.isFinite(at[0] + at[1] + at[2])) return;
+        double[] back = M.mul(M.norm(dirMc), -1.0);
+        int droplets = (int) Math.round(10 * strength) + 2;
+        Net.blood(level, at, new double[]{back[0] * .14, back[1] * .14 + .04, back[2] * .14}, droplets);
+    }
 }

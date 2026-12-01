@@ -2,7 +2,6 @@ package dev.ragdoll.forge.body;
 
 import dev.ragdoll.forge.mixin.EntityStepAccessor;
 import dev.ragdoll.nm.NmBody;
-import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.V3;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
@@ -117,7 +116,7 @@ final class HostEnvironment {
         Vec3 probe = toward.scale(Math.min(0.8, distance + 0.10) / distance);
         Vec3 moved = ((EntityStepAccessor) mob).activeragdoll$resolveStep(probe.add(0, -0.02, 0));
         double maxStep = lowStepHeight(mob);
-        double bodyScale = (mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT).body;
+        double bodyScale = HostTypes.size(mob).body;
         Vec3 feet = mob.position().add(moved);
         if (moved.y > 0.02) {
             return moved.y <= maxStep && moved.horizontalDistanceSqr() > 0.0004 && canStandAt(level, mob, feet)
@@ -186,7 +185,7 @@ final class HostEnvironment {
     }
 
     static Vec3 standingSpot(ServerLevel level, Mob mob, Vec3 hips) {
-        double scale = (mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT).body;
+        double scale = HostTypes.size(mob).body;
         AABB area = new AABB(hips.add(-0.45, -0.95 * scale, -0.45), hips.add(0.45, 0.22 * scale, 0.45));
         Vec3 nearest = null;
         double nearestDistance = Double.POSITIVE_INFINITY;

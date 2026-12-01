@@ -38,7 +38,7 @@ public final class BloodSplashes {
                 double limit=block.getType()==HitResult.Type.MISS?v.length():block.getLocation().distanceTo(p);
                 Entity closest=null;Wounds.Entry wound=null;
                 for(var candidate:poses.entrySet()) {
-                    var hit=Wounds.entry(candidate.getValue(),new double[]{p.x,p.y,p.z},new double[]{v.x,v.y,v.z},limit,size(candidate.getKey()));
+                    var hit=Wounds.entry(candidate.getValue(),new double[]{p.x,p.y,p.z},new double[]{v.x,v.y,v.z},limit,HostTypes.size(candidate.getKey()));
                     if(hit!=null) {closest=candidate.getKey();wound=hit;limit=new Vec3(hit.world()[0],hit.world()[1],hit.world()[2]).distanceTo(p);}
                 }
                 if(closest!=null) {
@@ -52,10 +52,5 @@ public final class BloodSplashes {
                 p=end;
             }
         }
-    }
-    private static dev.ragdoll.physics.BipedSize size(Entity entity) {
-        return entity instanceof dev.ragdoll.forge.entity.RagdollEntity corpse ? corpse.size()
-            : entity instanceof net.minecraft.world.entity.LivingEntity living && living.isBaby()
-            ? dev.ragdoll.physics.BipedSize.BABY : dev.ragdoll.physics.BipedSize.ADULT;
     }
 }

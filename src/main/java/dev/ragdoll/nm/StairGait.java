@@ -18,6 +18,7 @@ final class StairGait {
     private V3 swingFrom, swingTo;
     private int leg;
     private int age;
+    private int landingTicks;
     private double progress;
     private double swingClearance = Double.NEGATIVE_INFINITY;
 
@@ -54,7 +55,9 @@ final class StairGait {
                 }
             }
             ankles[leg] = new V3(foot.x, height, foot.z);
-            if (progress >= 1) {
+            // Contact belongs to the preceding native step. Hold the target briefly,
+            // then fall back to the terrain probe if a keyed foot reports no contact.
+            if (progress >= 1 && (body.footPlanted(leg, ankles[leg]) || ++landingTicks >= 2)) {
                 swingTo = null;
                 leg = 1 - leg;
             }
@@ -102,6 +105,7 @@ final class StairGait {
                 }
             }
             progress = 0;
+            landingTicks = 0;
             return;
         }
     }
