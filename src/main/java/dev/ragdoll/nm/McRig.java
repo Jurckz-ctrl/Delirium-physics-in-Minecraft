@@ -147,6 +147,39 @@ public final class McRig {
         return target;
     }
 
+    /** Distance-driven gait used by animated rendering and server hit geometry. */
+    public static double[][] walkingPose(double[] hips, double yaw, double phase, double speed) {
+        double[][] local = new double[BONES][];
+        for (int b = 0; b < BONES; b++) local[b] = M.qId();
+        local[HIPS] = qz(nmYaw(yaw));
+        double amount = M.clamp(speed, 0, 1), stride = Math.cos(phase);
+        local[R_UPLEG] = qx(stride * .65 * amount);
+        local[L_UPLEG] = qx(-stride * .65 * amount);
+        local[R_LEG] = qx(-Math.max(0, -Math.sin(phase)) * .65 * amount);
+        local[L_LEG] = qx(-Math.max(0, Math.sin(phase)) * .65 * amount);
+        local[R_ARM] = qx(-stride * .42 * amount);
+        local[L_ARM] = qx(stride * .42 * amount);
+        local[R_FORE] = local[L_FORE] = qx(-.10 * amount);
+        return fk(local, hips);
+    }
+
+    /** Targets each hand separately, keeping a bend at the elbows. */
+    static double[][] reachingArms(double[][] pose, double[] aim) {
+        double[][] target = pose.clone();
+        double[] chest = rotation(pose[SPINE2]);
+        double[] forward = M.rot(chest, new double[]{0, -1, 0});
+        double[] direction = M.norm(aim);
+        double facing = M.dot(direction, forward);
+        if (facing < .4) direction = M.norm(M.add(direction, M.mul(forward, .4 - facing)));
+        double reach = M.len(M.sub(BIND[L_HAND], BIND[L_ARM])) * .82;
+        for (int shoulder : new int[]{L_ARM, R_ARM}) {
+            double[] socket = position(pose[shoulder]);
+            double[] side = M.rot(chest, new double[]{shoulder == L_ARM ? 1 : -1, 0, -.5});
+            aimArm(target, shoulder, M.add(socket, M.mul(direction, reach)), chest, side);
+        }
+        return target;
+    }
+
     /**
      * Half the gap (bind units) between the two hand targets. Below zero: the targets cross a little, since the
      * shoulders' limits and the arms' tone stop the physical hands short of them (they then end about touching).

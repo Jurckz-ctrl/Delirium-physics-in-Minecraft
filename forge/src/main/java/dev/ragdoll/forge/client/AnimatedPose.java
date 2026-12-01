@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.body.AnimationFrames;
 import dev.ragdoll.forge.body.HostTypes;
 
 import dev.ragdoll.nm.McRig;
@@ -25,7 +26,9 @@ public final class AnimatedPose {
     public static PoseSource base(LivingEntity entity, float delta) {
         double[] origin={Math.floor(entity.getX()),Math.floor(entity.getY()),Math.floor(entity.getZ())};
         var size=HostTypes.size(entity);
-        double[] state=McRig.renderState(dev.ragdoll.forge.body.AnimationFrames.sample(entity,origin,delta),origin,size);
+        AnimationFrames.Gait gait = ClientBodies.gait(entity.getId());
+        if (gait == null) gait = AnimationFrames.gait(entity);
+        double[] state=McRig.renderState(AnimationFrames.sample(entity,origin,delta,gait),origin,size);
         return source(state,size);
     }
 
@@ -47,7 +50,8 @@ public final class AnimatedPose {
         if(s==null) {s=new Transition();s.physical=physical;s.start=now-10;STATES.put(entity,s);}
         if(s.physical!=physical) {s.from=s.last;s.start=now;s.physical=physical;}
         double[] values=new double[70],p=new double[3];Quaternionf q=new Quaternionf();
-        float blend=Mth.clamp((now-s.start)/(physical?3:6),0,1);
+        // Show the physical shape as soon as it takes over. Keep this frame for the return to animation.
+        float blend=physical?1:Mth.clamp((now-s.start)/6,0,1);
         blend=blend*blend*(3-2*blend);
         for(int part=0;part<10;part++) {
             target.lerpPart(part,delta,p,q);int o=part*7;

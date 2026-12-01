@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.body.AnimationFrames;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
@@ -23,7 +24,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "5";
+    private static final String VERSION = "6";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -42,6 +43,8 @@ public final class Net {
         CHANNEL.registerMessage(id++, Marks.class, Marks::write, Marks::read, Marks::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Blood.class, Blood::write, Blood::read, Blood::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Shot.class, Shot::write, Shot::read, Shot::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, AnimationGait.class, AnimationGait::write, AnimationGait::read,
+                AnimationGait::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
     }
 
     public static void toTracking(Entity e, Object msg) {
@@ -50,6 +53,30 @@ public final class Net {
 
     public static void toPlayer(ServerPlayer p, Object msg) {
         CHANNEL.send(PacketDistributor.PLAYER.with(() -> p), msg);
+    }
+
+    /** Remote entities do not accumulate the authoritative walkDist while interpolating network positions. */
+    public record AnimationGait(int id, AnimationFrames.Gait gait) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeFloat(gait.previousPhase());
+            buf.writeFloat(gait.phase());
+            buf.writeFloat(gait.amount());
+            buf.writeFloat(gait.previousYaw());
+            buf.writeFloat(gait.yaw());
+        }
+
+        static AnimationGait read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            return new AnimationGait(id, new AnimationFrames.Gait(buf.readFloat(), buf.readFloat(), buf.readFloat(),
+                    buf.readFloat(), buf.readFloat()));
+        }
+
+        static void handle(AnimationGait msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.gait(msg.id, msg.gait)));
+            ctx.get().setPacketHandled(true);
+        }
     }
 
     /** Render state: 7 numbers per drawn box (position as doubles, rotation as floats). */

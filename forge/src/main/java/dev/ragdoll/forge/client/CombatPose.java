@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.CombatMotion;
 import dev.ragdoll.forge.body.CombatMotion.Action;
 import dev.ragdoll.physics.BipedSize;
@@ -27,7 +28,7 @@ public final class CombatPose implements PoseSource {
     private final Quaternionf[] rotations = new Quaternionf[4];
 
     public static PoseSource apply(PoseSource physics, ClientBodies.Pose tracked, LivingEntity entity, float tickDelta) {
-        if (!(entity instanceof Mob mob) || ClientBodies.severed(entity.getId()) != 0
+        if (!(entity instanceof Mob mob) || BodyManager.unarmedZombie(entity) || ClientBodies.severed(entity.getId()) != 0
                 || (tracked == null ? !dev.ragdoll.forge.body.BodyManager.animatedLocomotion() : !tracked.combatAllowed)
                 || !entity.isAlive() || entity.hurtTime > 0) {
             return physics;

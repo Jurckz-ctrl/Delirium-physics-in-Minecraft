@@ -8,6 +8,10 @@
   "activeragdoll.options.open_world": "Open a singleplayer world to change this setting.",
   "activeragdoll.options.animated_locomotion": "Experimental animated locomotion",
   "activeragdoll.options.animated_locomotion_hint": "Uses animation during ordinary movement and switches to physics for impacts, falls and vehicle interactions.",
+  "activeragdoll.options.turn_style": "Turn style",
+  "activeragdoll.options.turn_physical": "Physical",
+  "activeragdoll.options.turn_coordinated": "Coordinated rotation",
+  "activeragdoll.options.turn_style_hint": "Physical turns through balance and steps. Coordinated rotation turns the pose together.",
   "activeragdoll.options.dismemberment": "Dismemberment",
   "activeragdoll.options.cuts_off": "Off",
   "activeragdoll.options.cuts_explosions": "Explosions only",
@@ -18,5 +22,8 @@
   "activeragdoll.options.body_blood": "Body blood",
   "activeragdoll.options.armor_blood": "Armor blood",
   "activeragdoll.options.wounds": "Wound textures",
+  "activeragdoll.options.blood_style": "Blood style",
+  "activeragdoll.options.blood_style_detailed": "Detailed",
+  "activeragdoll.options.blood_style_pixel": "Vanilla pixels",
   "entity.activeragdoll.ragdoll": "Ragdoll"
 }

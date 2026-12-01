@@ -7,7 +7,6 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.entity.monster.piglin.AbstractPiglin;
 import net.minecraft.world.entity.monster.piglin.PiglinArmPose;
 import net.minecraft.world.item.AxeItem;
@@ -33,7 +32,7 @@ public final class AnimationCombat {
     public static void remove(LivingEntity entity) { SHOTS.remove(entity); }
 
     static void apply(double[][] pose, LivingEntity entity, float delta, double bodyYaw) {
-        if (!(entity instanceof Mob mob)) return;
+        if (!(entity instanceof Mob mob) || BodyManager.unarmedZombie(entity)) return;
         InteractionHand hand = InteractionHand.MAIN_HAND;
         if (mob.isUsingItem()) {
             hand = mob.getUsedItemHand();
@@ -44,19 +43,18 @@ public final class AnimationCombat {
         }
         ItemStack weapon = mob.isUsingItem() ? mob.getUseItem() : mob.getItemInHand(hand);
         boolean left = (mob.getMainArm() == HumanoidArm.LEFT) != (hand == InteractionHand.OFF_HAND);
-        boolean unarmedZombie = mob instanceof Zombie && mob.getMainHandItem().isEmpty() && mob.getOffhandItem().isEmpty();
         CombatMotion.Action idle=null,action=null;
         if (entity instanceof AbstractPiglin piglin && piglin.getArmPose() == PiglinArmPose.ADMIRING_ITEM) {
             idle = CombatMotion.Action.ADMIRE;
         }
         else if(ranged(weapon))idle=CombatMotion.Action.RANGED_CARRY;
-        else if(mob.isAggressive())idle=unarmedZombie?CombatMotion.Action.ZOMBIE_READY:CombatMotion.Action.READY;
+        else if(mob.isAggressive())idle=CombatMotion.Action.READY;
         else if(!weapon.isEmpty())idle=CombatMotion.Action.CARRY;
         float progress=0,weight=1;
         float swing=entity.getAttackAnim(delta);
         if (!ranged(weapon) && swing > 0 && (weapon.isEmpty()
                 || weapon.getItem() instanceof AxeItem || weapon.getItem() instanceof SwordItem)) {
-            action=unarmedZombie?CombatMotion.Action.ZOMBIE_UNARMED:weapon.isEmpty()?CombatMotion.Action.UNARMED:
+            action=weapon.isEmpty()?CombatMotion.Action.UNARMED:
                 weapon.getItem() instanceof AxeItem?CombatMotion.Action.AXE:CombatMotion.Action.SWORD;
             progress=swing;
         } else if(entity.isUsingItem() && ranged(weapon)) {

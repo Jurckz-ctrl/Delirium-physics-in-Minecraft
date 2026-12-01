@@ -36,7 +36,7 @@ minecraft {
             property 'forge.logging.console.level', 'info'
             property 'mixin.env.remapRefMap', 'true'
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-            property 'forge.enabledGameTestNamespaces', 'activeragdoll'
+            property 'forge.enabledGameTestNamespaces', project.findProperty('gameTestNamespaces') ?: 'activeragdoll'
             property 'activeragdoll.debugGuns', 'true'
             mods { activeragdoll { source sourceSets.main } }
         }

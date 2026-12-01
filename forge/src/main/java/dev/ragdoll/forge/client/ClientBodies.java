@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.body.AnimationFrames;
 import dev.ragdoll.forge.entity.RagdollEntity;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.world.entity.Entity;
@@ -52,6 +53,10 @@ public final class ClientBodies {
     }
 
     private static final Map<Integer, Pose> POSES = new HashMap<>();
+    private static final Map<Integer, AnimationFrames.Gait> GAITS = new HashMap<>();
+
+    static void receiveGait(int entityId, AnimationFrames.Gait gait) { GAITS.put(entityId, gait); }
+    static AnimationFrames.Gait gait(int entityId) { return GAITS.get(entityId); }
 
     public static void receive(int entityId, double[] state, boolean combatAllowed, int shotAge) {
         Pose p = POSES.get(entityId);
@@ -92,11 +97,13 @@ public final class ClientBodies {
 
     public static void remove(int entityId) {
         POSES.remove(entityId);
+        GAITS.remove(entityId);
         SEVERED.remove(entityId);
     }
 
     public static void clear() {
         POSES.clear();
+        GAITS.clear();
         SEVERED.clear();
     }
     private static final Map<Integer,Integer> SEVERED=new HashMap<>();

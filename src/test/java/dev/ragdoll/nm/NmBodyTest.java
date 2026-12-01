@@ -5,7 +5,7 @@ import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.pose.M;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -903,8 +903,8 @@ class NmBodyTest {
 
 
     @ParameterizedTest
-    @ValueSource(doubles = {90, -90, 180})
-    void forwardWalkingTurnsBeforeFollowingAChangedRoute(double turn) {
+    @CsvSource({"90,false", "-90,false", "180,false", "90,true", "-90,true", "180,true"})
+    void forwardWalkingTurnsBeforeFollowingAChangedRoute(double turn, boolean physicalTurn) {
         for (double yaw : new double[]{0, 90, 180, -90}) {
             NmBody body = stand(yaw);
             try {
@@ -912,7 +912,7 @@ class NmBodyTest {
                 body.startWalking();
                 double dx = -Math.sin(Math.toRadians(yaw)), dz = Math.cos(Math.toRadians(yaw));
                 for (int tick = 0; tick < 20; tick++) {
-                    body.walkForward(dx, dz, 1.7);
+                    body.walkForward(dx, dz, 1.7, physicalTurn);
                     body.tick(false);
                 }
                 double nextYaw = Math.toRadians(yaw + turn);
@@ -920,7 +920,7 @@ class NmBodyTest {
                 double[] startTurn = body.hipsMc();
                 boolean turned = false;
                 for (int tick = 0; tick < 100; tick++) {
-                    body.walkForward(nextX, nextZ, 1.7);
+                    body.walkForward(nextX, nextZ, 1.7, physicalTurn);
                     body.tick(false);
                     if (body.fallen()) throw new AssertionError("fell on a changed route at yaw " + yaw + ": " + line(body));
                     double[] current = body.hipsMc();
