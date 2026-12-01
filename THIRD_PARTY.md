@@ -12,10 +12,11 @@ The mod drives **Delirium Physics** by PVCPC (https://github.com/PVCPC/delirium-
 SDK (`delirium_physics.dll`) loaded at run time with JNA. `tools/getup-export` links Delirium's `delirium` and
 `delirium-data` crates.
 
-The `delirium_physics.dll` in this mod's releases is Delirium **0.9.3 with one patch**, the numbers file
-(`nm_export_numbers`, and `nm_unlock` reading a numbers file). Its source: the `feat/numbers-file` branch of
-https://github.com/SpringBridgee/delirium-physics. Delirium is a reverse-engineered port of NaturalMotion's Euphoria as
-it runs in GTA IV; see its own README.
+The `delirium_physics.dll` in the Forge v0.3.3 release is Delirium **0.9.3** built from the
+[numbers-file source at c110e0e](https://github.com/SpringBridgee/delirium-physics/commit/c110e0ebb47d6abcd203e2e8eb0ba3009a8336b6)
+with the [detached-part impulse routing patch and build instructions](native-patches/README.md).
+Earlier releases use the numbers-file patch only. Delirium is a reverse-engineered port of NaturalMotion's Euphoria as
+it runs in GTA IV. See its own README.
 
 ## Fabric, Forge and JNA
 

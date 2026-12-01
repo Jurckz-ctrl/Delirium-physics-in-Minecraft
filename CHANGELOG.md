@@ -1,8 +1,8 @@
 # Changelog / 更新记录
 
-## Forge development updates after v0.3.2
+## Forge v0.3.3
 
-These changes are available on `main` for Minecraft 1.20.1 Forge. The published v0.3.2 download contains the earlier build. Use matching development builds on the server and its modded clients.
+For Minecraft 1.20.1 Forge on Windows x64. Install the JAR and the included Delirium DLL together, and use matching builds on the server and its modded clients.
 
 ### Gameplay and physics
 
@@ -21,9 +21,9 @@ These changes are available on `main` for Minecraft 1.20.1 Forge. The published 
 
 In-game testing has focused on regular zombies and skeletons. Other supported mobs have had limited in-game testing and their ragdoll support is experimental. Automated checks cover selected cases, including body takeover and corpse reload, buoyancy after an arrow hit, and stair and corpse crossings.
 
-## Forge v0.3.2 之后的开发版更新
+## Forge v0.3.3 更新
 
-这些改动已进入 Minecraft 1.20.1 Forge 的 `main`。GitHub 上的 v0.3.2 下载包是此前的构建。使用开发版联机时，请让服务器和装有本模组的客户端使用匹配的构建。
+适用于 Windows x64 上的 Minecraft 1.20.1 Forge。请同时更新 JAR 和发布包内的 Delirium DLL。联机时，服务器和装有本模组的客户端需使用匹配的构建。
 
 ### 生物、战斗与物理
 
@@ -42,4 +42,4 @@ In-game testing has focused on regular zombies and skeletons. Other supported mo
 
 **实机测试主要集中在普通僵尸和骷髅。** 其他已适配生物的实机测试较少，布娃娃支持仍属实验性。已有自动化测试覆盖部分场景，包括物理接管、尸体重载、水中中箭后保持浮力，以及台阶和跨尸体。
 
-[Full comparison / 完整提交对比](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/compare/v0.3.2...aa3ef44) · [Settings / 设置说明](docs/install.md#forge-settings)
+[Full comparison / 完整提交对比](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/compare/v0.3.2...v0.3.3) · [Settings / 设置说明](docs/install.md#forge-settings)
