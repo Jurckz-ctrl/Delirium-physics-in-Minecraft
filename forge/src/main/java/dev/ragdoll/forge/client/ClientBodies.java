@@ -62,6 +62,7 @@ public final class ClientBodies {
             p.missingTicks = 0;
             System.arraycopy(p.cur, 0, p.prev, 0, p.cur.length);
             System.arraycopy(p.net, 0, p.cur, 0, p.net.length);
+            if(level.getEntity(entry.getKey()) instanceof net.minecraft.world.entity.LivingEntity living) RunPose.tick(living,p);
         }
     }
 
@@ -71,5 +72,6 @@ public final class ClientBodies {
 
     public static void clear() {
         POSES.clear();
+        RunPose.clear();
     }
 }

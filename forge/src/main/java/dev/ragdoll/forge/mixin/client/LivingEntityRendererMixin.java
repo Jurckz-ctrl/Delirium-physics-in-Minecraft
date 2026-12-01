@@ -27,8 +27,11 @@ public abstract class LivingEntityRendererMixin {
     private void activeragdoll$renderBody(LivingEntity entity, float yaw, float partialTick, PoseStack poseStack,
                                           MultiBufferSource buffers, int light, CallbackInfo ci) {
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
-        if (tracked == null) return;
-        PoseSource pose = PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
+        if (tracked == null && !(dev.ragdoll.forge.body.BodyManager.animatedLocomotion() && entity.isAlive() && dev.ragdoll.forge.body.HostTypes.eligible(entity))) return;
+        PoseSource pose = tracked==null ? dev.ragdoll.forge.client.AnimatedPose.base(entity,partialTick) : PoseSource.sized(tracked,dev.ragdoll.forge.body.HostTypes.size(entity));
+        pose = dev.ragdoll.forge.client.RunPose.apply(pose,entity,partialTick);
+        pose = dev.ragdoll.forge.client.CombatPose.apply(pose, entity, partialTick);
+        pose=dev.ragdoll.forge.client.AnimatedPose.transition(entity,pose,tracked!=null,partialTick);
         ci.cancel();
         if (entity.isInvisible()) return;
         @SuppressWarnings("unchecked")

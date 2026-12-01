@@ -52,7 +52,11 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
+    public static final Set<EntityType<?>> HOST_TYPES = java.util.Collections.unmodifiableSet(new java.util.AbstractSet<>() {
+        public java.util.Iterator<EntityType<?>> iterator() { return new java.util.ArrayList<EntityType<?>>(HostTypes.types()).iterator(); }
+        public int size() { return HostTypes.types().size(); }
+        public boolean contains(Object type) { return HostTypes.types().contains(type); }
+    });
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
@@ -248,7 +252,7 @@ public final class BodyManager {
             if (Wounds.has(entity)) Wounds.send(entity, player);
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
-                    Host h = ensure(mob, player.serverLevel(), true);
+                    Host h = animatedLocomotion() ? ACTIVE.get(mob) : ensure(mob, player.serverLevel(), true);
                     if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player);
                 } catch (RuntimeException e) {
                     RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
@@ -258,7 +262,7 @@ public final class BodyManager {
     }
 
     public static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isPassenger();
+        return HostTypes.eligible(e);
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -432,10 +436,7 @@ public final class BodyManager {
                 if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
-                } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
-                        && (HostEnvironment.walking(mob) || (mob.onGround() && bowTarget(mob) != null))) {
-                    ensure(mob, level, true);
-                }
+                } else if (!animatedLocomotion() && mob.tickCount >= WALK_RETRY.getOrDefault(mob,0) && (HostEnvironment.walking(mob) || mob.onGround() && bowTarget(mob)!=null)) {ensure(mob,level,true);}
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Could not take over {}", mob, e);
                 WALK_RETRY.put(mob, mob.tickCount + 60);
@@ -561,7 +562,7 @@ public final class BodyManager {
         boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
-        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
+        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
         b.tick(idle);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
@@ -611,6 +612,7 @@ public final class BodyManager {
             if (h.riseFeet != null) mob.setOnGround(true);
         }
         updateRecovery(level, h, hips);
+        if (canReturnToAnimation(h,bodyContact,vehicle!=null)) return false;
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState());
         return true;
@@ -997,7 +999,7 @@ public final class BodyManager {
         if (!attacker.isAlive() || !isHost(attacker) || !(attacker.level() instanceof ServerLevel level)) return;
         Host h = ACTIVE.get(attacker);
         try {
-            if (h == null) h = ensure(attacker, level, true);
+            if (h==null && !animatedLocomotion()) h=ensure(attacker,level,true);
             if (h == null) return;
             NmBody b = h.body;
             if (!h.locomotion || h.air != Air.NONE || b.phase != NmBody.Phase.ACTIVE || b.navigationLanding()
@@ -1416,4 +1418,12 @@ public final class BodyManager {
     public static boolean hasBody(Mob mob) {
         return ACTIVE.containsKey(mob);
     }
+
+   private static boolean canReturnToAnimation(Host h, boolean contact, boolean vehicle) {
+      return animatedLocomotion() && h.locomotion && h.mob.getPersistentData().getInt("ActiveRagdollSevered")==0 && !h.burning && !h.bracing && h.air==Air.NONE
+         && h.handSupport==null && !vehicle && !contact && h.mob.hurtTime==0
+         && h.mob.onGround() && h.body.uprightAt(h.mob.getY()) && !h.body.fallen()
+         && !h.mob.getPersistentData().contains("RagdollBleeding");
+   }
+    public static boolean animatedLocomotion() {return Boolean.getBoolean("activeragdoll.animatedLocomotion");}
 }
