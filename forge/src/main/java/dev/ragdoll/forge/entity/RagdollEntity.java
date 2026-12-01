@@ -6,7 +6,6 @@ import dev.ragdoll.forge.body.BodyIO;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.compat.Tacz;
-import dev.ragdoll.forge.mixin.ArrowAccessor;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
 import dev.ragdoll.physics.Skeleton;
@@ -19,8 +18,6 @@ import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
@@ -169,8 +166,6 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void tickPhysics(ServerLevel level) {
         if (isRemoved() || body == null) return;
         try {
-            handleArrows();
-            BodyManager.catchBullets(level, this, lastState);
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
             if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
@@ -192,26 +187,10 @@ public class RagdollEntity extends Entity implements PoseSource {
         }
     }
 
-    private void handleArrows() {
-        AABB area = getBoundingBox().inflate(4.0);
-        for (AbstractArrow arrow : level().getEntitiesOfClass(AbstractArrow.class, area, Entity::isAlive)) {
-            if (((ArrowAccessor) arrow).activeragdoll$isInGround()) continue;
-            Vec3 v = arrow.getDeltaMovement();
-            if (v.lengthSqr() < 0.01) continue;
-            // the arrow's path this tick against the drawn body boxes
-            if (Wounds.entry(lastState, new double[]{arrow.getX(), arrow.getY(), arrow.getZ()},
-                    new double[]{v.x, v.y, v.z}, v.length() + 0.3, size()) == null) continue;
-            body.cancelGetUp();
-            BodyManager.projectileHit(this, body, arrow, dead ? 0 : 150);
-            level().playSound(null, arrow.getX(), arrow.getY(), arrow.getZ(), SoundEvents.ARROW_HIT, SoundSource.NEUTRAL, 1.0f, 1.1f);
-            arrow.discard();
-        }
-    }
-
     @Override
     public boolean hurt(DamageSource source, float amount) {
         if (level().isClientSide || body == null || isInvulnerableTo(source)) return false;
-        if (source.getDirectEntity() instanceof AbstractArrow) return false; // handleArrows
+        if (source.getDirectEntity() instanceof AbstractArrow) return false; // handled at impact
         if (!Tacz.isBullet(source.getDirectEntity())) body.cancelGetUp();   // bullets: with this tick's others
         BodyManager.applyHit(this, body, source, amount, dead ? 0 : 180);
         return true;
@@ -276,5 +255,5 @@ public class RagdollEntity extends Entity implements PoseSource {
     }
     public boolean piglinSkin() { return entityData.get(PIGLIN_SKIN); }
     public void captureSkinTexture(net.minecraft.resources.ResourceLocation texture) { entityData.set(SKIN_TEXTURE,texture==null?"":texture.toString()); }
-    public net.minecraft.resources.ResourceLocation skinTexture() { return net.minecraft.resources.ResourceLocation.tryParse(entityData.get(SKIN_TEXTURE)); }
+    public net.minecraft.resources.ResourceLocation skinTexture() {String value=entityData.get(SKIN_TEXTURE);return value==null || value.isBlank()?null:net.minecraft.resources.ResourceLocation.tryParse(value);}
 }

@@ -20,6 +20,10 @@ public final class BodyContacts {
     private BodyContacts() {}
 
     public static void resolve(List<NmBody> bodies) {
+        resolve(bodies, false);
+    }
+
+    public static void resolve(List<NmBody> bodies, boolean cullSeparatedParts) {
         if (bodies.size() < 2) return;
         List<Snapshot> snapshots = new ArrayList<>(bodies.size());
         for (NmBody body : bodies) {
@@ -31,7 +35,7 @@ public final class BodyContacts {
             for (int j = i + 1; j < snapshots.size(); j++) {
                 Snapshot b = snapshots.get(j);
                 if (b.bounds.minX > a.bounds.maxX) break;
-                if (a.bounds.intersects(b.bounds)) resolvePair(a, b);
+                if (a.bounds.intersects(b.bounds)) resolvePair(a, b, cullSeparatedParts);
             }
         }
     }
@@ -42,6 +46,7 @@ public final class BodyContacts {
         final V3 velocity;
         final Bounds bounds;
         private Part[] parts;
+        private Bounds partBounds;
 
         Snapshot(NmBody body) {
             this.body = body;
@@ -53,6 +58,14 @@ public final class BodyContacts {
         Part[] parts() {
             if (parts == null) parts = body.contactParts();
             return parts;
+        }
+
+        Bounds partBounds() {
+            if (partBounds == null) {
+                partBounds = parts()[0].bounds;
+                for (int index = 1; index < parts.length; index++) partBounds = partBounds.union(parts[index].bounds);
+            }
+            return partBounds;
         }
     }
 
@@ -85,10 +98,11 @@ public final class BodyContacts {
         }
     }
 
-    private record Contact(Part a, Part b, V3 pointA, V3 pointB, V3 impulse, boolean impact) {}
+    private record Contact(Part a, Part b, V3 pointA, V3 pointB, V3 impulse, double closingSpeed) {}
 
-    private static void resolvePair(Snapshot a, Snapshot b) {
+    private static void resolvePair(Snapshot a, Snapshot b, boolean cullSeparatedParts) {
         Part[] partsA = a.parts(), partsB = b.parts();
+        if (cullSeparatedParts && !a.partBounds().intersects(b.partBounds())) return;
         V3 separation = a.hips.subtract(b.hips);
         V3 relativeVelocity = a.velocity.subtract(b.velocity);
         double inverseMassA = a.body.inverseContactMass(), inverseMassB = b.body.inverseContactMass();
@@ -109,8 +123,8 @@ public final class BodyContacts {
         for (Contact c : contacts) {
             if (usedA[c.a.index] || usedB[c.b.index]) continue;
             usedA[c.a.index] = usedB[c.b.index] = true;
-            a.body.applyBodyContact(c.a.index, c.pointA, c.impulse, c.impact);
-            b.body.applyBodyContact(c.b.index, c.pointB, c.impulse.negate(), c.impact);
+            a.body.applyBodyContact(c.a.index, c.pointA, c.impulse, c.closingSpeed > BODY_IMPACT_SPEED, c.closingSpeed);
+            b.body.applyBodyContact(c.b.index, c.pointB, c.impulse.negate(), c.closingSpeed > BODY_IMPACT_SPEED, c.closingSpeed);
             if (++count == MAX_CONTACTS_PER_PAIR) break;
         }
     }
@@ -150,7 +164,7 @@ public final class BodyContacts {
                     + b.inverseEffectiveMass(pointB, tangent, inverseMassB);
             impulse = impulse.subtract(tangent.multiply(Math.min(0.22 * magnitude, slip / tangentMass)));
         }
-        return new Contact(a, b, pointA, pointB, impulse, relativeVelocity.dotProduct(normal) < -BODY_IMPACT_SPEED);
+        return new Contact(a, b, pointA, pointB, impulse, -relativeVelocity.dotProduct(normal));
     }
 
     private record Closest(V3 a, V3 b) {}

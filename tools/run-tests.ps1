@@ -7,6 +7,7 @@
 # ACTIVERAGDOLL_CONFIG (default: run/config/activeragdoll). Set both in tools/local.ps1 (not committed),
 # see tools/local.example.ps1.
 param([string]$Class = '', [string]$Test = '')
+if ($Test -and !$Class) { throw 'A test method requires a test class' }
 $ErrorActionPreference = 'Continue'   # javac/gradle notes on stderr aren't failures; exit codes are checked
 $local = Join-Path $PSScriptRoot 'local.ps1'
 if (Test-Path $local) { . $local }
@@ -21,6 +22,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'compile failed' }
     $env:CP_OUT = Join-Path $out 'cp.txt'
     & .\gradlew.bat printTestCp --console=plain -q
+    if ($LASTEXITCODE -ne 0) { throw 'could not resolve the test classpath' }
     $cp = [IO.File]::ReadAllText($env:CP_OUT, [Text.Encoding]::UTF8).Trim()
     # the classpath is long: pass it in argfiles. The java launcher reads them in the system code page
     # (GBK here), javac (JDK 18+) in UTF-8.
@@ -31,12 +33,9 @@ try {
     [IO.File]::WriteAllText($argc, "-cp `"$cpq`"", (New-Object Text.UTF8Encoding $false))
     & "$env:JAVA_HOME\bin\javac.exe" "@$argc" -encoding UTF-8 -d $out (Join-Path $PSScriptRoot 'testrunner\dev\ragdoll\physics\Run.java')
     if ($LASTEXITCODE -ne 0) { throw 'runner compile failed' }
-    $classes = if ($Class) { @($Class) } else { @('dev.ragdoll.nm.NmBodyTest', 'dev.ragdoll.nm.BundledConfigTest', 'dev.ragdoll.client.LimbMeshTest', 'dev.ragdoll.body.WoundsTest') }
-    $failed = 0
-    foreach ($c in $classes) {
-        if ($Test) { & "$env:JAVA_HOME\bin\java.exe" "@$arg" dev.ragdoll.physics.Run $c $Test }
-        else { & "$env:JAVA_HOME\bin\java.exe" "@$arg" dev.ragdoll.physics.Run $c }
-        $failed += $LASTEXITCODE
+    $selection = if ($Test) { @($Class, $Test) } elseif ($Class) { @($Class) } else {
+        @('--classpath', (Join-Path $root 'build\classes\java\test'))
     }
-    "failures: $failed"
+    & "$env:JAVA_HOME\bin\java.exe" "@$arg" dev.ragdoll.physics.Run @selection
+    exit $LASTEXITCODE
 } finally { Pop-Location }
