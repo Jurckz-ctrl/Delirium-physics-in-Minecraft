@@ -6,3 +6,9 @@ The patch routes part state writes and impulses to the detached articulation. It
 
 On Windows, the result is `target/debug/delirium_physics.dll`. Use it with your local Active Ragdoll configuration.
 The same GTA IV exports and numbers file used by the Forge 0.3.2 SDK are compatible.
+
+## Reproducible optional release build
+
+`./native-patches/build-sdk.ps1 -SdkRoot <sdk-checkout>` builds a release library from the SDK root, preserving its `.cargo/config.toml` target flags. Optional CargoHome/RustupHome support a local toolchain. This does not change the upstream dev-profile recommendation above.
+
+Cargo searches for config relative to its working directory, not the directory passed with --manifest-path. Building from a parent project silently omitted the SDK's x86-64-v3 flags and produced four movement regression failures locally; building from the SDK root resolved them. Use only on hardware supporting the configured target. No source download, patch application, binaries or game exports are included. The caller must apply the routing patch first.
