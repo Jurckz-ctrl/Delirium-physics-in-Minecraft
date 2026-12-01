@@ -34,6 +34,7 @@ public final class AnimationCombat {
 
     static void apply(double[][] pose, LivingEntity entity, float delta, double bodyYaw) {
         if (!(entity instanceof Mob mob)) return;
+        if (BodyManager.unarmedZombie(entity)) return;
         InteractionHand hand = InteractionHand.MAIN_HAND;
         if (mob.isUsingItem()) {
             hand = mob.getUsedItemHand();

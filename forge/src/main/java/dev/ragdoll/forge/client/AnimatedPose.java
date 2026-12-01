@@ -38,6 +38,8 @@ public final class AnimatedPose {
     }
 
     public static PoseSource transition(LivingEntity entity,PoseSource target,boolean physical,float delta) {
+        // Draw authoritative hit geometry immediately after physical takeover.
+        if (physical) { STATES.remove(entity); return target; }
         if (ClientBodies.severed(entity.getId()) != 0) {
             STATES.remove(entity);
             return target;
