@@ -66,6 +66,7 @@ public final class ClientSetup {
         @SubscribeEvent
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientBodies.clear();
+            CombatPose.clear();
             ClientWounds.clear();
         }
     }

@@ -29,6 +29,7 @@ public abstract class LivingEntityRendererMixin {
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
         if (tracked == null) return;
         PoseSource pose = PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
+        pose = dev.ragdoll.forge.client.CombatPose.apply(pose, entity, partialTick);
         ci.cancel();
         if (entity.isInvisible()) return;
         @SuppressWarnings("unchecked")
