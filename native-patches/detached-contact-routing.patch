@@ -1,0 +1,29 @@
+--- a/crates/delirium-sdk/src/lib.rs
++++ b/crates/delirium-sdk/src/lib.rs
+@@ -1660,6 +1660,13 @@
+     }
+     let q = unsafe { Quat::from_xyzw(*rot, *rot.add(1), *rot.add(2), *rot.add(3)) };
+     let u = a.u;
++    if let Some((cut, index)) = a.cuts.iter_mut().find_map(|cut| {
++        cut.3.iter().position(|&part| part == k).map(|index| (cut, index))
++    }) {
++        cut.1.set_body(index, unsafe { v3(pos) } / u.len(), q,
++            unsafe { v3(vel) } / u.time(), unsafe { v3(angvel) } * u.time());
++        return 0;
++    }
+     a.agent.doll.set_body(k, unsafe { v3(pos) } / u.len(), q, unsafe { v3(vel) } / u.time(), unsafe { v3(angvel) } * u.time());
+     a.set[k] = true;
+     0
+@@ -1760,6 +1767,12 @@
+     }
+     let u = a.u;
+     let (at, imp) = (unsafe { v3(at) } / u.len(), unsafe { v3(impulse) } / u.impulse());
++    if let Some((cut, index)) = a.cuts.iter_mut().find_map(|cut| {
++        cut.3.iter().position(|&part| part == k).map(|index| (cut, index))
++    }) {
++        cut.1.impulse(index, at, imp);
++        return 0;
++    }
+     a.agent.doll.impulse(k, at, imp);
+     a.more.look = Some(at - imp.normalize_or_zero() * 2.0);
+     partial_hit(a, imp.length());
