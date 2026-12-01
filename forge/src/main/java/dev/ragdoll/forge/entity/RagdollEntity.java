@@ -108,6 +108,7 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     /** Called after vanilla drops and clears the slots that produced item entities. */
     public void captureEquipment(LivingEntity host) {
+        entityData.set(BLOOD_PIGLIN,host instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin);
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
         for (var entry : EQUIPMENT.entrySet()) {
@@ -122,11 +123,15 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
 
+    private static final net.minecraft.network.syncher.EntityDataAccessor<Boolean> BLOOD_PIGLIN = net.minecraft.network.syncher.SynchedEntityData.defineId(RagdollEntity.class, net.minecraft.network.syncher.EntityDataSerializers.BOOLEAN);
+    public boolean piglinSkin() {return entityData.get(BLOOD_PIGLIN);}
+
     public boolean skeletonSkin() { return entityData.get(SKELETON_SKIN); }
 
     @Override
     protected void defineSynchedData() {
         entityData.define(LEFT_HANDED, false);
+        entityData.define(BLOOD_PIGLIN,false);
         entityData.define(BABY, false);
         entityData.define(SKELETON_SKIN, false);
         for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
@@ -164,6 +169,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void tickPhysics(ServerLevel level) {
         if (isRemoved() || body == null) return;
         try {
+            dev.ragdoll.forge.body.Bleeding.tick(this,body);
             handleArrows();
             BodyManager.catchBullets(level, this, lastState);
             boolean refreshMesh = terrainTimer-- <= 0;
