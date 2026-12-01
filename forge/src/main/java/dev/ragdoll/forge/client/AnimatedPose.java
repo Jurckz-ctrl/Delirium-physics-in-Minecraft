@@ -1,7 +1,7 @@
 package dev.ragdoll.forge.client;
 
 import dev.ragdoll.entity.PoseSource;
-import dev.ragdoll.forge.body.HostTypes;
+
 import dev.ragdoll.nm.McRig;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
@@ -22,15 +22,9 @@ public final class AnimatedPose {
     public static void remove(LivingEntity entity) { STATES.remove(entity); }
 
     public static PoseSource base(LivingEntity entity, float delta) {
-        float yaw=Mth.rotLerp(delta,entity.yBodyRotO,entity.yBodyRot);
-        double[] origin={Mth.lerp(delta,entity.xOld,entity.getX()),Mth.lerp(delta,entity.yOld,entity.getY()),Mth.lerp(delta,entity.zOld,entity.getZ())};
-        var size=HostTypes.size(entity);
-        double[] state=McRig.renderState(McRig.bipedPose(new double[]{0,0,.75},yaw,0,0,0),origin,size);
-        // Keep the neck anchored while LookControl turns the head independently.
-        Quaternionf old=new Quaternionf((float)state[3],(float)state[4],(float)state[5],(float)state[6]);
-        Quaternionf head=new Quaternionf(old).rotateY((float)Math.toRadians(-Mth.wrapDegrees(Mth.rotLerp(delta,entity.yHeadRotO,entity.yHeadRot)-yaw)))
-            .rotateX((float)Math.toRadians(Mth.lerp(delta,entity.xRotO,entity.getXRot())));
-        state[3]=head.x;state[4]=head.y;state[5]=head.z;state[6]=head.w;
+        double[] origin={Math.floor(entity.getX()),Math.floor(entity.getY()),Math.floor(entity.getZ())};
+        var size=entity.isBaby()?dev.ragdoll.physics.BipedSize.BABY:dev.ragdoll.physics.BipedSize.ADULT;
+        double[] state=McRig.renderState(dev.ragdoll.forge.body.AnimationFrames.sample(entity,origin,delta),origin,size);
         return source(state,size);
     }
 
@@ -43,8 +37,6 @@ public final class AnimatedPose {
     }
 
     public static PoseSource transition(LivingEntity entity,PoseSource target,boolean physical,float delta) {
-        if(ClientBodies.severed(entity.getId())!=0) {STATES.remove(entity);return target;}
-
         float now=entity.tickCount+delta;
         Transition s=STATES.get(entity);
         if(s==null) {s=new Transition();s.physical=physical;s.start=now-10;STATES.put(entity,s);}

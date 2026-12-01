@@ -9,12 +9,15 @@ import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 
 /** Client registration: the corpse renderer, the 10 part model, stuck arrows on vanilla-drawn hosts. */
 public final class ClientSetup {
@@ -23,6 +26,12 @@ public final class ClientSetup {
     @Mod.EventBusSubscriber(modid = RagdollForge.MOD_ID, value = Dist.CLIENT, bus = Mod.EventBusSubscriber.Bus.MOD)
     public static final class ModEvents {
         private ModEvents() {}
+
+        @SubscribeEvent
+        public static void setup(FMLClientSetupEvent event) {
+            ModLoadingContext.get().registerExtensionPoint(ConfigScreenHandler.ConfigScreenFactory.class,
+                    () -> new ConfigScreenHandler.ConfigScreenFactory((minecraft, parent) -> new RagdollOptionsScreen(parent)));
+        }
 
         @SubscribeEvent
         public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
@@ -55,24 +64,17 @@ public final class ClientSetup {
         public static void tick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
-            if (mc.level != null && !mc.isPaused()) {
-                ClientBodies.tick(mc.level);
-                for(var entity:mc.level.entitiesForRendering()) if(dev.ragdoll.forge.body.BodyManager.animatedLocomotion() && entity instanceof LivingEntity living && ClientBodies.get(entity.getId())==null && dev.ragdoll.forge.body.HostTypes.eligible(entity)) RunPose.tick(living,AnimatedPose.base(living,1));
-            }
+            if (mc.level != null && !mc.isPaused()) ClientBodies.tick(mc.level);
         }
 
         @SubscribeEvent
         public static void leave(EntityLeaveLevelEvent event) {
-            if (event.getLevel().isClientSide()) { ClientBodies.remove(event.getEntity().getId());
-                
-                if(event.getEntity() instanceof LivingEntity living) {RunPose.remove(living);AnimatedPose.remove(living);}
-            }
+            if (event.getLevel().isClientSide()) {ClientBodies.remove(event.getEntity().getId());if(event.getEntity() instanceof LivingEntity living)AnimatedPose.remove(living);}
         }
 
         @SubscribeEvent
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientBodies.clear();
-            CombatPose.clear();
             AnimatedPose.clear();
             ClientWounds.clear();
         }

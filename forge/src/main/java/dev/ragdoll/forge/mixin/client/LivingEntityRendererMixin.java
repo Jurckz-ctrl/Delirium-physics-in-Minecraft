@@ -6,6 +6,7 @@ import dev.ragdoll.physics.BipedSize;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ragdoll.forge.client.ClientBodies;
+import dev.ragdoll.forge.client.CombatPose;
 import dev.ragdoll.forge.client.EquipmentRenderer;
 import dev.ragdoll.forge.client.PoseRenderer;
 import dev.ragdoll.forge.client.RagdollModel;
@@ -27,13 +28,14 @@ public abstract class LivingEntityRendererMixin {
     private void activeragdoll$renderBody(LivingEntity entity, float yaw, float partialTick, PoseStack poseStack,
                                           MultiBufferSource buffers, int light, CallbackInfo ci) {
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
-        if (tracked == null && !(dev.ragdoll.forge.body.BodyManager.animatedLocomotion() && entity.isAlive() && dev.ragdoll.forge.body.HostTypes.eligible(entity))) return;
-        PoseSource pose = tracked==null ? dev.ragdoll.forge.client.AnimatedPose.base(entity,partialTick) : PoseSource.sized(tracked,dev.ragdoll.forge.body.HostTypes.size(entity));
-        pose = dev.ragdoll.forge.client.RunPose.apply(pose,entity,partialTick);
-        pose = dev.ragdoll.forge.client.CombatPose.apply(pose, entity, partialTick);
-        pose=dev.ragdoll.forge.client.AnimatedPose.transition(entity,pose,tracked!=null,partialTick);
+        boolean animated=tracked==null && dev.ragdoll.forge.body.BodyManager.animatedLocomotion()
+            && entity.isAlive() && dev.ragdoll.forge.body.BodyManager.isHost(entity);
+        if(tracked==null && !animated)return;
         ci.cancel();
         if (entity.isInvisible()) return;
+        PoseSource physical = animated ? dev.ragdoll.forge.client.AnimatedPose.base(entity,partialTick) : PoseSource.sized(tracked, entity.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
+        PoseSource pose = CombatPose.apply(physical, tracked, entity, partialTick);
+        pose=dev.ragdoll.forge.client.AnimatedPose.transition(entity,pose,!animated,partialTick);
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
         ResourceLocation texture = self.getTextureLocation(entity);

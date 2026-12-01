@@ -1,0 +1,30 @@
+package dev.ragdoll.nm;
+import dev.ragdoll.physics.BipedSize;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+class AnimationHandoffTest {
+ @Test void handoffPreservesMotionAtBothSizes() {
+  for(var size:BipedSize.values()) {
+   NmBody body=NmBody.takeOver(NmBodyTest.nm(),new double[]{.5,64,.5},0,0,0,0,new double[3],NmBodyTest.floor(),size);
+   try {
+    double[][] now=McRig.bipedPose(body.toRig(body.hipsMc()),0,0,0,0),previous=new double[now.length][];
+    for(int i=0;i<now.length;i++){previous[i]=now[i].clone();previous[i][1]+=.05/size.body;}
+    assertTrue(body.takeAnimationPose(now,previous,.05f));
+    assertEquals(1,body.motionMc()[2],.15);
+    NmBodyTest.run(body,5,0);assertTrue(body.finite());
+   }finally{body.destroy();}
+  }
+ }
+ @Test void invalidCurrentOrPreviousFloatFramesLeaveNativeStateUntouched() {
+  NmBody body=NmBodyTest.stand(0);
+  try {
+   for(boolean previous:new boolean[]{false,true}) {
+    double[][] valid=McRig.bipedPose(body.toRig(body.hipsMc()),0,0,0,0);
+    double[][] invalid=McRig.bipedPose(body.toRig(body.hipsMc()),0,0,0,0);invalid[0][0]=Double.MAX_VALUE;
+    double[] before=body.renderState(),velocity=body.motionMc();
+    assertThrows(IllegalArgumentException.class,()->body.takeAnimationPose(previous?valid:invalid,previous?invalid:valid,.05f));
+    assertArrayEquals(before,body.renderState(),0);assertArrayEquals(velocity,body.motionMc(),0);
+   }
+  }finally{body.destroy();}
+ }
+}
