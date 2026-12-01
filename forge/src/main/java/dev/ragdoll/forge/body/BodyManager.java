@@ -229,7 +229,9 @@ public final class BodyManager {
     public static void register(IEventBus bus) {
         bus.addListener((EntityJoinLevelEvent event) -> {
             if (event.loadedFromDisk() || !(event.getLevel() instanceof ServerLevel level)
-                    || !(event.getEntity() instanceof AbstractArrow arrow) || !(arrow.getOwner() instanceof Mob mob)) return;
+                    || !(event.getEntity() instanceof Projectile projectile)
+                    || !(projectile instanceof AbstractArrow || projectile instanceof net.minecraft.world.entity.projectile.FireworkRocketEntity)
+                    || !(projectile.getOwner() instanceof Mob mob)) return;
             Host host = ACTIVE.get(mob);
             if (host != null && host.combatPoseAllowed()) host.lastRangedShot = level.getGameTime();
         });
