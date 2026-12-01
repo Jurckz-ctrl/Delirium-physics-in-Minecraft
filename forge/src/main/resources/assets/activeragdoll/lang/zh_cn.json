@@ -4,5 +4,6 @@
   "activeragdoll.options.humanoid": "标准人形",
   "activeragdoll.options.slim": "细四肢",
   "activeragdoll.options.hitbox_hint": "标准人形使用常规四肢宽度。细四肢使用骷髅模型的宽度。",
-  "activeragdoll.options.server_config": "投射物命中盒由服务端设置。"
+  "activeragdoll.options.server_config": "投射物命中盒由服务端设置。",
+  "entity.activeragdoll.ragdoll": "布娃娃"
 }

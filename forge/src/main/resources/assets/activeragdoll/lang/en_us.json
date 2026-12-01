@@ -4,5 +4,6 @@
   "activeragdoll.options.humanoid": "Standard",
   "activeragdoll.options.slim": "Slim",
   "activeragdoll.options.hitbox_hint": "Standard uses full-width arms and legs. Slim follows the skeleton's visible limbs.",
-  "activeragdoll.options.server_config": "The server controls projectile hitboxes."
+  "activeragdoll.options.server_config": "The server controls projectile hitboxes.",
+  "entity.activeragdoll.ragdoll": "Ragdoll"
 }
