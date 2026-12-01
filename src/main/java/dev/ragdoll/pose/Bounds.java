@@ -15,6 +15,11 @@ public final class Bounds {
 
     public Bounds(V3 a, V3 b) { this(a.x, a.y, a.z, b.x, b.y, b.z); }
 
+    public Bounds union(Bounds other) {
+        return new Bounds(Math.min(minX, other.minX), Math.min(minY, other.minY), Math.min(minZ, other.minZ),
+                Math.max(maxX, other.maxX), Math.max(maxY, other.maxY), Math.max(maxZ, other.maxZ));
+    }
+
     public Bounds expand(double d) { return new Bounds(minX - d, minY - d, minZ - d, maxX + d, maxY + d, maxZ + d); }
 
     /** Grows towards `d` on each axis (Minecraft's stretch / expandTowards). */

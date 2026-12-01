@@ -53,11 +53,19 @@ public final class BodyIO {
 
     /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */
     public static void sendState(Entity entity, double[] state) {
-        Net.toTracking(entity, new Net.State(entity.getId(), state.clone()));
+        sendState(entity, state, false, -1);
+    }
+
+    static void sendState(Entity entity, double[] state, boolean combatAllowed, int shotAge) {
+        Net.toTracking(entity, new Net.State(entity.getId(), state.clone(), combatAllowed, shotAge));
     }
 
     public static void sendState(int entityId, double[] state, ServerPlayer player) {
-        Net.toPlayer(player, new Net.State(entityId, state.clone()));
+        sendState(entityId, state, player, false, -1);
+    }
+
+    static void sendState(int entityId, double[] state, ServerPlayer player, boolean combatAllowed, int shotAge) {
+        Net.toPlayer(player, new Net.State(entityId, state.clone(), combatAllowed, shotAge));
     }
 
     /** Tells the players to draw the entity with its own animations again. */
@@ -71,8 +79,16 @@ public final class BodyIO {
     }
 
     public static AABB bounds(double[] state, BipedSize size) {
+        return bounds(state, size, 0, Skeleton.PARTS);
+    }
+
+    static AABB partBounds(double[] state, BipedSize size, int part) {
+        return bounds(state, size, part, part + 1);
+    }
+
+    private static AABB bounds(double[] state, BipedSize size, int first, int end) {
         double[] mn = {1e18, 1e18, 1e18}, mx = {-1e18, -1e18, -1e18};
-        for (int p = 0; p < Skeleton.PARTS; p++) {
+        for (int p = first; p < end; p++) {
             int o = p * 7;
             double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
             for (int c = 0; c < Skeleton.CORNERS; c++) {
