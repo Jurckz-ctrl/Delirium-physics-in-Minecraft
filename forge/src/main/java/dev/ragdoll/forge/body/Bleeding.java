@@ -11,7 +11,12 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.damagesource.DamageSource;
 
 /** Bounded, persistent wounds anchored to the physical part rather than the vanilla hitbox. */
+@net.minecraftforge.fml.common.Mod.EventBusSubscriber(modid="activeragdoll")
 public final class Bleeding {
+    @net.minecraftforge.eventbus.api.SubscribeEvent
+    public static void severed(LimbSeverEvent event) {
+        if(!event.getEntity().level().isClientSide) sever(event.getEntity(),event.body(),event.part());
+    }
     public static final String KEY="RagdollBleeding";
     private Bleeding() {}
 
