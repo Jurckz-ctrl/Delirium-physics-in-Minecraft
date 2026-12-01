@@ -52,7 +52,11 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
+    public static final Set<EntityType<?>> HOST_TYPES = java.util.Collections.unmodifiableSet(new java.util.AbstractSet<>() {
+        public java.util.Iterator<EntityType<?>> iterator() {return new java.util.ArrayList<EntityType<?>>(HostTypes.types()).iterator();}
+        public int size() {return HostTypes.types().size();}
+        public boolean contains(Object type) {return HostTypes.types().contains(type);}
+    });
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 45, PUNCH_PER_DAMAGE = 7, SPRINT_BONUS = 40;
     private static final double MELEE_KNOCKBACK_SPEED = 1.6, ARROW_PUNCH_SPEED = 2.2;
@@ -262,7 +266,7 @@ public final class BodyManager {
     }
 
     public static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isPassenger();
+        return HostTypes.eligible(e);
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -330,11 +334,13 @@ public final class BodyManager {
     private static Host ensure(Mob mob, ServerLevel level, boolean locomotion) {
         Host h = ACTIVE.get(mob);
         if (h != null) return h;
+        HostTypes.Profile profile=HostTypes.profile(mob);
+        if(profile==null || locomotion && !profile.autoWalkingTakeover())return null;
         NmSystem nm = nm();
         if (nm == null) return null;
         double[] feet = {mob.getX(), mob.getY(), mob.getZ()};
         Vec3 v = mob.getDeltaMovement();
-        double armPitch = !locomotion && mob instanceof Zombie ? -1.4 : 0;
+        double armPitch = !locomotion ? profile.hitArmPitch() : 0;
         double vy = mob.onGround() ? 0 : v.y;
         NmBody body = NmBody.takeOver(nm, feet, mob.yBodyRot, mob.walkAnimation.position(),
                 locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
