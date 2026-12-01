@@ -1,0 +1,72 @@
+diff --git a/crates/delirium-sdk/include/delirium_physics.h b/crates/delirium-sdk/include/delirium_physics.h
+index 664e211..c85676b 100644
+--- a/crates/delirium-sdk/include/delirium_physics.h
++++ b/crates/delirium-sdk/include/delirium_physics.h
+@@ -71,6 +71,7 @@ typedef struct NmRig NmRig;
+
+ /* The SDK's version, as major * 10000 + minor * 100 + patch. */
+ NM_API int32_t nm_version(void);
++NM_API int32_t nm_detached_contacts_supported(void);
+ /* Crash reports: an error inside the SDK (a panic: its own bug) writes delirium_physics-crash.txt in `dir` (null: the host's working folder) with the error, where, the backtrace, the SDK's version and system, for the modder to send in; then the host stops as it would. A native crash in it is in the host's own crash dump (the engine's crash reporter), named by the release's delirium_physics.pdb. Off until called; call once (again: a new folder). */
+ NM_API int32_t nm_crash_report(const char* dir);
+ /* The calling thread's last error message. */
+diff --git a/crates/delirium-sdk/src/lib.rs b/crates/delirium-sdk/src/lib.rs
+index ba7c331..1a37cd5 100644
+--- a/crates/delirium-sdk/src/lib.rs
++++ b/crates/delirium-sdk/src/lib.rs
+@@ -1682,6 +1682,13 @@ pub unsafe extern "C" fn nm_agent_set_part_state(a: *mut NmAgent, i: i32, pos: *
+     }
+     let q = unsafe { Quat::from_xyzw(*rot, *rot.add(1), *rot.add(2), *rot.add(3)) };
+     let u = a.u;
++    if let Some((cut, index)) = a.cuts.iter_mut().find_map(|cut| {
++        cut.3.iter().position(|&part| part == k).map(|index| (cut, index))
++    }) {
++        cut.1.set_body(index, unsafe { v3(pos) } / u.len(), q,
++            unsafe { v3(vel) } / u.time(), unsafe { v3(angvel) } * u.time());
++        return 0;
++    }
+     a.agent.doll.set_body(k, unsafe { v3(pos) } / u.len(), q, unsafe { v3(vel) } / u.time(), unsafe { v3(angvel) } * u.time());
+     a.set[k] = true;
+     0
+@@ -1773,6 +1780,11 @@ pub unsafe extern "C" fn nm_agent_get_kinetic_energy(a: *const NmAgent) -> f32 {
+     unsafe { a.as_ref() }.map_or(0.0, |a| a.agent.doll.kinetic() * a.u.mass() * a.u.len())
+ }
+
++#[unsafe(no_mangle)]
++pub extern "C" fn nm_detached_contacts_supported() -> i32 {
++    1
++}
++
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn nm_agent_apply_impulse(a: *mut NmAgent, i: i32, at: *const f32, impulse: *const f32) -> i32 {
+     let a = agent!(a);
+@@ -1782,6 +1794,12 @@ pub unsafe extern "C" fn nm_agent_apply_impulse(a: *mut NmAgent, i: i32, at: *co
+     }
+     let u = a.u;
+     let (at, imp) = (unsafe { v3(at) } / u.len(), unsafe { v3(impulse) } / u.impulse());
++    if let Some((cut, index)) = a.cuts.iter_mut().find_map(|cut| {
++        cut.3.iter().position(|&part| part == k).map(|index| (cut, index))
++    }) {
++        cut.1.impulse(index, at, imp);
++        return 0;
++    }
+     a.agent.doll.impulse(k, at, imp);
+     a.more.look = Some(at - imp.normalize_or_zero() * 2.0);
+     partial_hit(a, imp.length());
+@@ -2885,6 +2903,16 @@ pub unsafe extern "C" fn nm_agent_task_explosion(a: *mut NmAgent, w: *const NmWo
+         let imp = ((p - at).normalize_or(Vec3::Z) + Vec3::Z * 0.5).normalize() * a.agent.doll.part_mass(k) * speed * f;
+         a.agent.doll.push(&a.build, p, imp);
+     }
++    for (_, cut, _, _) in &mut a.cuts {
++        let parts: Vec<Vec3> = cut.frames().map(|frame| frame.translation).collect();
++        for (k, p) in parts.into_iter().enumerate() {
++            let strength = 1.0 - p.distance(at) / radius;
++            if strength > 0.0 {
++                let direction = ((p - at).normalize_or(Vec3::Z) + Vec3::Z * 0.5).normalize_or(Vec3::Z);
++                cut.impulse(k, p, direction * cut.part_mass(k) * speed * strength);
++            }
++        }
++    }
+     a.shot = None;
+     a.blast = Some((Default::default(), a.clock + 6000.0));
+     a.frame = a.clock - 1000.0;

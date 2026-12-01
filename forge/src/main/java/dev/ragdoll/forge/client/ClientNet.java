@@ -10,7 +10,8 @@ import java.util.List;
 public final class ClientNet {
     private ClientNet() {}
 
-    public static void state(int id, double[] state, boolean combatAllowed, int shotAge) {
+    public static void state(int id, double[] state, boolean combatAllowed, int shotAge, int severed) {
+        ClientBodies.setSevered(id,severed);
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Entity e = mc.level.getEntity(id);

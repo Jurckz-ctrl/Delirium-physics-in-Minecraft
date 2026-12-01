@@ -6,7 +6,7 @@
   "refmap": "activeragdoll.refmap.json",
   "mixins": ["VehicleMountMixin", "ZombieFallMixin", "ZombieRecoveryAiMixin", "ZombieDamageMixin",
              "LivingDeathMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "IronGolemAttackMixin", "MobMeleeAttackMixin",
-             "TaczProjectileCollisionMixin", "ArrowCollisionMixin"],
+             "TaczProjectileCollisionMixin", "ArrowCollisionMixin", "ExplosionAccessor"],
   "client": ["client.LivingEntityRendererMixin", "client.ArrowPredictionMixin"],
   "injectors": {
     "defaultRequire": 1

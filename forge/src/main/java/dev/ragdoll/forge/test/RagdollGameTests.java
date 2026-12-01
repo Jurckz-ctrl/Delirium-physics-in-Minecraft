@@ -38,7 +38,7 @@ import java.util.function.Supplier;
 public final class RagdollGameTests {
     private RagdollGameTests() {}
 
-    private static Zombie zombieOnFloor(GameTestHelper helper) {
+    static Zombie zombieOnFloor(GameTestHelper helper) {
         for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
         Zombie zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(2, 1, 2));
         zombie.setNoAi(true);
@@ -296,7 +296,7 @@ public final class RagdollGameTests {
     }
 
     /** The test world is underground: a firing lane 13 blocks long to the -z side (tests sit side by side along x), and an invisible shooter. */
-    private static net.minecraft.world.entity.LivingEntity range(GameTestHelper helper) {
+    static net.minecraft.world.entity.LivingEntity range(GameTestHelper helper) {
         for (int x = 0; x <= 4; x++) for (int z = -13; z <= 4; z++) {
             helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
             helper.setBlock(new BlockPos(x, 4, z), Blocks.STONE);

@@ -243,11 +243,15 @@ public final class BodyManager {
             if (event.getEntity() instanceof Mob m) {
                 GOLEM_CORPSES.remove(m);
                 Host h = ACTIVE.remove(m);
-                if (h != null) h.body.destroy();
+                if (h != null) {Dismemberment.save(m,h.body);h.body.destroy();}
             }
         });
         bus.addListener((ExplosionEvent.Detonate event) -> {
-            if (event.getLevel() instanceof ServerLevel level) onDetonate(level, event.getExplosion().getPosition(), event.getAffectedEntities());
+            if (event.getLevel() instanceof ServerLevel level) {
+                var explosion = event.getExplosion();
+                float radius = ((dev.ragdoll.forge.mixin.ExplosionAccessor) explosion).activeragdoll$radius();
+                onDetonate(level, explosion.getPosition(), radius, event.getAffectedEntities());
+            }
         });
         bus.addListener((TickEvent.LevelTickEvent event) -> {
             if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) tickWorld(level);
@@ -260,7 +264,7 @@ public final class BodyManager {
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
                     Host h = animatedLocomotion() ? ACTIVE.get(mob) : ensure(mob, player.serverLevel(), true);
-                    if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
+                    if (h != null) BodyIO.sendState(mob, h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
                 } catch (RuntimeException e) {
                     RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
                 }
@@ -359,6 +363,7 @@ public final class BodyManager {
         if (locomotion) body.startWalking();
         h.terrainTimer = TERRAIN_INTERVAL;
         ACTIVE.put(mob, h);
+        if(mob.getPersistentData().getInt(Dismemberment.KEY)!=0){h.react();Dismemberment.restore(mob,body);}
         return h;
     }
 
@@ -459,7 +464,7 @@ public final class BodyManager {
                 e -> e.isAlive() && isHost(e) && level.isPositionEntityTicking(e.blockPosition()) && !ACTIVE.containsKey(e))) {
             try {
                 HostEnvironment.Vehicle threat = HostEnvironment.threat(level, mob);
-                if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
+                if (mob.getPersistentData().getInt(Dismemberment.KEY)!=0 || mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
                 } else if (!animatedLocomotion() && mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
@@ -532,6 +537,7 @@ public final class BodyManager {
         Mob mob = h.mob;
         NmBody b = h.body;
         Bleeding.tick(mob,b);
+        if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
@@ -663,6 +669,26 @@ public final class BodyManager {
     }
 
     private static void updateRecovery(ServerLevel level, Host h, Vec3 hips) {
+      if(h.body.severedMask()!=0) {
+         var target=h.mob.getTarget();
+         boolean crawl=h.body.legsSevered() && target!=null && target.isAlive() && h.mob.hurtTime==0
+            && !h.burning && !h.bracing && h.air==Air.NONE && h.mob.onGround() && !h.mob.isInWater()
+            && h.body.ticks-h.reactionTick>25;
+         if(crawl) {
+            Vec3 direction=target.position().subtract(hips).multiply(1,0,1);
+            Vec3 ahead=hips.add(direction.normalize().scale(.35));
+            if(direction.horizontalDistanceSqr()>1.5 && h.mob.hasLineOfSight(target)
+               && HostEnvironment.safeWalk(level,h.mob,new Vec3(ahead.x,h.mob.getY(),ahead.z)))
+               h.body.crawl(direction.x,direction.z);
+            else h.body.stopCrawling();
+         } else h.body.stopCrawling();
+         if(!h.body.legsSevered() && !h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
+            && h.mob.hurtTime==0 && h.body.ticks-h.reactionTick>=20 && h.body.uprightAt(h.mob.getY()) && !h.body.fallen()) {
+            h.body.resumeWalking();h.locomotion=true;
+         }
+         return;
+      }
+
         NmBody b = h.body;
         Mob mob = h.mob;
         if (b.phase == NmBody.Phase.GETUP) {
@@ -1136,6 +1162,7 @@ public final class BodyManager {
                 h.lethalArrow = arrowImpact(mob, h.body, arrow);
             } else if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
+                Dismemberment.hit(mob,source,amount);
             } else {
                 Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
                         : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();
@@ -1208,7 +1235,7 @@ public final class BodyManager {
      * blast's smaller damage, so vanilla never applies it (and TACZ's blast barely knocks anything back, the push
      * TNT's throw rides on).
      */
-    static void onDetonate(ServerLevel level, Vec3 at, List<Entity> affected) {
+    static void onDetonate(ServerLevel level, Vec3 at, float radius, List<Entity> affected) {
         double[] center = {at.x, at.y, at.z};
         for (Entity e : affected) {
             if (e.position().distanceToSqr(at) > (BLAST_RADIUS + 1) * (BLAST_RADIUS + 1)) continue;
@@ -1224,6 +1251,7 @@ public final class BodyManager {
                     body.cancelGetUp();
                 }
                 if (body == null) continue;
+                Dismemberment.blast(e, body, at, radius);
                 body.explosion(center, BLAST_RADIUS, BLAST_SPEED);
                 BLASTED.put(e, level.getGameTime());
             } catch (RuntimeException ex) {
@@ -1501,12 +1529,17 @@ public final class BodyManager {
       return null;
    }
     private static boolean canReturnToAnimation(Host h,boolean contact,boolean vehicle) {
-        return animatedLocomotion() && h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
+        return animatedLocomotion() && h.body.severedMask() == 0 && h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
             && h.handSupport == null && !vehicle && !contact && h.mob.hurtTime == 0 && h.mob.onGround()
             && h.attackSwingUntil == 0 && !h.body.usingStepSupport() && !h.body.navigationLanding()
             && !h.mob.isInWater() && !h.mob.onClimbable() && h.body.uprightAt(h.mob.getY()) && !h.body.fallen();
     }
     public static boolean animatedLocomotion() {
         return dev.ragdoll.forge.AnimationOptions.SERVER.isLoaded() && dev.ragdoll.forge.AnimationOptions.ENABLED.get();
+    }
+
+    public static boolean detachedContactsSupported() {
+        NmSystem system = nm();
+        return system != null && system.detachedContactsSupported;
     }
 }

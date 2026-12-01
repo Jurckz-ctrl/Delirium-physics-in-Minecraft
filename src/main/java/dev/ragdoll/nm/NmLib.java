@@ -10,6 +10,7 @@ import com.sun.jna.Pointer;
  */
 public interface NmLib extends Library {
     int nm_version();
+    int nm_detached_contacts_supported();
     int nm_crash_report(byte[] dir);
     int nm_last_error(byte[] buf, int len);
     /** Your GTA IV folder, its GTAIV.exe, or (patched SDK only) a numbers file nm_export_numbers wrote. */
@@ -111,4 +112,6 @@ public interface NmLib extends Library {
     int nm_rig_pose(Pointer r, Pointer a, float[] out);
     int nm_rig_take(Pointer r, Pointer a, float[] now, float[] before, float dt);
     int nm_rig_incoming(Pointer r, Pointer a, float[] now);
+    int nm_agent_sever(com.sun.jna.Pointer a,com.sun.jna.Pointer w,int part,float[] kick,float[] spin);
+    int nm_agent_is_severed(com.sun.jna.Pointer a,int part);
 }

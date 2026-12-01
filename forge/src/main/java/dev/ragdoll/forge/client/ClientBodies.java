@@ -92,9 +92,14 @@ public final class ClientBodies {
 
     public static void remove(int entityId) {
         POSES.remove(entityId);
+        SEVERED.remove(entityId);
     }
 
     public static void clear() {
         POSES.clear();
+        SEVERED.clear();
     }
+    private static final Map<Integer,Integer> SEVERED=new HashMap<>();
+    public static int severed(int id){return SEVERED.getOrDefault(id,0);}
+    public static void setSevered(int id,int mask){if(mask==0)SEVERED.remove(id);else SEVERED.put(id,mask);}
 }

@@ -71,7 +71,14 @@ The server controls whether sprays can stain nearby entities through `nearbySpla
 Experimental animated locomotion defaults to off. In a singleplayer world, use the mod settings to enable it.
 On a dedicated server, set `animatedLocomotion` in `serverconfig/activeragdoll-animation-server.toml`.
 It uses the animated gait for ordinary movement and hands off to physics on impact.
-Use matching Forge builds on the server and its modded clients for the blood and wound packets.
+
+Dismemberment defaults to off. In a singleplayer world, use the same settings screen to choose Off,
+Explosions only, or On. On a dedicated server, set `dismembermentMode` to `OFF`, `EXPLOSION_ONLY`,
+or `ON` in `serverconfig/activeragdoll-dismemberment-server.toml`.
+Nearby exposed limbs can be severed by TNT and TACZ explosive projectiles. On also allows sword and axe cuts.
+Existing cuts are restored in all modes. New cuts require the [Delirium SDK with detached contact support](../native-patches/README.md).
+
+Use matching Forge builds on the server and its modded clients for the pose, blood and wound packets.
 
 ## FAQ
 

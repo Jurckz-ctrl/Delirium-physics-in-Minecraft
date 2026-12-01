@@ -52,9 +52,10 @@ public final class Net {
     }
 
     /** Render state: 7 numbers per drawn box (position as doubles, rotation as floats). */
-    public record State(int id, double[] state, boolean combatAllowed, int shotAge) {
+    public record State(int id, double[] state, boolean combatAllowed, int shotAge, int severed) {
         void write(FriendlyByteBuf buf) {
             buf.writeVarInt(id);
+            buf.writeVarInt(severed);
             buf.writeBoolean(combatAllowed);
             buf.writeByte(shotAge);
             for (int i = 0; i < Skeleton.PARTS * 7; i++) {
@@ -65,16 +66,17 @@ public final class Net {
 
         static State read(FriendlyByteBuf buf) {
             int id = buf.readVarInt();
+            int severed = buf.readVarInt();
             boolean combatAllowed = buf.readBoolean();
             int shotAge = buf.readByte();
             double[] s = new double[Skeleton.PARTS * 7];
             for (int i = 0; i < s.length; i++) s[i] = i % 7 < 3 ? buf.readDouble() : buf.readFloat();
-            return new State(id, s, combatAllowed, shotAge);
+            return new State(id, s, combatAllowed, shotAge, severed);
         }
 
         static void handle(State msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
-                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state, msg.combatAllowed, msg.shotAge)));
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state, msg.combatAllowed, msg.shotAge, msg.severed)));
             ctx.get().setPacketHandled(true);
         }
     }

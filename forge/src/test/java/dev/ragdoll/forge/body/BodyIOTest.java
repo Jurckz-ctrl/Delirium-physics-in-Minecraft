@@ -13,7 +13,7 @@ class BodyIOTest {
         double[] previous = new double[Skeleton.PARTS * 7];
         previous[3] = 1;
         double[] current = previous.clone();
-        Net.State sent = new Net.State(1, previous, false, -1);
+        Net.State sent = new Net.State(1, previous, false, -1, 0);
         assertFalse(PoseUpdates.identical(null, current, false, -1));
         assertTrue(PoseUpdates.identical(sent, current, false, -1));
 
@@ -33,7 +33,7 @@ class BodyIOTest {
     @Test
     void combatAndShotChangesAreSentEvenWhenThePoseDoesNotChange() {
         double[] pose = new double[Skeleton.PARTS * 7];
-        Net.State sent = new Net.State(1, pose, true, 0);
+        Net.State sent = new Net.State(1, pose, true, 0, 0);
         assertTrue(PoseUpdates.identical(sent, pose, true, 0));
         assertFalse(PoseUpdates.identical(sent, pose, false, 0));
         assertFalse(PoseUpdates.identical(sent, pose, true, 1));

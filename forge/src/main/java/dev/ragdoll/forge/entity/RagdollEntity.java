@@ -4,6 +4,7 @@ import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.BodyIO;
 import dev.ragdoll.forge.body.BodyManager;
+import dev.ragdoll.forge.body.Dismemberment;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.nm.NmBody;
@@ -64,6 +65,8 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     // ---- server ----
     private NmBody body;
+    private double[] pendingBodyState;
+    private int corpseAge;
     private boolean dead;
     private int terrainTimer;
     private double[] lastState;
@@ -93,6 +96,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     /** Takes over the body of a host that just died. */
     public void initFromBody(NmBody b, boolean isDead) {
         body = b;
+        getPersistentData().putInt(Dismemberment.KEY, b.severedMask());
         dead = isDead;
         entityData.set(BABY, b.size() == BipedSize.BABY);
         lastState = b.renderState();
@@ -107,6 +111,7 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     /** Called after vanilla drops and clears the slots that produced item entities. */
     public void captureEquipment(LivingEntity host) {
+        getPersistentData().putUUID("RagdollSource",host.getUUID());
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
         entityData.set(PIGLIN_SKIN,host instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin);
@@ -134,9 +139,42 @@ public class RagdollEntity extends Entity implements PoseSource {
         for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
     }
 
-    @Override protected void readAdditionalSaveData(CompoundTag tag) {}
-    @Override protected void addAdditionalSaveData(CompoundTag tag) {}
-    @Override public boolean shouldBeSaved() { return false; }
+   protected void readAdditionalSaveData(CompoundTag tag) {
+      this.dead = tag.getBoolean("Corpse");
+      this.corpseAge = Math.max(0, tag.getInt("CorpseAge"));
+      entityData.set(BABY, tag.getBoolean("BabyBody"));
+      entityData.set(LEFT_HANDED, tag.getBoolean("LeftHanded"));
+      entityData.set(SKELETON_SKIN, tag.getBoolean("SkeletonSkin"));
+      entityData.set(PIGLIN_SKIN, tag.getBoolean("PiglinSkin"));
+      entityData.set(SKIN_TEXTURE, tag.getString("SkinTexture"));
+      getPersistentData().putInt(Dismemberment.KEY, tag.getInt("Severed"));
+      if (tag.hasUUID("Source")) getPersistentData().putUUID("RagdollSource", tag.getUUID("Source"));
+      for (var entry : EQUIPMENT.entrySet())
+         entityData.set(entry.getValue(), ItemStack.of(tag.getCompound("Equipment_" + entry.getKey().getName())));
+      var values = tag.getList("BodyState", net.minecraft.nbt.Tag.TAG_DOUBLE);
+      pendingBodyState = new double[values.size()];
+      for (int i=0;i<values.size();i++) pendingBodyState[i]=values.getDouble(i);
+   }
+   protected void addAdditionalSaveData(CompoundTag tag) {
+      tag.putInt("BodyStateVersion", 1);
+      tag.putBoolean("Corpse",dead);
+      tag.putInt("CorpseAge",corpseAge);
+      tag.putBoolean("BabyBody",size()==dev.ragdoll.physics.BipedSize.BABY);
+      tag.putBoolean("LeftHanded",entityData.get(LEFT_HANDED));
+      tag.putBoolean("SkeletonSkin",skeletonSkin());
+      tag.putBoolean("PiglinSkin",piglinSkin());
+      tag.putString("SkinTexture",entityData.get(SKIN_TEXTURE));
+      tag.putInt("Severed", body != null ? body.severedMask() : getPersistentData().getInt(Dismemberment.KEY));
+      if (getPersistentData().hasUUID("RagdollSource")) tag.putUUID("Source",getPersistentData().getUUID("RagdollSource"));
+      for (var entry : EQUIPMENT.entrySet()) tag.put("Equipment_"+entry.getKey().getName(),entityData.get(entry.getValue()).save(new CompoundTag()));
+      double[] state=body!=null?body.saveBodyState():pendingBodyState;
+      var values=new net.minecraft.nbt.ListTag();
+      if(state!=null) for(double value:state) values.add(net.minecraft.nbt.DoubleTag.valueOf(value));
+      tag.put("BodyState",values);
+   }
+   public boolean shouldBeSaved() {
+      return dead && !isRemoved() && (body!=null || pendingBodyState!=null);
+   }
     @Override public Packet<ClientGamePacketListener> getAddEntityPacket() { return NetworkHooks.getEntitySpawningPacket(this); }
     @Override public boolean isPickable() { return !this.isRemoved(); }
     @Override public boolean canBeHitByProjectile() { return false; }
@@ -159,7 +197,9 @@ public class RagdollEntity extends Entity implements PoseSource {
             clientTick();
             return;
         }
-        if (body == null || (dead && this.tickCount > CORPSE_LIFETIME)) discard();
+        if(body==null && pendingBodyState!=null)restoreSavedBody();
+        if(dead)corpseAge++;
+        if (body == null || (dead && corpseAge > CORPSE_LIFETIME)) discard();
     }
 
     /** Stepped alongside the live hosts, after resolving all their pairs. */
@@ -212,7 +252,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     @Override
     public void startSeenByPlayer(ServerPlayer player) {
         super.startSeenByPlayer(player);
-        if (lastState != null) BodyIO.sendState(getId(), lastState, player);
+        if (lastState != null) BodyIO.sendState(this, lastState, player);
     }
 
     // ------------------------------------------------------------------ client side
@@ -259,5 +299,24 @@ public class RagdollEntity extends Entity implements PoseSource {
     public net.minecraft.resources.ResourceLocation skinTexture() {String value=entityData.get(SKIN_TEXTURE);return value==null || value.isBlank()?null:net.minecraft.resources.ResourceLocation.tryParse(value);}
    public void setBloodEquipment(EquipmentSlot slot,ItemStack stack) {
       if(EQUIPMENT.containsKey(slot))this.entityData.set(EQUIPMENT.get(slot),stack);
+   }
+
+   private void restoreSavedBody() {
+      double[] saved=pendingBodyState;
+      pendingBodyState=null;
+      if(saved==null || !(level() instanceof ServerLevel)) return;
+      NmBody restored=null;
+      try {
+         NmSystem system=BodyManager.nm();
+         if(system==null) return;
+         double[] feet={getX(),getY()-0.75*size().body,getZ()};
+         restored=NmBody.takeOver(system,feet,getYRot(),0,0,0,new double[3],BodyIO.collectTerrain(level(),feet),size());
+          restored.restoreBodyState(getPersistentData().getInt(Dismemberment.KEY), saved);
+         if(dead) restored.die();
+         initFromBody(restored,dead);
+      } catch(RuntimeException ex) {
+         if(restored!=null) restored.destroy();
+         RagdollForge.LOG.error("Could not restore saved ragdoll {}",getUUID(),ex);
+      }
    }
 }
