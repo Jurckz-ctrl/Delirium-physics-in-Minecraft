@@ -79,7 +79,9 @@
 
 ## 当前进度
 
-早期实验版本（0.3.1）。支持 Minecraft 1.20.1 的 Forge（主要开发方向）和 Fabric，仅限 Windows x64。
+[Forge 开发版更新记录](CHANGELOG.md#forge-v032-之后的开发版更新)
+
+早期实验版本。支持 Minecraft 1.20.1 的 Forge（已发布 0.3.2）和 Fabric（已发布 0.3.1），仅限 Windows x64。
 
 已经能用的（通过了无头测试，游戏内的实际手感还在试）：
 
