@@ -100,4 +100,4 @@ in Mojang's names.
 - **Neck grab:** GTA IV's shot reaction reaches for the wound. A head hit sends the hand to the head joint at the
   jaw, which on Minecraft's big head reads as clutching the neck; GTA never shows it because its head hits kill.
   `NmBody.keepHandsOffHeadWound` turns that reach off for living hosts hit in the head (test
-  `headShotDoesNotClutchTheNeck`). The melee flinch raises the arms in front of the chest, not to the neck.
+  `headShotDoesNotClutchTheNeck`). Forge leaves both arms free during the melee flinch and keeps the hit impulse and balance reaction.

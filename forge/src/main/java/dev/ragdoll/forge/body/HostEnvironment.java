@@ -4,6 +4,7 @@ import dev.ragdoll.forge.mixin.EntityStepAccessor;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.pose.V3;
+import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.Mth;
@@ -130,6 +131,34 @@ final class HostEnvironment {
 
     static boolean onStairTread(ServerLevel level, Mob mob) {
         return level.getBlockState(mob.blockPosition()).is(BlockTags.STAIRS);
+    }
+
+    static float stairPace(ServerLevel level, Mob mob, double wantedX, double wantedZ, boolean guided) {
+        Vec3 forward = new Vec3(wantedX - mob.getX(), 0, wantedZ - mob.getZ()).normalize();
+        if (forward.lengthSqr() < 0.5) return guided ? 0.82f : 1;
+        Vec3 pos = mob.position();
+        BlockPos ahead = BlockPos.containing(pos.add(forward.scale(0.70)));
+        if (!guided && !onStairTread(level, mob) && !level.getBlockState(mob.blockPosition().below()).is(BlockTags.STAIRS)
+                && !level.getBlockState(ahead).is(BlockTags.STAIRS) && !level.getBlockState(ahead.below()).is(BlockTags.STAIRS)) {
+            return 1;
+        }
+        float pace = guided ? 0.82f : 1;
+        AABB lane = mob.getBoundingBox().expandTowards(forward).inflate(0.12, 0.54, 0.12);
+        for (Mob leader : level.getEntitiesOfClass(Mob.class, lane,
+                entity -> entity != mob && entity.isAlive() && BodyManager.isHost(entity))) {
+            Vec3 offset = leader.position().subtract(pos);
+            double aheadDistance = offset.dot(forward);
+            double sideways = Math.abs(offset.x * forward.z - offset.z * forward.x);
+            double width = (mob.getBbWidth() + leader.getBbWidth()) * 0.5;
+            if (aheadDistance < 0.06 || aheadDistance > 1.15 || sideways > width + 0.04 || Math.abs(offset.y) > 0.65) continue;
+            var path = leader.getNavigation().getPath();
+            if (path != null && !path.isDone()) {
+                Vec3 heading = path.getNextEntityPos(leader).subtract(leader.position()).multiply(1, 0, 1).normalize();
+                if (heading.dot(forward) < -0.2) continue;
+            }
+            pace = Math.min(pace, (float) Mth.clamp((aheadDistance - width * 0.72) / 0.52, 0.38, 1));
+        }
+        return pace;
     }
 
     static double treadHeight(ServerLevel level, Mob mob, double x, double z) {

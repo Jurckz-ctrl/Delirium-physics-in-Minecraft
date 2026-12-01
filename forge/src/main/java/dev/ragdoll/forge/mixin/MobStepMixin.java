@@ -20,7 +20,7 @@ abstract class MobStepMixin {
     @Inject(method = "tick", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/Mob;blockPosition()Lnet/minecraft/core/BlockPos;"))
     private void activeragdoll$paceStairSteps(CallbackInfo ci) {
-        if (BodyManager.walkingOnStairs(mob)) mob.setSpeed(mob.getSpeed() * 0.82f);
+        mob.setSpeed(mob.getSpeed() * BodyManager.stairPace(mob, wantedX, wantedZ));
     }
 
     @Inject(method = "tick", at = @At(value = "INVOKE",
