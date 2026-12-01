@@ -87,16 +87,26 @@ public final class BodyIO {
     }
 
     private static AABB bounds(double[] state, BipedSize size, int first, int end) {
-        double[] mn = {1e18, 1e18, 1e18}, mx = {-1e18, -1e18, -1e18};
-        for (int p = first; p < end; p++) {
-            int o = p * 7;
-            double[] q = {state[o + 3], state[o + 4], state[o + 5], state[o + 6]};
-            for (int c = 0; c < Skeleton.CORNERS; c++) {
-                double[] corner = dev.ragdoll.pose.M.mul(Skeleton.BIND[p][c], size.part(p));
-                double[] w = dev.ragdoll.pose.M.add(new double[]{state[o], state[o + 1], state[o + 2]}, dev.ragdoll.pose.M.rot(q, corner));
-                for (int i = 0; i < 3; i++) { mn[i] = Math.min(mn[i], w[i]); mx[i] = Math.max(mx[i], w[i]); }
+        double minX = 1e18, minY = 1e18, minZ = 1e18;
+        double maxX = -1e18, maxY = -1e18, maxZ = -1e18;
+        for (int part = first; part < end; part++) {
+            int offset = part * 7;
+            double qx = state[offset + 3], qy = state[offset + 4], qz = state[offset + 5], qw = state[offset + 6];
+            double scale = size.part(part);
+            for (double[] bind : Skeleton.BIND[part]) {
+                double x = bind[0] * scale, y = bind[1] * scale, z = bind[2] * scale;
+                double tx = (qy * z - qz * y) * 2, ty = (qz * x - qx * z) * 2, tz = (qx * y - qy * x) * 2;
+                double wx = state[offset] + ((x + tx * qw) + (qy * tz - qz * ty));
+                double wy = state[offset + 1] + ((y + ty * qw) + (qz * tx - qx * tz));
+                double wz = state[offset + 2] + ((z + tz * qw) + (qx * ty - qy * tx));
+                minX = Math.min(minX, wx);
+                minY = Math.min(minY, wy);
+                minZ = Math.min(minZ, wz);
+                maxX = Math.max(maxX, wx);
+                maxY = Math.max(maxY, wy);
+                maxZ = Math.max(maxZ, wz);
             }
         }
-        return new AABB(mn[0], mn[1], mn[2], mx[0], mx[1], mx[2]);
+        return new AABB(minX, minY, minZ, maxX, maxY, maxZ);
     }
 }
