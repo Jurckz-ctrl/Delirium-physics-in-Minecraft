@@ -968,6 +968,36 @@ class NmBodyTest {
         b.destroy();
     }
 
+    interface FlinchParameters extends com.sun.jna.Library {
+        int nm_agent_get_param(com.sun.jna.Pointer agent, String behavior, String parameter, float[] out);
+    }
+
+    @Test
+    void meleeWithoutHandCoverStillMovesTheBody() throws ReflectiveOperationException {
+        NmBody body = stand(0);
+        try {
+            run(body, 25, 0);
+            double[] start = body.hipsMc();
+            double[] head = body.headMc();
+            double[] eye = M.add(head, new double[]{0, 0.05, 1.3});
+            body.meleeWithoutGuard(eye, M.sub(head, eye), 52);
+
+            var field = NmBody.class.getDeclaredField("agent");
+            field.setAccessible(true);
+            var agent = (com.sun.jna.Pointer) field.get(body);
+            var parameters = com.sun.jna.Native.load(CFG.resolve("delirium_physics.dll").toString(), FlinchParameters.class);
+            run(body, 12, 0);
+            float[] enabled = new float[1];
+            for (String arm : List.of("useLeftArm", "useRightArm")) {
+                nm().check(parameters.nm_agent_get_param(agent, "upperBodyFlinch", arm, enabled), "read flinch arm");
+                if (enabled[0] != 0) throw new AssertionError(arm + " can still cover the face");
+            }
+            if (start[2] - body.hipsMc()[2] < 0.15) throw new AssertionError("the melee hit lost its physical push");
+        } finally {
+            body.destroy();
+        }
+    }
+
     @Test
     void arrowToTheChest() {
         NmBody b = stand(90);   // facing -x
