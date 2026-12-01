@@ -57,12 +57,25 @@ public final class CombatPose implements PoseSource {
         } else {
             hand = entity.swingingArm == InteractionHand.OFF_HAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             action = meleeAction(entity, entity.getItemInHand(hand));
-            if (action == null || tracked.swingStarted < 0) return physics;
             float age = entity.tickCount - tracked.swingStarted + tickDelta;
-            float duration = CombatMotion.meleeTicks(action);
-            if (age < 0 || age >= duration) return physics;
-            progress = age / duration;
-            weight = Mth.clamp(Math.min(age, duration - age) / 2, 0, 1);
+            float duration = action == null ? 0 : CombatMotion.meleeTicks(action);
+            if (action != null && tracked.swingStarted >= 0 && age >= 0 && age < duration) {
+                progress = age / duration;
+                weight = Mth.clamp(Math.min(age, duration - age) / 2, 0, 1);
+            } else {
+                // Use the same server permission as attacks; never infer get-up completion on the client.
+                hand = !isRanged(entity.getMainHandItem()) && isRanged(entity.getOffhandItem())
+                        ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+                weapon = entity.getItemInHand(hand);
+                if (isRanged(weapon)) action = Action.RANGED_CARRY;
+                else if (mob.isAggressive()) action = entity instanceof Zombie
+                        && entity.getMainHandItem().isEmpty() && entity.getOffhandItem().isEmpty()
+                        ? Action.ZOMBIE_READY : Action.READY;
+                else if (!weapon.isEmpty()) action = Action.CARRY;
+                else return physics;
+                progress = 0;
+                weight = 1;
+            }
         }
 
         weight *= CLIP_WEIGHT;
