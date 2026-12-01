@@ -68,8 +68,9 @@ Open Active Ragdoll's mod settings to control ground blood, body blood, armor bl
 The server controls whether sprays can stain nearby entities through `nearbySplashes` in the world's
 `serverconfig/activeragdoll-server.toml`. It defaults to off.
 
-The experimental `animatedLocomotion` option defaults to off. A world owner can enable it in
-`serverconfig/activeragdoll-animation-server.toml` to use the animated gait for ordinary movement and hand off to physics on impact.
+Experimental animated locomotion defaults to off. In a singleplayer world, use the mod settings to enable it.
+On a dedicated server, set `animatedLocomotion` in `serverconfig/activeragdoll-animation-server.toml`.
+It uses the animated gait for ordinary movement and hands off to physics on impact.
 Use matching Forge builds on the server and its modded clients for the blood and wound packets.
 
 ## FAQ
