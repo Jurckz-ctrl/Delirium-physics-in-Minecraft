@@ -52,7 +52,11 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
+    public static final Set<EntityType<?>> HOST_TYPES = java.util.Collections.unmodifiableSet(new java.util.AbstractSet<>() {
+        public java.util.Iterator<EntityType<?>> iterator() { return new java.util.ArrayList<EntityType<?>>(HostTypes.types()).iterator(); }
+        public int size() { return HostTypes.types().size(); }
+        public boolean contains(Object type) { return HostTypes.types().contains(type); }
+    });
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
@@ -233,7 +237,7 @@ public final class BodyManager {
             if (event.getEntity() instanceof Mob m) {
                 GOLEM_CORPSES.remove(m);
                 Host h = ACTIVE.remove(m);
-                if (h != null) h.body.destroy();
+                if (h != null) {Dismemberment.save(m,h.body);h.body.destroy();}
             }
         });
         bus.addListener((ExplosionEvent.Detonate event) -> {
@@ -258,7 +262,7 @@ public final class BodyManager {
     }
 
     public static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isPassenger();
+        return HostTypes.eligible(e);
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -330,6 +334,7 @@ public final class BodyManager {
         if (locomotion) body.startWalking();
         h.terrainTimer = TERRAIN_INTERVAL;
         ACTIVE.put(mob, h);
+        if(mob.getPersistentData().getInt(Dismemberment.KEY)!=0){h.react();Dismemberment.restore(mob,body);}
         return h;
     }
 
@@ -429,7 +434,7 @@ public final class BodyManager {
                 e -> e.isAlive() && isHost(e) && level.isPositionEntityTicking(e.blockPosition()) && !ACTIVE.containsKey(e))) {
             try {
                 HostEnvironment.Vehicle threat = HostEnvironment.threat(level, mob);
-                if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
+                if (mob.getPersistentData().getInt(Dismemberment.KEY)!=0 || mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
                 } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
@@ -501,6 +506,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h) {
         Mob mob = h.mob;
         NmBody b = h.body;
+        if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
@@ -617,6 +623,26 @@ public final class BodyManager {
     }
 
     private static void updateRecovery(ServerLevel level, Host h, Vec3 hips) {
+      if(h.body.severedMask()!=0) {
+         var target=h.mob.getTarget();
+         boolean crawl=h.body.legsSevered() && target!=null && target.isAlive() && h.mob.hurtTime==0
+            && !h.burning && !h.bracing && h.air==Air.NONE && h.mob.onGround() && !h.mob.isInWater()
+            && h.body.ticks-h.reactionTick>25;
+         if(crawl) {
+            Vec3 direction=target.position().subtract(hips).multiply(1,0,1);
+            Vec3 ahead=hips.add(direction.normalize().scale(.35));
+            if(direction.horizontalDistanceSqr()>1.5 && h.mob.hasLineOfSight(target)
+               && HostEnvironment.safeWalk(level,h.mob,new Vec3(ahead.x,h.mob.getY(),ahead.z)))
+               h.body.crawl(direction.x,direction.z);
+            else h.body.stopCrawling();
+         } else h.body.stopCrawling();
+         if(!h.body.legsSevered() && !h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
+            && h.mob.hurtTime==0 && h.body.ticks-h.reactionTick>=20 && h.body.uprightAt(h.mob.getY()) && !h.body.fallen()) {
+            h.body.resumeWalking();h.locomotion=true;
+         }
+         return;
+      }
+
         NmBody b = h.body;
         Mob mob = h.mob;
         if (b.phase == NmBody.Phase.GETUP) {
@@ -1069,6 +1095,7 @@ public final class BodyManager {
             h.react();
             if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
+                Dismemberment.hit(mob,source,amount);
             } else {
                 Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
                         : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();

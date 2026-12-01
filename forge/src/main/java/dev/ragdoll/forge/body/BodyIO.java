@@ -16,6 +16,8 @@ import java.util.List;
 
 /** Shared helpers: block collision around a body, network sync of the render boxes. */
 public final class BodyIO {
+    private static final java.util.Map<Entity,double[]> SENT = new java.util.WeakHashMap<>();
+    private static final java.util.Map<Entity,Integer> SENT_MASK = new java.util.WeakHashMap<>();
     private BodyIO() {}
 
     /** Solid block boxes around a point (the static level the NM body collides with). */
@@ -53,15 +55,22 @@ public final class BodyIO {
 
     /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */
     public static void sendState(Entity entity, double[] state) {
-        Net.toTracking(entity, new Net.State(entity.getId(), state.clone()));
+        int mask=entity.getPersistentData().getInt(Dismemberment.KEY);
+        if(SENT_MASK.getOrDefault(entity,-1)==mask && PoseUpdates.identical(SENT.get(entity),state))return;
+        SENT_MASK.put(entity,mask);
+        double[] snapshot = state.clone();
+        SENT.put(entity, snapshot);
+        Net.toTracking(entity, new Net.State(entity.getId(), snapshot,entity.getPersistentData().getInt(Dismemberment.KEY)));
     }
 
     public static void sendState(int entityId, double[] state, ServerPlayer player) {
-        Net.toPlayer(player, new Net.State(entityId, state.clone()));
+        Net.toPlayer(player, new Net.State(entityId, state.clone(),player.level().getEntity(entityId)==null?0:player.level().getEntity(entityId).getPersistentData().getInt(Dismemberment.KEY)));
     }
 
     /** Tells the players to draw the entity with its own animations again. */
     public static void sendDrop(Entity entity) {
+        SENT.remove(entity);
+        SENT_MASK.remove(entity);
         Net.toTracking(entity, new Net.Drop(entity.getId()));
     }
 
