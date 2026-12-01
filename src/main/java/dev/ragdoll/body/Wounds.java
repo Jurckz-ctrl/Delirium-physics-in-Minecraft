@@ -85,7 +85,11 @@ public final class Wounds {
     /** Sticks an arrow where its flight line enters the drawn body, its head 1.5 px in. */
     public static Entry addArrow(Entity owner, double[] state, double[] fromMc, double[] dirMc, BipedSize size) {
         Entry e = entry(state, fromMc, dirMc, 12, size);
-        if (e == null) return null;
+        if (e != null) addArrow(owner, e);
+        return e;
+    }
+
+    public static void addArrow(Entity owner, Entry e) {
         double[] l = M.add(e.local(), M.mul(e.localDir(), 1.5 / 16));
         double[] ld = e.localDir();
         // L space -> absolute model px: (-16x, -16y, 16z); directions likewise
@@ -95,7 +99,6 @@ public final class Wounds {
         if (list.size() >= MAX_ARROWS) list.remove(0);
         list.add(arrow);
         send(owner, PlayerLookup.tracking(owner));
-        return e;
     }
 
     /** Blood where a blow along `dirMc` from `fromMc` meets the drawn body (or at `fallback`). */

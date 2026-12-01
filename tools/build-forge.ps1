@@ -28,6 +28,7 @@ try {
     $jar = Get-ChildItem (Join-Path $root 'forge\build\libs') -Filter $pattern |
             Where-Object { $_.Name -notmatch 'sources|slim' -and ($Private -or $_.Name -notmatch 'private') } |
             Sort-Object LastWriteTime | Select-Object -Last 1
+    if (!$jar) { throw 'Forge build completed without a mod JAR' }
     "built: $($jar.FullName)"
     if ($Private -and $env:ACTIVERAGDOLL_PRIVATE_OUT) {
         New-Item -ItemType Directory -Force $env:ACTIVERAGDOLL_PRIVATE_OUT | Out-Null
@@ -38,8 +39,6 @@ try {
     }
     if ($Install) {
         if (-not $env:ACTIVERAGDOLL_FORGE_MODS) { throw 'Set ACTIVERAGDOLL_FORGE_MODS to the Forge instance mods folder' }
-        Get-ChildItem $env:ACTIVERAGDOLL_FORGE_MODS -Filter '*active-ragdoll-forge-*.jar' | Remove-Item -Confirm:$false
-        Copy-Item $jar.FullName $env:ACTIVERAGDOLL_FORGE_MODS
-        "installed into $env:ACTIVERAGDOLL_FORGE_MODS"
+        & (Join-Path $PSScriptRoot 'install-forge.ps1') -JarPath $jar.FullName -ModsDirectory $env:ACTIVERAGDOLL_FORGE_MODS
     }
 } finally { Pop-Location }
