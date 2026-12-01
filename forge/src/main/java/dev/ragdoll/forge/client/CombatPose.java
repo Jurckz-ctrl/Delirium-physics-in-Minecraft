@@ -26,10 +26,12 @@ public final class CombatPose implements PoseSource {
     private final Quaternionf[] rotations = new Quaternionf[4];
 
     public static PoseSource apply(PoseSource physics, ClientBodies.Pose tracked, LivingEntity entity, float tickDelta) {
-        if (!(entity instanceof Mob mob) || !tracked.combatAllowed || !entity.isAlive() || entity.hurtTime > 0) {
+        if (!(entity instanceof Mob mob) || (tracked == null ? !dev.ragdoll.forge.body.BodyManager.animatedLocomotion() : !tracked.combatAllowed) || !entity.isAlive() || entity.hurtTime > 0) {
             return physics;
         }
 
+        int shotTicks=tracked==null?-1:tracked.shotAge;
+        int swingStart=tracked==null?(entity.swinging?entity.tickCount-entity.swingTime:-1):tracked.swingStarted;
         InteractionHand hand = entity.isUsingItem() ? entity.getUsedItemHand() : InteractionHand.MAIN_HAND;
         ItemStack weapon = entity.getItemInHand(hand);
         if (!entity.isUsingItem() && !entity.swinging && !isRanged(weapon) && isRanged(entity.getOffhandItem())) {
@@ -37,11 +39,14 @@ public final class CombatPose implements PoseSource {
             weapon = entity.getOffhandItem();
         }
 
+        InteractionHand carryHand = !isRanged(entity.getMainHandItem()) && isRanged(entity.getOffhandItem())
+                ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
+        Action carry = carryAction(mob, entity.getItemInHand(carryHand));
         Action action;
         float progress;
         float weight;
-        float shotAge = tracked.shotAge + tickDelta;
-        if (isRanged(weapon) && tracked.shotAge >= 0 && shotAge < CombatMotion.SHOT_TICKS) {
+        float shotAge = shotTicks + tickDelta;
+        if (isRanged(weapon) && shotTicks >= 0 && shotAge < CombatMotion.SHOT_TICKS) {
             action = weapon.getItem() instanceof BowItem ? Action.BOW_RELEASE : Action.RELEASE;
             progress = shotAge / CombatMotion.SHOT_TICKS;
             weight = Mth.clamp((CombatMotion.SHOT_TICKS - shotAge) / 4, 0, 1);
@@ -57,29 +62,22 @@ public final class CombatPose implements PoseSource {
         } else {
             hand = entity.swingingArm == InteractionHand.OFF_HAND ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
             action = meleeAction(entity, entity.getItemInHand(hand));
-            float age = entity.tickCount - tracked.swingStarted + tickDelta;
+            float age = entity.tickCount - swingStart + tickDelta;
             float duration = action == null ? 0 : CombatMotion.meleeTicks(action);
-            if (action != null && tracked.swingStarted >= 0 && age >= 0 && age < duration) {
+            if (action != null && swingStart >= 0 && age >= 0 && age < duration) {
                 progress = age / duration;
                 weight = Mth.clamp(Math.min(age, duration - age) / 2, 0, 1);
             } else {
-                // Use the same server permission as attacks; never infer get-up completion on the client.
-                hand = !isRanged(entity.getMainHandItem()) && isRanged(entity.getOffhandItem())
-                        ? InteractionHand.OFF_HAND : InteractionHand.MAIN_HAND;
-                weapon = entity.getItemInHand(hand);
-                if (isRanged(weapon)) action = Action.RANGED_CARRY;
-                else if (mob.isAggressive()) action = entity instanceof Zombie
-                        && entity.getMainHandItem().isEmpty() && entity.getOffhandItem().isEmpty()
-                        ? Action.ZOMBIE_READY : Action.READY;
-                else if (!weapon.isEmpty()) action = Action.CARRY;
-                else return physics;
+                hand = carryHand;
+                action = carry;
+                if (action == null) return physics;
                 progress = 0;
                 weight = 1;
             }
         }
 
-        weight *= CLIP_WEIGHT;
-        if (weight <= 0) return physics;
+        boolean blendCarry = carry != null && hand == carryHand && action != carry;
+        if (weight <= 0 && !blendCarry) return physics;
         boolean leftMain = (entity.getMainArm() == HumanoidArm.LEFT) == (hand == InteractionHand.MAIN_HAND);
         double[] chestPosition = new double[3];
         Quaternionf chestRotation = new Quaternionf();
@@ -93,12 +91,23 @@ public final class CombatPose implements PoseSource {
         float yaw = (float) Math.toRadians(Mth.clamp(aimYaw, -55, 55) * (leftMain ? -1 : 1));
         float pitch = (float) Math.toRadians(Mth.clamp(entity.getViewXRot(tickDelta), -50, 50));
         CombatMotion.Frame frame = CombatMotion.sample(action, progress, pitch, yaw);
-        return new CombatPose(physics, frame, leftMain, weight, tickDelta, chestPosition, chestRotation);
+        if (blendCarry) frame = CombatMotion.blend(CombatMotion.sample(carry, 0, pitch, yaw), frame, weight);
+        return new CombatPose(physics, frame, leftMain, (blendCarry ? 1 : weight) * CLIP_WEIGHT,
+                tickDelta, chestPosition, chestRotation);
     }
 
     static PoseSource attach(PoseSource physics, CombatMotion.Frame frame, boolean left, float weight) {
         double[] p=new double[3];Quaternionf q=new Quaternionf();physics.lerpPart(Skeleton.BODY,0,p,q);
         return new CombatPose(physics,frame,left,weight,0,p,q);
+    }
+
+    private static Action carryAction(Mob mob, ItemStack stack) {
+        if (isRanged(stack)) return Action.RANGED_CARRY;
+        if (mob.isAggressive()) {
+            return mob instanceof Zombie && mob.getMainHandItem().isEmpty() && mob.getOffhandItem().isEmpty()
+                    ? Action.ZOMBIE_READY : Action.READY;
+        }
+        return stack.isEmpty() ? null : Action.CARRY;
     }
 
     private static boolean isRanged(ItemStack stack) {

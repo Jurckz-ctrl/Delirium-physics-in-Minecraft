@@ -259,7 +259,7 @@ public final class BodyManager {
             if(entity.getPersistentData().contains(BloodMarks.KEY))dev.ragdoll.forge.net.Net.toPlayer(player,new dev.ragdoll.forge.net.Net.Marks(entity.getId(),BloodMarks.data(entity)));
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
-                    Host h = ensure(mob, player.serverLevel(), true);
+                    Host h = animatedLocomotion() ? ACTIVE.get(mob) : ensure(mob, player.serverLevel(), true);
                     if (h != null) BodyIO.sendState(mob.getId(), h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
                 } catch (RuntimeException e) {
                     RagdollForge.LOG.error("Could not start physical rendering for {}", mob, e);
@@ -349,6 +349,10 @@ public final class BodyManager {
                 locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
                 BodyIO.collectTerrain(level, feet), mob.isBaby() ? BipedSize.BABY : BipedSize.ADULT);
         body.health = nmHealth(mob);
+        if(animatedLocomotion()) {
+            try {body.takeAnimationPose(AnimationFrames.sample(mob,body.origin,1),AnimationFrames.sample(mob,body.origin,0),NmBody.DT);}
+            catch(RuntimeException | LinkageError error){body.destroy();throw error;}
+        }
         body.setStrength(1 + 0.6 * mob.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
         h = new Host(mob, body);
         h.locomotion = locomotion;
@@ -458,7 +462,7 @@ public final class BodyManager {
                 if (mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
-                } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
+                } else if (!animatedLocomotion() && mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
                         && (HostEnvironment.walking(mob) || (mob.onGround() && bowTarget(mob) != null))) {
                     ensure(mob, level, true);
                 }
@@ -595,7 +599,7 @@ public final class BodyManager {
         boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
-        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return true;
+        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
         b.tick(idle);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
@@ -652,6 +656,7 @@ public final class BodyManager {
             if (h.riseFeet != null) mob.setOnGround(true);
         }
         updateRecovery(level, h, hips);
+        if(canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
         return true;
@@ -1057,7 +1062,7 @@ public final class BodyManager {
         if (!attacker.isAlive() || !isHost(attacker) || !(attacker.level() instanceof ServerLevel level)) return;
         Host h = ACTIVE.get(attacker);
         try {
-            if (h == null) h = ensure(attacker, level, true);
+            if (h == null && !animatedLocomotion()) h = ensure(attacker, level, true);
             if (h == null) return;
             NmBody b = h.body;
             if (!h.locomotion || h.air != Air.NONE || b.phase != NmBody.Phase.ACTIVE || b.navigationLanding()
@@ -1495,4 +1500,13 @@ public final class BodyManager {
          new double[]{mob.getX(),mob.getY(),mob.getZ()},mob.isBaby()?dev.ragdoll.physics.BipedSize.BABY:dev.ragdoll.physics.BipedSize.ADULT);
       return null;
    }
+    private static boolean canReturnToAnimation(Host h,boolean contact,boolean vehicle) {
+        return animatedLocomotion() && h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
+            && h.handSupport == null && !vehicle && !contact && h.mob.hurtTime == 0 && h.mob.onGround()
+            && h.attackSwingUntil == 0 && !h.body.usingStepSupport() && !h.body.navigationLanding()
+            && !h.mob.isInWater() && !h.mob.onClimbable() && h.body.uprightAt(h.mob.getY()) && !h.body.fallen();
+    }
+    public static boolean animatedLocomotion() {
+        return dev.ragdoll.forge.AnimationOptions.SERVER.isLoaded() && dev.ragdoll.forge.AnimationOptions.ENABLED.get();
+    }
 }

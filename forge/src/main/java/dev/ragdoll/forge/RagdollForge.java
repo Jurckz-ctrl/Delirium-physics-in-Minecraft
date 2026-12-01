@@ -51,6 +51,7 @@ public class RagdollForge {
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, RagdollOptions.SPEC);
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, BloodOptions.CLIENT);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, BloodOptions.SERVER);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, AnimationOptions.SERVER, "activeragdoll-animation-server.toml");
         modBus.addListener(this::setup);
         BodyManager.register(MinecraftForge.EVENT_BUS);
         MinecraftForge.EVENT_BUS.addListener(RagdollForge::registerCommands);
