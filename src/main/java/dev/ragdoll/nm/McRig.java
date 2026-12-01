@@ -340,7 +340,7 @@ public final class McRig {
         return renderState(bones, origin, BipedSize.ADULT);
     }
 
-    static double[] renderState(double[][] bones, double[] origin, BipedSize size) {
+    public static double[] renderState(double[][] bones, double[] origin, BipedSize size) {
         double[] st = new double[PARTS * 7];
         for (int p = 0; p < PARTS; p++) {
             int b = PART_BONE[p];
