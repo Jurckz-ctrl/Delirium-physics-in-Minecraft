@@ -211,7 +211,7 @@ public final class NmBody {
     }
     public double[] dirToNm(double[] d) { return new double[]{d[0], -d[2], d[1]}; }
     public double[] dirToMc(double[] d) { return new double[]{d[0], d[2], -d[1]}; }
-    private static float[] f(double[] v) { return new float[]{(float) v[0], (float) v[1], (float) v[2]}; }
+    private static float[] f(double[] v) { float[] out=new float[v.length]; for(int i=0;i<v.length;i++)out[i]=(float)v[i]; return out; }
 
     /** Test hook: a flat NM floor at a Minecraft height. */
     public void addFloor(double yMc) {
@@ -522,7 +522,7 @@ public final class NmBody {
         nm.check(L.nm_agent_get_com(agent, null, velocity), "walking velocity");
         double ax = (speed * x - velocity[0]) * 0.18, ay = (-speed * z - velocity[1]) * 0.18;
         double scale = 0.22 / Math.max(0.22, Math.hypot(ax, ay));
-        nm.check(L.nm_agent_add_velocity(agent, new float[]{(float) (ax * scale), (float) (ay * scale), 0}), "walking acceleration");
+        nm.check(addAttachedVelocity( new float[]{(float) (ax * scale), (float) (ay * scale), 0}), "walking acceleration");
     }
 
     private void endTurnStick() {
@@ -609,7 +609,7 @@ public final class NmBody {
             L.nm_msg_send_text(agent, world, "stopAllBehaviours");
             nm.check(L.nm_agent_task_relax(agent, 2, 0.75f), "loosen the launched body");
         }
-        nm.check(L.nm_agent_add_velocity(agent, f(dirToNm(M.sub(motion, motionMc())))), "transfer the launch velocity");
+        nm.check(addAttachedVelocity( f(dirToNm(M.sub(motion, motionMc())))), "transfer the launch velocity");
     }
 
     /** Follow the height resolved by vanilla while the limbs keep their physical motion. */
@@ -667,13 +667,13 @@ public final class NmBody {
     private double[] hipsOffset = {0, 0, 0};
 
     public double[] renderState() {
-        if (!ledgeCaught) return McRig.renderState(bones, origin, size);
+        if (!ledgeCaught) return detachedState(McRig.renderState(bones, origin, size));
         double[][] visible = bones.clone();
         // Rig FK keeps limb lengths fixed. The physical wrist can lie past it while a hand bears weight.
         // Keep shoulders attached to the torso and let the mesh bridge the elbow to the actual wrist.
         alignGrippingArm(visible, McRig.L_FORE, McRig.L_HAND, leftGrip);
         alignGrippingArm(visible, McRig.R_FORE, McRig.R_HAND, rightGrip);
-        return McRig.renderState(visible, origin, size);
+        return detachedState(McRig.renderState(visible, origin, size));
     }
 
     private void alignGrippingArm(double[][] visible, int forearm, int hand, double[] grip) {
@@ -735,7 +735,7 @@ public final class NmBody {
         nm.check(L.nm_agent_apply_impulse(agent, part, f(toNm(new double[]{point.x, point.y, point.z})),
                 new float[]{(float) (impulse.x * local), (float) (-impulse.z * local), (float) (impulse.y * local)}),
                 "body contact impulse");
-        nm.check(L.nm_agent_add_velocity(agent,
+        nm.check(addAttachedVelocity(
                 new float[]{(float) (impulse.x * bulk), (float) (-impulse.z * bulk), (float) (impulse.y * bulk)}),
                 "body contact momentum");
         bodyContact = true;
@@ -943,7 +943,7 @@ public final class NmBody {
         double braking = M.clamp(-2.7 - motion[1], 0, 0.85);
         if (adjustment < 0 || braking > 0) {
             double[] correction = M.add(M.mul(outward, adjustment), new double[]{0, braking, 0});
-            nm.check(L.nm_agent_add_velocity(agent, f(dirToNm(correction))), "reach towards a ledge");
+            nm.check(addAttachedVelocity( f(dirToNm(correction))), "reach towards a ledge");
         }
     }
 
@@ -951,7 +951,7 @@ public final class NmBody {
         L.nm_msg_send_text(agent, world, "highFall start=false");
         // Give short fitted arms time to close on a reachable edge during the Minecraft fall.
         double braking = Math.max(0, -1.8 - verticalSpeed());
-        if (braking > 0) L.nm_agent_add_velocity(agent, new float[]{0, 0, (float) braking});
+        if (braking > 0) addAttachedVelocity( new float[]{0, 0, (float) braking});
         leftGrip = left.clone();
         rightGrip = right.clone();
         ledgeCaught = false;
@@ -970,7 +970,7 @@ public final class NmBody {
         double below = edgeY - hipsMc()[1];
         double desired = M.clamp((below - 1.04) * 7, -2.0, 1.4);
         double assist = M.clamp(desired - verticalSpeed(), 0, 1.0);
-        if (assist > 0) nm.check(L.nm_agent_add_velocity(agent, new float[]{0, 0, (float) assist}), "take the ledge load");
+        if (assist > 0) nm.check(addAttachedVelocity( new float[]{0, 0, (float) assist}), "take the ledge load");
     }
 
     public void releaseGrab() {
@@ -1055,7 +1055,7 @@ public final class NmBody {
         double x = (speed * dx / length - velocity[0]) * 0.18;
         double y = (-speed * dz / length - velocity[1]) * 0.18;
         double scale = 0.22 / Math.max(0.22, Math.hypot(x, y));
-        nm.check(L.nm_agent_add_velocity(agent, new float[]{(float) (x * scale), (float) (y * scale), 0}), "walking acceleration");
+        nm.check(addAttachedVelocity( new float[]{(float) (x * scale), (float) (y * scale), 0}), "walking acceleration");
     }
 
     /**
@@ -1278,7 +1278,7 @@ public final class NmBody {
      * at a point only flings the limb it strikes off a limp body; the rest stays where it falls.
      */
     public void kick(double[] velocityMc) {
-        nm.check(L.nm_agent_add_velocity(agent, f(dirToNm(velocityMc))), "kick the body");
+        nm.check(addAttachedVelocity( f(dirToNm(velocityMc))), "kick the body");
     }
 
     public void explosion(double[] atMc, double radius, double speed) {
@@ -1293,6 +1293,7 @@ public final class NmBody {
 
     /** Killed: limp, never gets up (the guide's kill recipe). */
     public void die() {
+        stopCrawling();
         releaseIdleArms();
         finishStepSupport();
         stopWalking();
@@ -1318,6 +1319,7 @@ public final class NmBody {
 
     /** Play the clip on the collision surface and plant its final stance at the approved feet. */
     public void startGetUp(double[] feetMc, float facing) {
+        if(severedMask!=0)return;
         releaseIdleArms();
         resetGetUpWait();
         float[] head = new float[3];
@@ -1423,4 +1425,211 @@ public final class NmBody {
         if (agent != null) { L.nm_agent_destroy(agent); agent = null; }
         if (world != null) { L.nm_world_destroy(world); world = null; }
     }
+    private int severedMask;
+    private final double[][] detachedOffsets=new double[10][],detachedRotations=new double[10][];
+    private boolean crawling;
+   public int severedMask() {return severedMask;}
+   public boolean legsSevered() {return (severedMask&0x3c0)!=0;}
+   public double[] saveDetachedState() {
+      return snapshot(false);
+   }
+   public double[] saveBodyState() { return snapshot(true); }
+   private double[] snapshot(boolean allParts) {
+      int count=fitted.contactShapes().length;double[] out=new double[count*13+70];float[] transforms=new float[count*7];
+      nm.check(L.nm_agent_get_part_transforms(agent,transforms,count),"save detached poses");
+      for(int i=0;i<count;i++) if(allParts || detachedNative(i)) {
+         double[] mc=toMc(new double[]{transforms[i*7],transforms[i*7+1],transforms[i*7+2]});
+         System.arraycopy(mc,0,out,i*13,3);
+         for(int j=0;j<4;j++)out[i*13+3+j]=transforms[i*7+3+j];
+         float[] linear=new float[3],angular=new float[3];L.nm_agent_get_part_velocity(agent,i,linear,angular);
+         for(int j=0;j<3;j++){out[i*13+7+j]=linear[j];out[i*13+10+j]=angular[j];}
+      }
+      // Mesh-to-native offsets depend on the pose at the original cut. Recomputing
+      // them from the reloaded host can shift or twist an otherwise restored piece.
+      for (int part=0;part<10;part++) if ((severedMask & (1<<part)) != 0) {
+         System.arraycopy(detachedOffsets[part],0,out,count*13+part*7,3);
+         System.arraycopy(detachedRotations[part],0,out,count*13+part*7+3,4);
+      }
+      return out;
+   }
+   public void restoreBodyState(int mask, double[] saved) {
+      int count = fitted.contactShapes().length;
+      if (severedMask != 0 || saved == null || saved.length != count * 13 + 70)
+         throw new IllegalArgumentException("Invalid full body snapshot");
+      for (double value : saved) if (!Double.isFinite(value)) throw new IllegalArgumentException("Nonfinite body snapshot");
+      for (int part=0; part<count; part++) {
+         double norm=0;
+         for (int j=3; j<7; j++) norm+=saved[part*13+j]*saved[part*13+j];
+         if (norm<0.9 || norm>1.1) throw new IllegalArgumentException("Invalid body rotation");
+      }
+      for (int part=0; part<count; part++) {
+         int o=part*13;
+         nm.check(L.nm_agent_set_part_state(agent,part,f(toNm(Arrays.copyOfRange(saved,o,o+3))),
+            f(Arrays.copyOfRange(saved,o+3,o+7)), f(Arrays.copyOfRange(saved,o+7,o+10)),
+            f(Arrays.copyOfRange(saved,o+10,o+13))), "restore full body part");
+      }
+      readPose();
+      restoreDetachedState(mask,saved);
+      readPose();
+   }
+   public void restoreDetachedState(int mask, double[] saved) {
+      if (severedMask != 0) throw new IllegalStateException("Detached state must be restored before cutting");
+      int nativeLength = fitted.contactShapes().length * 13;
+      // Legacy snapshots contained native state only.
+      boolean valid = saved != null && (saved.length == nativeLength || saved.length == nativeLength + 70);
+      if (valid) for (double value : saved) if (!Double.isFinite(value)) { valid = false; break; }
+      int[] parents = new int[fitted.contactShapes().length];
+      int[] parent = new int[1];
+      for (int i = 0; i < parents.length; i++) {
+         nm.check(L.nm_build_part_info(fitted.build(), i, null, null, null, parent), "restore limb hierarchy");
+         parents[i] = parent[0];
+      }
+      for (int upper : new int[]{2, 4, 6, 8, 0}) {
+         if ((mask & (upper==0 ? 1 : 3 << upper)) == 0) continue;
+         int root = nm.map[McRig.PART_BONE[upper]];
+         List<Integer> parts = new ArrayList<>();
+         boolean validLimb = valid;
+         for (int i = 0; i < parents.length; i++) {
+            int ancestor = i;
+            for (int depth = 0; ancestor >= 0 && depth < parents.length; depth++) {
+               if (ancestor == root) { parts.add(i); break; }
+               ancestor = parents[ancestor];
+            }
+         }
+         if (validLimb) for (int part : parts) {
+            double norm = 0;
+            for (int j = 3; j < 7; j++) norm += saved[part * 13 + j] * saved[part * 13 + j];
+            if (norm < .9 || norm > 1.1) { validLimb = false; break; }
+         }
+         // An old/malformed pose must still preserve the missing-limb mask. Never
+         // restore only some joints of a limb, which would stretch its constraints.
+         severLimb(upper, validLimb ? () -> {
+            for (int part : parts) {
+               int o = part * 13;
+               nm.check(L.nm_agent_set_part_state(agent, part, f(toNm(Arrays.copyOfRange(saved, o, o + 3))),
+                  f(Arrays.copyOfRange(saved, o + 3, o + 7)), f(Arrays.copyOfRange(saved, o + 7, o + 10)),
+                  f(Arrays.copyOfRange(saved, o + 10, o + 13))), "restore limb before severing");
+            }
+         } : null);
+         if (validLimb && saved.length == nativeLength + 70) {
+            boolean validMesh = true;
+            for (int part=upper;part<=upper+(upper==0?0:1);part++) {
+               double norm=0;
+               for(int j=3;j<7;j++) norm+=saved[nativeLength+part*7+j]*saved[nativeLength+part*7+j];
+               if(norm<.9 || norm>1.1) validMesh=false;
+            }
+            if(validMesh) for (int part=upper;part<=upper+(upper==0?0:1);part++) {
+               int o=nativeLength+part*7;
+               detachedOffsets[part]=Arrays.copyOfRange(saved,o,o+3);
+               detachedRotations[part]=Arrays.copyOfRange(saved,o+3,o+7);
+            }
+         }
+      }
+   }
+   private boolean detachedNative(int part) {return severedMask!=0 && L.nm_agent_is_severed(agent,part)==1;}
+   private int addAttachedVelocity(float[] delta) {
+      if(severedMask==0) return L.nm_agent_add_velocity(agent,delta);
+      int count=fitted.contactShapes().length;
+      float[] transforms=new float[count*7],linear=new float[3],angular=new float[3];
+      nm.check(L.nm_agent_get_part_transforms(agent,transforms,count),"attached velocity poses");
+      for(int i=0;i<count;i++) if(!detachedNative(i)) {
+         nm.check(L.nm_agent_get_part_velocity(agent,i,linear,angular),"attached velocity");
+         for(int axis=0;axis<3;axis++)linear[axis]+=delta[axis];
+         nm.check(L.nm_agent_set_part_state(agent,i,Arrays.copyOfRange(transforms,i*7,i*7+3),Arrays.copyOfRange(transforms,i*7+3,i*7+7),linear,angular),"accelerate attached part");
+      }
+      return 0;
+   }
+   public void stopCrawling() {
+      if(crawling) {L.nm_msg_send_text(agent,world,"pointArm start=false");crawling=false;}
+   }
+   public void crawl(double dx,double dz) {
+      double length=Math.hypot(dx,dz);
+      if(!legsSevered() || (severedMask&0x3c)==0x3c || phase!=Phase.ACTIVE || length<1e-5) {stopCrawling();return;}
+      double[] hips=hipsMc(),chest=chestMc();
+      dx/=length;dz/=length;
+      int cycle=ticks%24;
+      boolean left=(severedMask&(1<<2))!=0 || (severedMask&(1<<4))==0 && cycle>=12;
+      if(!crawling || cycle==0 || cycle==12) {
+         double[] target=M.mul(toNm(new double[]{chest[0]+dx*.45,chest[1]-.12,chest[2]+dz*.45}),1/fitted.scale());
+         nm.check(L.nm_msg_send_text(agent,world,"pointArm start=true useLeftArm="+left+" armStiffness=8 armDamping=0.9 armStraightness=0.8 target="+target[0]+","+target[1]+","+target[2]),"crawl reach");
+      }
+      crawling=true;
+      if(cycle%12>=4 && cycle%12<=8) {
+         nm.check(L.nm_agent_get_part_velocity(agent,0,velocity,null),"crawl pelvis speed");
+         double speed=velocity[0]*dx-velocity[1]*dz;
+         if(speed<.45) {
+            double force=imp(20)*Math.min(1,(.45-speed)/.2);
+            nm.check(L.nm_agent_apply_impulse(agent,nm.map[McRig.SPINE2],f(toNm(chest)),f(dirToNm(new double[]{dx*force,0,dz*force}))),"crawl pull");
+         }
+      }
+   }
+   public boolean severHead() { return severLimb(0, null); }
+   private double[] detachedState(double[] state) {
+      if(severedMask==0) return state;
+      float[] transforms=new float[fitted.contactShapes().length*7];
+      nm.check(L.nm_agent_get_part_transforms(agent,transforms,fitted.contactShapes().length),"detached limb pose");
+      for(int part=0;part<10;part++) if((severedMask&(1<<part))!=0) {
+         int offset=nm.map[McRig.PART_BONE[part]]*7,o=part*7;
+         double[] q=McRig.nmToMcRot(new double[]{transforms[offset+3],transforms[offset+4],transforms[offset+5],transforms[offset+6]});
+         double[] position=M.add(toMc(new double[]{transforms[offset],transforms[offset+1],transforms[offset+2]}),M.rot(q,detachedOffsets[part]));
+         double[] rotation=M.qMul(q,detachedRotations[part]);
+         System.arraycopy(position,0,state,o,3);System.arraycopy(rotation,0,state,o+3,4);
+      }
+      return state;
+   }
+   public boolean severLimb(int upper) {
+      return upper!=0 && severLimb(upper, null);
+   }
+   private boolean severLimb(int upper, Runnable beforeSever) {
+      if(upper!=0 && upper!=2 && upper!=4 && upper!=6 && upper!=8) return false;
+      if((severedMask&(1<<upper))!=0) return false;
+      finishStepSupport();cancelNavigationLanding();stopWalking();
+      double[] state=renderState();
+      float[] nativePose=new float[fitted.contactShapes().length*7];
+      nm.check(L.nm_agent_get_part_transforms(agent,nativePose,fitted.contactShapes().length),"capture sever pose");
+      for(int part=upper;part<=upper+(upper==0?0:1);part++) {
+         int offset=nm.map[McRig.PART_BONE[part]]*7;
+         double[] nativeQ={nativePose[offset+3],nativePose[offset+4],nativePose[offset+5],nativePose[offset+6]};
+         double[] mcQ=McRig.nmToMcRot(nativeQ),centre=toMc(new double[]{nativePose[offset],nativePose[offset+1],nativePose[offset+2]});
+         int o=part*7;double[] renderQ={state[o+3],state[o+4],state[o+5],state[o+6]};
+         detachedOffsets[part]=M.rot(M.qConj(mcQ),M.sub(new double[]{state[o],state[o+1],state[o+2]},centre));
+         detachedRotations[part]=M.qMul(M.qConj(mcQ),renderQ);
+      }
+      // Capture mesh offsets at the host pose, then restore native parts without
+      // stepping the still-connected joints before the SDK separates the limb.
+      if (beforeSever != null) beforeSever.run();
+      nm.check(L.nm_agent_sever(agent,world,nm.map[McRig.PART_BONE[upper]],null,null),"sever limb");
+      severedMask|=upper==0?1:(3<<upper);
+      readPose();return true;
+   }
+   public boolean takeAnimationPose(double[][] current, double[][] previous, float frameSeconds) {
+      if (phase == Phase.DEAD || severedMask != 0) return false;
+      validateAnimationFrame(current);
+      if (previous != null) validateAnimationFrame(previous);
+      if (!Float.isFinite(frameSeconds) || frameSeconds <= 0 || frameSeconds > 0.25f)
+         throw new IllegalArgumentException("Animation interval must be within (0, 0.25]");
+      finishStepSupport();cancelNavigationLanding();cancelGetUp();
+      if (leftGrip != null) releaseGrab();
+      stopWalking();releaseIdleArms();
+      nm.check(L.nm_agent_task_stop(agent),"stop animation predecessor");
+      nm.check(L.nm_msg_send_text(agent,world,"stopAllBehaviours"),"release animated behaviours");
+      nm.check(L.nm_agent_keyframe(agent,"fb",0),"release animation keyframes");
+      nm.check(L.nm_agent_follow(agent,"fb",0),"release animation follow");
+      nm.check(L.nm_rig_incoming(rig,agent,null),"clear animation target");
+      nm.check(L.nm_rig_take(rig,agent,nativeRigFrames(current),previous==null?null:nativeRigFrames(previous),
+         previous==null?0:frameSeconds),"take animation pose and momentum");
+      readPose();
+      nm.check(L.nm_agent_task_balance(agent,world,health<140?"WEAK":"*",null),"balance after animation");
+      resetGetUpWait();
+      return true;
+   }
+   private static void validateAnimationFrame(double[][] frame) {
+      if(frame==null || frame.length!=McRig.BONES) throw new IllegalArgumentException("Invalid animation bone count");
+      for(double[] bone:frame) {
+         if(bone==null || bone.length!=7) throw new IllegalArgumentException("Invalid animation bone frame");
+         for(double v:bone) if(!Double.isFinite(v)) throw new IllegalArgumentException("Nonfinite animation frame");
+         double norm=0;for(int i=3;i<7;i++)norm+=bone[i]*bone[i];
+         if(norm<0.99 || norm>1.01) throw new IllegalArgumentException("Animation rotation is not normalized");
+      }
+   }
 }
