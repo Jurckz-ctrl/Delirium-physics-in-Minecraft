@@ -45,6 +45,10 @@ public final class Wounds {
     }
 
     public static Entry entry(double[] state, double[] from, double[] dir, double maxLen, BipedSize size) {
+        return entry(state, from, dir, maxLen, size, false);
+    }
+
+    public static Entry entry(double[] state, double[] from, double[] dir, double maxLen, BipedSize size, boolean slimLimbs) {
         if (state == null) return null;
         double[] d = M.norm(dir);
         Entry best = null;
@@ -60,6 +64,11 @@ public final class Wounds {
             boolean miss = false;
             for (int a = 0; a < 3 && !miss; a++) {
                 double mn = Skeleton.LMIN[p][a], mx = Skeleton.LMAX[p][a];
+                if (slimLimbs && p >= Skeleton.R_UARM && a != 1) {
+                    double center = (mn + mx) * 0.5;
+                    mn = (mn + center) * 0.5;
+                    mx = (mx + center) * 0.5;
+                }
                 if (Math.abs(ld[a]) < 1e-9) {
                     if (lo[a] < mn || lo[a] > mx) miss = true;
                 } else {
@@ -81,7 +90,11 @@ public final class Wounds {
     /** Sticks an arrow where its flight line enters the drawn body, its head 1.5 px in. */
     public static Entry addArrow(Entity owner, double[] state, double[] fromMc, double[] dirMc, BipedSize size) {
         Entry e = entry(state, fromMc, dirMc, 12, size);
-        if (e == null) return null;
+        if (e != null) addArrow(owner, e);
+        return e;
+    }
+
+    public static void addArrow(Entity owner, Entry e) {
         double[] l = M.add(e.local(), M.mul(e.localDir(), 1.5 / 16));
         double[] ld = e.localDir();
         // L space -> absolute model px: (-16x, -16y, 16z); directions likewise
@@ -91,7 +104,6 @@ public final class Wounds {
         if (list.size() >= MAX_ARROWS) list.remove(0);
         list.add(arrow);
         sendTracking(owner);
-        return e;
     }
 
     /** Blood where a blow along `dirMc` from `fromMc` meets the drawn body (or at `fallback`). */

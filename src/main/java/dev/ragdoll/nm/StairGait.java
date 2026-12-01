@@ -19,6 +19,7 @@ final class StairGait {
     private int leg;
     private int age;
     private double progress;
+    private double swingClearance = Double.NEGATIVE_INFINITY;
 
     StairGait(NmBody body, double[][] pose, V3 heading) {
         entryPose = pose;
@@ -28,17 +29,10 @@ final class StairGait {
         leg = ankles[0].subtract(ankles[1]).dotProduct(heading) <= 0 ? 0 : 1;
     }
 
-    double[][] advance(NmBody body, V3 feet, V3 forward, double speed, float yaw, DoubleBinaryOperator tread) {
+    double[][] advance(NmBody body, V3 feet, V3 forward, double speed, float yaw, DoubleBinaryOperator tread,
+                       DoubleBinaryOperator obstacle) {
         if (swingTo == null && speed > 0.01) {
-            V3 left = new V3(forward.z, 0, -forward.x);
-            double stride = M.clamp(speed * 4.3 + 0.10 * scale, 0.30 * scale, 0.59 * scale);
-            V3 landing = feet.add(forward.multiply(stride)).add(left.multiply((leg == 0 ? FOOT_WIDTH : -FOOT_WIDTH) * scale));
-            double surface = tread.applyAsDouble(landing.x, landing.z);
-            if (Double.isFinite(surface)) {
-                swingFrom = ankles[leg];
-                swingTo = new V3(landing.x, surface + ANKLE_HEIGHT * scale, landing.z);
-                progress = 0;
-            }
+            startSwing(feet, forward, speed, tread, obstacle);
         }
 
         if (swingTo != null) {
@@ -50,6 +44,15 @@ final class StairGait {
             double height = M.lerp(swingFrom.y, swingTo.y, rise) + 0.10 * scale * Math.sin(Math.PI * progress);
             double surface = tread.applyAsDouble(foot.x, foot.z);
             if (Double.isFinite(surface)) height = Math.max(height, surface + ANKLE_HEIGHT * scale);
+            if (Double.isFinite(swingClearance)) {
+                // Lift before advancing, then lower after clearing the obstacle.
+                double lift = progress < 0.5 ? M.smoothstep(0, 0.28, progress) : 1 - M.smoothstep(0.66, 1, progress);
+                height = Math.max(height, M.lerp(foot.y, swingClearance, lift));
+                if (obstacle != null) {
+                    double top = obstacle.applyAsDouble(foot.x, foot.z);
+                    if (Double.isFinite(top)) height = Math.max(height, top + (ANKLE_HEIGHT + 0.035) * scale);
+                }
+            }
             ankles[leg] = new V3(foot.x, height, foot.z);
             if (progress >= 1) {
                 swingTo = null;
@@ -76,6 +79,34 @@ final class StairGait {
         return McRig.stairPose(body.toRig(xyz(hips)), yaw, body.toRig(xyz(ankles[0])), body.toRig(xyz(ankles[1])),
                 leading / scale, entryPose, Math.min(1, ++age / 4.0));
     }
+
+    private void startSwing(V3 feet, V3 forward, double speed, DoubleBinaryOperator tread, DoubleBinaryOperator obstacle) {
+        V3 left = new V3(forward.z, 0, -forward.x);
+        V3 origin = feet.add(left.multiply((leg == 0 ? FOOT_WIDTH : -FOOT_WIDTH) * scale));
+        double stride = M.clamp(speed * 4.3 + 0.10 * scale, 0.30 * scale, 0.59 * scale);
+        // A corpse can obstruct the usual landing. Test farther footholds within the fitted leg's span.
+        int attempts = obstacle == null ? 1 : 5;
+        for (int i = 0; i < attempts; i++) {
+            double distance = Math.min(stride + i * 0.12 * scale, 0.85 * scale);
+            V3 landing = origin.add(forward.multiply(distance));
+            double surface = tread.applyAsDouble(landing.x, landing.z);
+            if (!Double.isFinite(surface) || obstacle != null && Double.isFinite(obstacle.applyAsDouble(landing.x, landing.z))) continue;
+            swingFrom = ankles[leg];
+            swingTo = new V3(landing.x, surface + ANKLE_HEIGHT * scale, landing.z);
+            swingClearance = Double.NEGATIVE_INFINITY;
+            if (obstacle != null) {
+                for (int sample = 0; sample < 6; sample++) {
+                    V3 point = swingFrom.lerp(swingTo, sample / 6.0);
+                    double top = obstacle.applyAsDouble(point.x, point.z);
+                    swingClearance = Math.max(swingClearance, top + (ANKLE_HEIGHT + 0.035) * scale);
+                }
+            }
+            progress = 0;
+            return;
+        }
+    }
+
+    boolean clearingObstacle() { return swingTo != null && Double.isFinite(swingClearance); }
 
     boolean onLevelTread(V3 feet) {
         return swingTo == null && Math.abs(hips.y - feet.y - 0.73 * scale) < 0.10 * scale
