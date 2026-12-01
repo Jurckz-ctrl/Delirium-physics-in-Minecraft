@@ -96,6 +96,11 @@ public final class CombatPose implements PoseSource {
         return new CombatPose(physics, frame, leftMain, weight, tickDelta, chestPosition, chestRotation);
     }
 
+    static PoseSource attach(PoseSource physics, CombatMotion.Frame frame, boolean left, float weight) {
+        double[] p=new double[3];Quaternionf q=new Quaternionf();physics.lerpPart(Skeleton.BODY,0,p,q);
+        return new CombatPose(physics,frame,left,weight,0,p,q);
+    }
+
     private static boolean isRanged(ItemStack stack) {
         return stack.getItem() instanceof BowItem || stack.getItem() instanceof CrossbowItem;
     }
