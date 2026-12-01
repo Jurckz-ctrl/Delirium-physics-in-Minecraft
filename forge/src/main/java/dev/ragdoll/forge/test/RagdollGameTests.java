@@ -383,4 +383,17 @@ public final class RagdollGameTests {
             helper.assertTrue(zombie.isInvisible(), "the vanilla zombie is still drawn");
         });
     }
+    @GameTest(template="empty5x5",timeoutTicks=120)
+   public static void bloodFitsActualSlabTopAndRejectsEdges(GameTestHelper helper) {
+      helper.setBlock(new BlockPos(2,1,2),Blocks.STONE_SLAB);
+      var origin=helper.absolutePos(new BlockPos(2,1,2));
+      Vec3 center=new Vec3(origin.getX()+.5,origin.getY()+.5,origin.getZ()+.5);
+      var level=helper.getLevel();
+      helper.assertTrue(dev.ragdoll.forge.body.BloodSurface.fits(level,center,.1f,null),"blood did not fit slab top");
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.supported(level,center.add(0,.5,0),null),"blood floated at full-block height");
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.fits(level,center.add(.48,0,0),.1f,null),"blood extended beyond slab edge");
+      helper.setBlock(new BlockPos(2,1,2),Blocks.AIR);
+      helper.assertTrue(!dev.ragdoll.forge.body.BloodSurface.supported(level,center,null),"removed floor retained blood support");
+      helper.succeed();
+   }
 }

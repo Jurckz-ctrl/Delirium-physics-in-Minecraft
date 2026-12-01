@@ -138,19 +138,11 @@ public final class Wounds {
      * Blood from a hit at `at`, sprayed back out of the wound against the blow `dirMc`
      * (strength: 1 an arrow, about 0.4 a punch).
      */
-    public static void bleed(ServerLevel level, double[] at, double[] dirMc, double strength) {
-        if (at == null) return;
-        BlockParticleOption chunk = new BlockParticleOption(ParticleTypes.BLOCK, Blocks.REDSTONE_BLOCK.defaultBlockState());
-        BlockParticleOption dark = new BlockParticleOption(ParticleTypes.BLOCK, Blocks.NETHER_WART_BLOCK.defaultBlockState());
-        double[] back = M.mul(M.norm(dirMc), -1);
-        var rnd = level.getRandom();
-        int n = (int) Math.round(10 * strength) + 2;
-        for (int i = 0; i < n; i++) {
-            double sx = back[0] * 0.25 + (rnd.nextDouble() - 0.5) * 0.25;
-            double sy = back[1] * 0.25 + rnd.nextDouble() * 0.2;
-            double sz = back[2] * 0.25 + (rnd.nextDouble() - 0.5) * 0.25;
-            level.sendParticles(i % 3 == 0 ? dark : chunk, at[0], at[1], at[2], 0, sx, sy, sz, 1.0);
-        }
-        level.sendParticles(MIST, at[0], at[1], at[2], (int) Math.round(6 * strength) + 1, 0.08, 0.08, 0.08, 0.02);
-    }
+   public static void bleed(ServerLevel level, double[] at, double[] dirMc, double strength) {
+      if (at != null) {
+         double[] back = M.mul(M.norm(dirMc), -1.0);
+         int n = (int)Math.round(10.0 * strength) + 2;
+           Net.blood(level,at,new double[]{back[0]*.14,back[1]*.14+.04,back[2]*.14},n);
+      }
+   }
 }

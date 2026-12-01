@@ -52,10 +52,13 @@ public final class ClientSetup {
         private GameEvents() {}
 
         @SubscribeEvent
+        public static void renderBlood(net.minecraftforge.client.event.RenderLevelStageEvent event) {ClientBlood.render(event);}
+
+        @SubscribeEvent
         public static void tick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
-            if (mc.level != null && !mc.isPaused()) ClientBodies.tick(mc.level);
+            if (mc.level != null && !mc.isPaused()) {ClientBodies.tick(mc.level);ClientBlood.tick(mc.level);}
         }
 
         @SubscribeEvent
@@ -67,9 +70,11 @@ public final class ClientSetup {
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientBodies.clear();
             ClientWounds.clear();
+            ClientBlood.clear();
         }
     }
 
     /** Keeps the generic signature honest for the layer above. */
     static <T extends LivingEntity> void unused(T t) {}
+
 }
