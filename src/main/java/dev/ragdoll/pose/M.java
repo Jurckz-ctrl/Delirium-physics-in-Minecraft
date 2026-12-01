@@ -42,12 +42,14 @@ public final class M {
         double s = Math.sin(angle / 2);
         return new double[]{a[0] * s, a[1] * s, a[2] * s, Math.cos(angle / 2)};
     }
-    public static double[] rot(double[] q, double[] v) {
-        double[] u = {q[0], q[1], q[2]};
-        double s = q[3];
-        double[] t = mul(cross(u, v), 2);
-        return add(add(v, mul(t, s)), cross(u, t));
-    }
+   public static double[] rot(double[] q, double[] v) {
+      double tx=(q[1]*v[2]-q[2]*v[1])*2.0;
+      double ty=(q[2]*v[0]-q[0]*v[2])*2.0;
+      double tz=(q[0]*v[1]-q[1]*v[0])*2.0;
+      return new double[]{(v[0]+tx*q[3])+(q[1]*tz-q[2]*ty),
+         (v[1]+ty*q[3])+(q[2]*tx-q[0]*tz),
+         (v[2]+tz*q[3])+(q[0]*ty-q[1]*tx)};
+   }
     /** Shortest rotation taking unit vector a to unit vector b. */
     public static double[] fromTo(double[] a, double[] b) {
         double d = dot(a, b);
