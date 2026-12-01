@@ -50,11 +50,13 @@ public final class PoseRenderer {
             poseStack.scale(-scale, -scale, scale);
             drawPart(parts[p], PIVOTS[p], poseStack, vc, light, overlay);
             if (p == Skeleton.HEAD && !piglin) drawPart(RagdollModel.hat(slim), PIVOTS[p], poseStack, vc, light, overlay);
+            if(p==Skeleton.BODY && !slim && !piglin)drawPart(RagdollModel.jacket(),PIVOTS[p],poseStack,vc,light,overlay);
             poseStack.popPose();
         }
         // arms and legs: one bendable mesh each
         if(piglin)LimbMesh.drawPiglin(pose,tickDelta,ex,ey,ez,poseStack,vc,light,overlay);
         else LimbMesh.draw(pose, tickDelta, ex, ey, ez, poseStack, vc, light, overlay, slim);
+        if(!slim)LimbMesh.drawOuter(pose,tickDelta,ex,ey,ez,poseStack,vc,light,overlay,piglin);
     }
 
     /** The arrows stuck in this entity, each riding on its body box. Call after the body is drawn. */
