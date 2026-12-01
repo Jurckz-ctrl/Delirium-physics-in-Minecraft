@@ -11,28 +11,13 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.damagesource.DamageSource;
 
 /** Bounded, persistent wounds anchored to the physical part rather than the vanilla hitbox. */
-@net.minecraftforge.fml.common.Mod.EventBusSubscriber(modid="activeragdoll")
 public final class Bleeding {
-    @net.minecraftforge.eventbus.api.SubscribeEvent
-    public static void severed(LimbSeverEvent event) {
-        if(!event.getEntity().level().isClientSide) sever(event.getEntity(),event.body(),event.part());
-    }
     public static final String KEY="RagdollBleeding";
     private Bleeding() {}
 
-    public static void hurt(Entity owner, NmBody body, DamageSource source, float damage) {
-        // Gun batches own the actual projectile ray; damage callbacks must not add a second hole.
-        if(dev.ragdoll.forge.compat.Tacz.isBullet(source.getDirectEntity()))return;
-        double[] point=body.chestMc();
-        int part=1;
-        var from=source.getSourcePosition();
-        if(from!=null) {
-            double[] origin={from.x,from.y,from.z};
-            var hit=Wounds.entry(body.renderState(),origin,M.sub(point,origin),16,body.size());
-            if(hit!=null) {point=hit.world();part=hit.part();}
-        }
-        add(owner,body,part,point,Math.min(160,40+(int)(damage*8)),false,"blood");
-        if(owner.level() instanceof ServerLevel level) Wounds.bleed(level,point,new double[]{0,-1,0},Math.min(1,damage/8));
+    /** Add a persistent wound at the already confirmed impact. Initial spray belongs to the hit caller. */
+    public static void impact(Entity owner,NmBody body,Wounds.Entry entry,float damage,String kind) {
+        if(entry!=null)add(owner,body,entry.part(),entry.world(),Math.min(160,40+(int)(damage*8)),false,kind);
     }
 
     public static void gunHit(Entity owner,NmBody body,Wounds.Entry entry,float damage) {
@@ -63,7 +48,6 @@ public final class Bleeding {
         wound.putInt("Part",part);wound.putInt("Ticks",ticks);wound.putBoolean("Cut",cut);
         wound.putDouble("X",local[0]);wound.putDouble("Y",local[1]);wound.putDouble("Z",local[2]);
         wounds.add(wound);owner.getPersistentData().put(KEY,wounds);
-
     }
 
     static double[] world(double[] pose,int part,double[] local) {
@@ -89,7 +73,6 @@ public final class Bleeding {
     }
 
     public static void transfer(Entity from,Entity to) {
-
         if(from.getPersistentData().contains(KEY)) {
             to.getPersistentData().put(KEY,from.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());
             from.getPersistentData().remove(KEY);
