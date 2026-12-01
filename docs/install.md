@@ -62,6 +62,16 @@ gta=nm/numbers.kv
 - **Back these files up before you uninstall GTA IV.** To make them again you'd need the game again.
 - **Never share them**, not even the numbers file: they are GTA IV's data from your copy.
 
+## Forge settings
+
+Open Active Ragdoll's mod settings to control ground blood, body blood, armor blood and wound textures on your client.
+The server controls whether sprays can stain nearby entities through `nearbySplashes` in the world's
+`serverconfig/activeragdoll-server.toml`. It defaults to off.
+
+The experimental `animatedLocomotion` option defaults to off. A world owner can enable it in
+`serverconfig/activeragdoll-animation-server.toml` to use the animated gait for ordinary movement and hand off to physics on impact.
+Use matching Forge builds on the server and its modded clients for the blood and wound packets.
+
 ## FAQ
 
 **`nm_unlock ... isn't a version the numbers are read from`.** Point `gta=` at the folder with `GTAIV.exe` in it
