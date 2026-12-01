@@ -3,6 +3,8 @@ package dev.ragdoll.forge.client;
 import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.entity.RagdollEntity;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import org.joml.Quaternionf;
 
 import java.util.HashMap;
@@ -21,6 +23,23 @@ public final class ClientBodies {
         final double[] cur = new double[RagdollEntity.STATE_FLOATS];
         final double[] prev = new double[RagdollEntity.STATE_FLOATS];
         int missingTicks;
+        boolean combatAllowed;
+        int shotAge = -1;
+        int swingStarted = -1;
+        private int lastSwingTime = -1;
+        private boolean freshCombatState;
+
+        void tickCombat(LivingEntity entity) {
+            if (!freshCombatState && shotAge >= 0) shotAge = shotAge < Byte.MAX_VALUE ? shotAge + 1 : -1;
+            freshCombatState = false;
+            int swingTime = entity.swinging ? entity.swingTime : -1;
+            if (!combatAllowed) {
+                swingStarted = -1;
+            } else if (swingTime >= 0 && (lastSwingTime < 0 || swingTime < lastSwingTime)) {
+                swingStarted = entity.tickCount - swingTime;
+            }
+            lastSwingTime = swingTime;
+        }
 
         @Override
         public void lerpPart(int part, float tickDelta, double[] tOut, Quaternionf qOut) {
@@ -34,7 +53,7 @@ public final class ClientBodies {
 
     private static final Map<Integer, Pose> POSES = new HashMap<>();
 
-    public static void receive(int entityId, double[] state) {
+    public static void receive(int entityId, double[] state, boolean combatAllowed, int shotAge) {
         Pose p = POSES.get(entityId);
         if (p == null) {
             p = new Pose();
@@ -43,6 +62,10 @@ public final class ClientBodies {
             POSES.put(entityId, p);
         }
         System.arraycopy(state, 0, p.net, 0, state.length);
+        p.combatAllowed = combatAllowed;
+        p.shotAge = shotAge;
+        p.freshCombatState = true;
+        if (!combatAllowed) p.swingStarted = -1;
         p.missingTicks = 0;
     }
 
@@ -55,13 +78,15 @@ public final class ClientBodies {
         while (it.hasNext()) {
             Map.Entry<Integer, Pose> entry = it.next();
             Pose p = entry.getValue();
-            if (level.getEntity(entry.getKey()) == null) {
+            Entity entity = level.getEntity(entry.getKey());
+            if (entity == null) {
                 if (++p.missingTicks > SPAWN_GRACE_TICKS) it.remove();
                 continue;
             }
             p.missingTicks = 0;
             System.arraycopy(p.cur, 0, p.prev, 0, p.cur.length);
             System.arraycopy(p.net, 0, p.cur, 0, p.net.length);
+            if (entity instanceof LivingEntity living) p.tickCombat(living);
         }
     }
 

@@ -111,6 +111,4 @@ public interface NmLib extends Library {
     int nm_rig_pose(Pointer r, Pointer a, float[] out);
     int nm_rig_take(Pointer r, Pointer a, float[] now, float[] before, float dt);
     int nm_rig_incoming(Pointer r, Pointer a, float[] now);
-    int nm_agent_sever(com.sun.jna.Pointer a,com.sun.jna.Pointer w,int part,float[] kick,float[] spin);
-    int nm_agent_is_severed(com.sun.jna.Pointer a,int part);
 }
