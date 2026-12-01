@@ -101,4 +101,12 @@ public final class RagdollModel {
     public static boolean slim(net.minecraft.world.entity.Entity entity) {
         return entity instanceof net.minecraft.world.entity.monster.AbstractSkeleton;
     }
+    private static ModelPart[] piglinParts;
+   public static ModelPart[] piglinParts() {
+      if (piglinParts == null) {
+         ModelPart root = LayerDefinition.create(net.minecraft.client.model.PiglinModel.createMesh(CubeDeformation.NONE), 64, 64).bakeRoot();
+         piglinParts = new ModelPart[]{root.getChild("head"), root.getChild("body")};
+      }
+      return piglinParts;
+   }
 }

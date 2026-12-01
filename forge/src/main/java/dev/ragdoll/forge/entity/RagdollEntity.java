@@ -53,6 +53,8 @@ public class RagdollEntity extends Entity implements PoseSource {
     /** Drawn with the skeleton's skin and thin limbs (the host was a skeleton). */
     private static final EntityDataAccessor<Boolean> SKELETON_SKIN =
             SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<Boolean> PIGLIN_SKIN = SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<String> SKIN_TEXTURE = SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.STRING);
     private static final Map<EquipmentSlot, EntityDataAccessor<ItemStack>> EQUIPMENT = new EnumMap<>(EquipmentSlot.class);
 
     static {
@@ -110,6 +112,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void captureEquipment(LivingEntity host) {
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
+        entityData.set(PIGLIN_SKIN,host instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin);
         for (var entry : EQUIPMENT.entrySet()) {
             ItemStack stack = host.getItemBySlot(entry.getKey());
             if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) {
@@ -129,6 +132,8 @@ public class RagdollEntity extends Entity implements PoseSource {
         entityData.define(LEFT_HANDED, false);
         entityData.define(BABY, false);
         entityData.define(SKELETON_SKIN, false);
+        entityData.define(PIGLIN_SKIN,false);
+        entityData.define(SKIN_TEXTURE,"");
         for (EntityDataAccessor<ItemStack> tracked : EQUIPMENT.values()) entityData.define(tracked, ItemStack.EMPTY);
     }
 
@@ -269,4 +274,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public boolean shouldRenderAtSqrDistance(double distance) {
         return distance < 64 * 64 * getViewScale();
     }
+    public boolean piglinSkin() { return entityData.get(PIGLIN_SKIN); }
+    public void captureSkinTexture(net.minecraft.resources.ResourceLocation texture) { entityData.set(SKIN_TEXTURE,texture==null?"":texture.toString()); }
+    public net.minecraft.resources.ResourceLocation skinTexture() { return net.minecraft.resources.ResourceLocation.tryParse(entityData.get(SKIN_TEXTURE)); }
 }
