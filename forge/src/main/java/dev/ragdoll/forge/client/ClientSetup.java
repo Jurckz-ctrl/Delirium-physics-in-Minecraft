@@ -60,12 +60,15 @@ public final class ClientSetup {
 
         @SubscribeEvent
         public static void leave(EntityLeaveLevelEvent event) {
-            if (event.getLevel().isClientSide()) ClientBodies.remove(event.getEntity().getId());
+            if (event.getLevel().isClientSide()) { ClientBodies.remove(event.getEntity().getId());
+                if(event.getEntity() instanceof LivingEntity living) RunPose.remove(living);
+            }
         }
 
         @SubscribeEvent
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientBodies.clear();
+            CombatPose.clear();
             ClientWounds.clear();
         }
     }
