@@ -48,6 +48,7 @@ public final class Dismemberment {
       if(!(part==0?host.body.severHead():host.body.severLimb(part)))return false;
 
       mob.getPersistentData().putInt(KEY,host.body.severedMask());
+      net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new LimbSeverEvent(mob,host.body,part));
       mob.stopUsingItem();mob.getNavigation().stop();
       if(part==2 || part==4) {
          boolean left=part==4;
