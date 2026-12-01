@@ -52,7 +52,11 @@ import java.util.WeakHashMap;
 public final class BodyManager {
     private BodyManager() {}
 
-    public static final Set<EntityType<?>> HOST_TYPES = Set.of(EntityType.ZOMBIE, EntityType.SKELETON);
+    public static final Set<EntityType<?>> HOST_TYPES = java.util.Collections.unmodifiableSet(new java.util.AbstractSet<>() {
+        public java.util.Iterator<EntityType<?>> iterator() { return new java.util.ArrayList<EntityType<?>>(HostTypes.types()).iterator(); }
+        public int size() { return HostTypes.types().size(); }
+        public boolean contains(Object type) { return HostTypes.types().contains(type); }
+    });
     // impulses in N s (kg m/s). The guide: 60 is a solid shove, 200 knocks most people down.
     public static final double PUNCH_BASE = 35, PUNCH_PER_DAMAGE = 6, SPRINT_BONUS = 40;
     public static final double ARROW_PUSH_PER_SPEED = 0.8;     // * projectile speed (blocks/s)
@@ -258,7 +262,7 @@ public final class BodyManager {
     }
 
     public static boolean isHost(Entity e) {
-        return HOST_TYPES.contains(e.getType()) && e instanceof Mob m && !m.isPassenger();
+        return HostTypes.eligible(e);
     }
 
     /** Moving carts and boats normally seat a mob the instant they touch it. */
@@ -1391,6 +1395,7 @@ public final class BodyManager {
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
         r.initFromBody(h.body, true);
         r.captureEquipment(host);
+        r.captureSkinTexture(HostTypes.corpseTexture(mob));
         if (!level.addFreshEntity(r)) {
             h.body.destroy();
             BodyIO.sendDrop(mob);
