@@ -13,9 +13,13 @@ import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /** Shared helpers: block collision around a body, network sync of the render boxes. */
 public final class BodyIO {
+    private static final Map<Entity, Net.State> SENT = new WeakHashMap<>();
+
     private BodyIO() {}
 
     /** Solid block boxes around a point (the static level the NM body collides with). */
@@ -57,7 +61,10 @@ public final class BodyIO {
     }
 
     static void sendState(Entity entity, double[] state, boolean combatAllowed, int shotAge) {
-        Net.toTracking(entity, new Net.State(entity.getId(), state.clone(), combatAllowed, shotAge));
+        if (PoseUpdates.identical(SENT.get(entity), state, combatAllowed, shotAge)) return;
+        Net.State snapshot = new Net.State(entity.getId(), state.clone(), combatAllowed, shotAge);
+        SENT.put(entity, snapshot);
+        Net.toTracking(entity, snapshot);
     }
 
     public static void sendState(int entityId, double[] state, ServerPlayer player) {
@@ -70,6 +77,7 @@ public final class BodyIO {
 
     /** Tells the players to draw the entity with its own animations again. */
     public static void sendDrop(Entity entity) {
+        SENT.remove(entity);
         Net.toTracking(entity, new Net.Drop(entity.getId()));
     }
 
