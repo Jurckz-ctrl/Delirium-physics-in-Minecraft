@@ -40,6 +40,7 @@ public abstract class LivingEntityRendererMixin {
         int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0f);
         PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, vc, light, overlay);
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);
+        dev.ragdoll.forge.client.BodyBlood.draw(pose,entity,partialTick,poseStack,buffers,light);
         PoseRenderer.drawArrows(pose, entity, partialTick, poseStack, buffers, light);
     }
 }

@@ -256,6 +256,7 @@ public final class BodyManager {
             Entity entity = event.getTarget();
             if (!(event.getEntity() instanceof ServerPlayer player)) return;
             if (Wounds.has(entity)) Wounds.send(entity, player);
+            if(entity.getPersistentData().contains(BloodMarks.KEY))dev.ragdoll.forge.net.Net.toPlayer(player,new dev.ragdoll.forge.net.Net.Marks(entity.getId(),BloodMarks.data(entity)));
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
                     Host h = ensure(mob, player.serverLevel(), true);
@@ -526,6 +527,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
+        Bleeding.tick(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
@@ -1185,6 +1187,7 @@ public final class BodyManager {
                     applyEnchantmentPush(b, enchantmentPush(owner, direction, knockback * MELEE_KNOCKBACK_SPEED));
                 }
             }
+            Bleeding.impact(owner,b,Wounds.entry(state,e,l,6,b.size()),amount,BloodMarks.kind(source));
             if (owner.level() instanceof ServerLevel sw) Wounds.bleedAt(sw, state, e, l, b.lastHit, 0.4, b.size());
         }
     }
@@ -1273,6 +1276,7 @@ public final class BodyManager {
             body.shotAtRenderPart(hit.part(), hit.world(), direction, health, impact.velocity().length() * ARROW_PUSH_PER_SPEED,
                     isHost(owner));
             if (stickArrow) Wounds.addArrow(owner, hit);
+            Bleeding.impact(owner,body,hit,4,"arrow");
             if (owner.level() instanceof ServerLevel world) Wounds.bleed(world, hit.world(), direction, 1.0);
         }
         applyEnchantmentPush(body, impact.punch());
@@ -1322,7 +1326,7 @@ public final class BodyManager {
                 continue;
             }
             try {
-                for (GunHits.Batch batch : entry.getValue().batches()) applyGunBatch(level, body, batch, health, living);
+                for (GunHits.Batch batch : entry.getValue().batches()) applyGunBatch(level, target, body, batch, health, living);
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Could not apply gun hits to {}", target, e);
                 if (h != null) release(h);
@@ -1330,7 +1334,7 @@ public final class BodyManager {
         }
     }
 
-    private static void applyGunBatch(ServerLevel level, NmBody body, GunHits.Batch batch, double health, boolean living) {
+    private static void applyGunBatch(ServerLevel level, Entity target, NmBody body, GunHits.Batch batch, double health, boolean living) {
         Tacz.Profile gun = batch.profile();
         double[] state = body.renderState();
         double[] hips = body.hipsMc();
@@ -1379,6 +1383,9 @@ public final class BodyManager {
         for (int i = 0; i < rays.size(); i++) {
             GunHits.Pellet pellet = batch.pellets().get(i);
             Vec3 direction = pellet.direction();
+            Wounds.Entry mark=pellet.contact()==null?null:Wounds.entry(state,HostEnvironment.xyz(pellet.contact().position().subtract(direction.scale(.08))),HostEnvironment.xyz(direction),.2,body.size());
+            if(mark==null) {double[] ray=rays.get(i); mark=Wounds.entry(state,new double[]{ray[0],ray[1],ray[2]},HostEnvironment.xyz(direction),12,body.size());}
+            Bleeding.gunHit(target,body,mark,pellet.damage());
             if (pellet.contact() != null) {
                 Vec3 at = pellet.contact().position().subtract(direction.scale(0.04));
                 Wounds.bleed(level, HostEnvironment.xyz(at), HostEnvironment.xyz(direction), strength);
@@ -1453,6 +1460,7 @@ public final class BodyManager {
             return false;
         }
         Wounds.transfer(mob, r);
+        Bleeding.transfer(mob,r);
         if (impact != null) {
             applyArrowImpact(r, h.body, impact, 0);
             h.body.carryArrowImpact(HostEnvironment.xyz(impact.velocity()));
@@ -1476,4 +1484,13 @@ public final class BodyManager {
     public static boolean hasBody(Mob mob) {
         return ACTIVE.containsKey(mob);
     }
+   public static double[] bloodPose(Entity entity) {
+      Host h=entity instanceof Mob mob?ACTIVE.get(mob):null;
+      if(h!=null)return h.body.renderState();
+      if(entity instanceof RagdollEntity corpse && corpse.physicsBody()!=null)return corpse.physicsBody().renderState();
+      if(entity instanceof Mob mob && isHost(mob))return dev.ragdoll.nm.McRig.renderState(
+         dev.ragdoll.nm.McRig.bipedPose(new double[]{0,0,.75},mob.yBodyRot,mob.walkAnimation.position(),mob.walkAnimation.speed(),0),
+         new double[]{mob.getX(),mob.getY(),mob.getZ()},mob.isBaby()?dev.ragdoll.physics.BipedSize.BABY:dev.ragdoll.physics.BipedSize.ADULT);
+      return null;
+   }
 }

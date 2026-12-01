@@ -49,6 +49,8 @@ public class RagdollForge {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITY_TYPES.register(modBus);
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, RagdollOptions.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, BloodOptions.CLIENT);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, BloodOptions.SERVER);
         modBus.addListener(this::setup);
         BodyManager.register(MinecraftForge.EVENT_BUS);
         MinecraftForge.EVENT_BUS.addListener(RagdollForge::registerCommands);

@@ -28,6 +28,7 @@ public class RagdollRenderer extends EntityRenderer<RagdollEntity> {
         PoseRenderer.draw(entity, entity, tickDelta, slim, poseStack,
                 buffers.getBuffer(RenderType.entityCutout(getTextureLocation(entity))), light, OverlayTexture.NO_OVERLAY);
         EquipmentRenderer.draw(entity, entity, tickDelta, poseStack, buffers, light);
+        BodyBlood.draw(entity,entity,tickDelta,poseStack,buffers,light);
         PoseRenderer.drawArrows(entity, entity, tickDelta, poseStack, buffers, light);
         super.render(entity, yaw, tickDelta, poseStack, buffers, light);
     }

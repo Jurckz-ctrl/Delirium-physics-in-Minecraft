@@ -166,6 +166,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void tickPhysics(ServerLevel level) {
         if (isRemoved() || body == null) return;
         try {
+            dev.ragdoll.forge.body.Bleeding.tick(this,body);
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
             if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
@@ -256,4 +257,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public boolean piglinSkin() { return entityData.get(PIGLIN_SKIN); }
     public void captureSkinTexture(net.minecraft.resources.ResourceLocation texture) { entityData.set(SKIN_TEXTURE,texture==null?"":texture.toString()); }
     public net.minecraft.resources.ResourceLocation skinTexture() {String value=entityData.get(SKIN_TEXTURE);return value==null || value.isBlank()?null:net.minecraft.resources.ResourceLocation.tryParse(value);}
+   public void setBloodEquipment(EquipmentSlot slot,ItemStack stack) {
+      if(EQUIPMENT.containsKey(slot))this.entityData.set(EQUIPMENT.get(slot),stack);
+   }
 }
