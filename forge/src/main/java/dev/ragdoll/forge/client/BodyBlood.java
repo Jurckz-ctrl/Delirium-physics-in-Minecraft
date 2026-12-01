@@ -27,6 +27,7 @@ public final class BodyBlood {
     public static void remove(int id) {MARKS.remove(id);}
     public static void clear() {MARKS.clear();}
     public static void draw(PoseSource pose,Entity entity,float delta,PoseStack matrices,MultiBufferSource buffers,int light) {
+        if(!dev.ragdoll.forge.BloodOptions.BODY_BLOOD.get())return;
         if(entity.isInvisible())return;
         ListTag marks=new ListTag();
         var skin=MARKS.get(entity.getId());if(skin!=null)marks.addAll(skin);
@@ -53,7 +54,7 @@ public final class BodyBlood {
             int u=(axis+1)%3,v=(axis+2)%3;
             long age=Math.max(0,entity.level().getGameTime()-mark.getLong("Born"));
             float fresh=Math.max(0,1-age/1200f),radius=Mth.clamp(mark.getFloat("Radius"),.5f,3f)*(1+Math.min(1,age/100f)*.3f);
-            boolean piglin=entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin || entity instanceof dev.ragdoll.forge.entity.RagdollEntity corpse && corpse.piglinSkin();
+            boolean piglin=entity instanceof net.minecraft.world.entity.monster.piglin.AbstractPiglin;
             double pad=skeleton?0:part==0?(piglin?.02:.52):.27;
             if(armored)pad=dev.ragdoll.forge.body.BloodMarks.slot(part)==net.minecraft.world.entity.EquipmentSlot.LEGS?.52:1.02;
             point[axis]=(sign<0?min[axis]-pad:max[axis]+pad)+sign*.018;

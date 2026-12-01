@@ -20,6 +20,7 @@ import net.minecraft.entity.mob.MobEntity;
 import net.minecraft.entity.mob.ZombieEntity;
 import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.passive.IronGolemEntity;
+import net.minecraft.entity.projectile.PersistentProjectileEntity;
 import net.minecraft.entity.projectile.ProjectileEntity;
 import net.minecraft.registry.tag.DamageTypeTags;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -69,6 +70,7 @@ public final class BodyManager {
         double launchHipHeight = Double.NaN;
         Vec3d lastFeet;
         Vec3d riseFeet;
+        ArrowImpact lethalArrow;
         Air air = Air.NONE;
         HostEnvironment.Ledge ledge;
         HostEnvironment.HandSupport handSupport;
@@ -922,7 +924,9 @@ public final class BodyManager {
             if (h == null) return;
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
-            if (physical) {
+            if (source.getSource() instanceof PersistentProjectileEntity arrow && mob.getHealth() <= 0) {
+                h.lethalArrow = arrowImpact(h.body, arrow);
+            } else if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob));
             } else {
                 Vec3d direction = source.getPosition() == null ? mob.getRotationVector().multiply(-1, 0, -1)
@@ -969,18 +973,57 @@ public final class BodyManager {
         }
     }
 
-    /** A projectile on a body: the shot reaction on the struck part, the arrow stuck where it went in, blood. */
-    public static void projectileHit(Entity owner, NmBody b, ProjectileEntity proj, double health) {
-        Vec3d v = proj.getVelocity().multiply(20);
-        if (v.lengthSquared() < 1e-6) return;
-        Vec3d back = proj.getPos().subtract(v.normalize().multiply(3));
-        double[] from = {back.x, back.y, back.z}, dir = {v.x, v.y, v.z};
-        double[] state = b.renderState();
-        b.shot(from, dir, health, v.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
-        if (proj instanceof net.minecraft.entity.projectile.PersistentProjectileEntity arrow && arrow.getPierceLevel() == 0) {
-            Wounds.addArrow(owner, state, from, dir, b.size());
+    private record ArrowImpact(PersistentProjectileEntity arrow, Wounds.Entry contact, Vec3d start, Vec3d velocity) {}
+
+    private static ArrowImpact arrowImpact(NmBody body, PersistentProjectileEntity arrow) {
+        Vec3d from = arrow.getPos();
+        Vec3d velocity = arrow.getVelocity();
+        Wounds.Entry hit = Wounds.entry(body.renderState(), HostEnvironment.xyz(from), HostEnvironment.xyz(velocity),
+                velocity.length(), body.size());
+        return new ArrowImpact(arrow, hit, from, velocity.multiply(20));
+    }
+
+    public static void finishArrowDamage(MobEntity mob, DamageSource source) {
+        Host h = ACTIVE.get(mob);
+        if (h == null || h.lethalArrow == null || h.lethalArrow.arrow() != source.getSource()) return;
+        ArrowImpact impact = h.lethalArrow;
+        h.lethalArrow = null;
+        if (mob.isAlive()) applyArrowImpact(mob, h.body, impact, nmHealth(mob));
+    }
+
+    /** A projectile on a body: the shot reaction, impulse, and visible wound. */
+    public static void projectileHit(Entity owner, NmBody body, ProjectileEntity projectile, double health) {
+        if (projectile instanceof PersistentProjectileEntity arrow) {
+            applyArrowImpact(owner, body, arrowImpact(body, arrow), health);
+        } else {
+            applyProjectileImpact(owner, body, projectile.getPos(), projectile.getVelocity().multiply(20), health, false);
         }
-        if (owner.getWorld() instanceof ServerWorld sw) Wounds.bleedAt(sw, state, from, dir, b.lastHit, 1.0, b.size());
+    }
+
+    private static void applyArrowImpact(Entity owner, NmBody body, ArrowImpact impact, double health) {
+        if (impact.velocity().lengthSquared() < 1e-6) return;
+        boolean stickArrow = impact.arrow().getPierceLevel() == 0;
+        Wounds.Entry hit = impact.contact();
+        if (hit == null) {
+            applyProjectileImpact(owner, body, impact.start(), impact.velocity(), health, stickArrow);
+            return;
+        }
+        double[] direction = HostEnvironment.xyz(impact.velocity());
+        body.shotAtRenderPart(hit.part(), hit.world(), direction, health, impact.velocity().length() * ARROW_PUSH_PER_SPEED,
+                isHost(owner));
+        if (stickArrow) Wounds.addArrow(owner, hit);
+        if (owner.getWorld() instanceof ServerWorld world) Wounds.bleed(world, hit.world(), direction, 1.0);
+    }
+
+    private static void applyProjectileImpact(Entity owner, NmBody body, Vec3d point, Vec3d velocity, double health,
+                                              boolean stickArrow) {
+        if (velocity.lengthSquared() < 1e-6) return;
+        Vec3d back = point.subtract(velocity.normalize().multiply(3));
+        double[] from = HostEnvironment.xyz(back), dir = HostEnvironment.xyz(velocity);
+        double[] state = body.renderState();
+        body.shot(from, dir, health, velocity.length() * ARROW_PUSH_PER_SPEED, isHost(owner));
+        if (stickArrow) Wounds.addArrow(owner, state, from, dir, body.size());
+        if (owner.getWorld() instanceof ServerWorld world) Wounds.bleedAt(world, state, from, dir, body.lastHit, 1.0, body.size());
     }
 
     /**
@@ -1033,13 +1076,16 @@ public final class BodyManager {
     /** The mob died: its body (taken over now if it had none) goes limp and becomes a corpse entity. */
     public static boolean onDeath(LivingEntity host, DamageSource source, ServerWorld world) {
         if (!(host instanceof MobEntity mob)) return false;
-        Host h = ACTIVE.remove(mob);
+        PersistentProjectileEntity arrow = source.getSource() instanceof PersistentProjectileEntity hit ? hit : null;
+        Host h = ACTIVE.get(mob);
         if (h == null) {
             h = ensure(mob, world);
             if (h == null) return false;
-            ACTIVE.remove(mob);
-            if (isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
+            if (arrow == null && isPhysicalHit(source)) applyHit(mob, h.body, source, 4f, 0);
         }
+        ArrowImpact impact = arrow == null ? null : h.lethalArrow != null && h.lethalArrow.arrow() == arrow
+                ? h.lethalArrow : arrowImpact(h.body, arrow);
+        ACTIVE.remove(mob);
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollMod.RAGDOLL, world);
         r.initFromBody(h.body, true);
@@ -1050,6 +1096,10 @@ public final class BodyManager {
             return false;
         }
         Wounds.transfer(mob, r);
+        if (impact != null) {
+            applyArrowImpact(r, h.body, impact, 0);
+            h.body.carryArrowImpact(HostEnvironment.xyz(impact.velocity()));
+        }
         if (source.getSource() instanceof IronGolemEntity) GOLEM_CORPSES.put(mob, r);
         return true;
     }
