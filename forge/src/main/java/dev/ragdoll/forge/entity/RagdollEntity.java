@@ -164,6 +164,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void tickPhysics(ServerLevel level) {
         if (isRemoved() || body == null) return;
         try {
+            dev.ragdoll.forge.body.Bleeding.tick(this,body);
             handleArrows();
             BodyManager.catchBullets(level, this, lastState);
             boolean refreshMesh = terrainTimer-- <= 0;

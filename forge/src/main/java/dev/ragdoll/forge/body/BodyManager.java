@@ -501,6 +501,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h) {
         Mob mob = h.mob;
         NmBody b = h.body;
+        Bleeding.tick(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
@@ -1065,6 +1066,7 @@ public final class BodyManager {
         try {
             if (h == null) h = ensure(mob, level);
             if (h == null) return;
+            Bleeding.hurt(mob,h.body,source,amount);
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
             if (physical) {
@@ -1397,6 +1399,7 @@ public final class BodyManager {
             return false;
         }
         Wounds.transfer(mob, r);
+        Bleeding.transfer(mob,r);
         GunHits.transfer(mob, r);   // the killing shot lands on the corpse
         if (source.getDirectEntity() instanceof IronGolem) GOLEM_CORPSES.put(mob, r);
         return true;
