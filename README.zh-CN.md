@@ -129,3 +129,5 @@
 
 GPL-3.0-only，见 [LICENSE](LICENSE)。Delirium、Fabric、Forge、JNA 及相关游戏的说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 本项目与 Rockstar Games、Take-Two Interactive、NaturalMotion、Mojang、Microsoft 均无关联，也未获得其认可。
+
+- 死亡脱手：双手物品分别有 80% 概率从实际手部位置带惯性落下，否则仍握在手中，可右键取下；护甲保留。可在世界 serverconfig 的 `activeragdoll-equipment-server.toml` 中调整 `heldItemReleaseChance`（0–1）。

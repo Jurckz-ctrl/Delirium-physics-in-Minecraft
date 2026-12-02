@@ -145,3 +145,5 @@ In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength
 
 GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, Forge, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
 Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, NaturalMotion, Mojang or Microsoft.
+
+- Death hand release: each held stack independently has an 80% chance to drop from its posed grip with inherited entity motion. Otherwise it stays available for corpse looting. Configure `heldItemReleaseChance` (0–1) in the world serverconfig `activeragdoll-equipment-server.toml`. Armor remains on the corpse.

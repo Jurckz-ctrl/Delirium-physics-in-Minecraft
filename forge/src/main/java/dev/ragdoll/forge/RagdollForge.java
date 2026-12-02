@@ -37,6 +37,10 @@ public class RagdollForge {
 
     private static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
 
+    public static final RegistryObject<EntityType<dev.ragdoll.forge.entity.DroppedWeaponEntity>> DROPPED_WEAPON = ENTITY_TYPES.register("dropped_weapon", () ->
+            EntityType.Builder.<dev.ragdoll.forge.entity.DroppedWeaponEntity>of(dev.ragdoll.forge.entity.DroppedWeaponEntity::new, MobCategory.MISC)
+                    .sized(.25f,.25f).clientTrackingRange(8).updateInterval(1).build("dropped_weapon"));
+
     public static final RegistryObject<EntityType<RagdollEntity>> RAGDOLL = ENTITY_TYPES.register("ragdoll", () ->
             EntityType.Builder.<RagdollEntity>of(RagdollEntity::new, MobCategory.MISC)
                     .sized(0.6f, 0.6f)
@@ -49,6 +53,7 @@ public class RagdollForge {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITY_TYPES.register(modBus);
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, RagdollOptions.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, CorpseEquipmentOptions.SERVER, "activeragdoll-equipment-server.toml");
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, BloodOptions.CLIENT);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, BloodOptions.SERVER);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, AnimationOptions.SERVER, "activeragdoll-animation-server.toml");

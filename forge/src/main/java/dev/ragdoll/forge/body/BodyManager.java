@@ -1668,6 +1668,7 @@ public final class BodyManager {
             BodyIO.sendDrop(mob);
             return false;
         }
+        CorpseEquipment.releaseOnDeath(r, mob.getDeltaMovement());
         Wounds.transfer(mob, r);
         Bleeding.transfer(mob,r);
         if (impact != null) {

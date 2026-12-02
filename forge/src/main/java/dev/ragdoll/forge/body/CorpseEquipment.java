@@ -54,6 +54,39 @@ public final class CorpseEquipment {
         return InteractionResult.CONSUME;
     }
 
+    /** Called once after successful corpse insertion, before the host's slots are cleared. */
+    public static void releaseOnDeath(RagdollEntity corpse, net.minecraft.world.phys.Vec3 motion) {
+        if (corpse.level().isClientSide || !corpse.isCorpse() || corpse.physicsBody() == null
+                || corpse.getPersistentData().getBoolean("RagdollHandsRolled")) return;
+        corpse.getPersistentData().putBoolean("RagdollHandsRolled", true);
+        double chance = dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.get();
+        for (var slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
+            if (!corpse.equipment(slot).isEmpty() && corpse.level().random.nextDouble() < chance)
+                release(corpse, slot, motion);
+        }
+    }
+
+    private static void release(RagdollEntity corpse, EquipmentSlot slot, net.minecraft.world.phys.Vec3 motion) {
+        boolean left = (slot == EquipmentSlot.MAINHAND) == (corpse.mainArm() == HumanoidArm.LEFT);
+        int part = left ? Skeleton.L_LARM : Skeleton.R_LARM;
+        double scale = corpse.size().part(part);
+        // Same absolute model-space grip as EquipmentRenderer, converted to renderer L coordinates.
+        var point = Bleeding.world(corpse.physicsBody().renderState(), part,
+                new double[]{(left ? -6 : 6) * scale / 16, -12 * scale / 16, -2 * scale / 16});
+        var stack = corpse.equipment(slot).copy();
+        var drop = dev.ragdoll.forge.RagdollForge.DROPPED_WEAPON.get().create(corpse.level());
+        if (drop == null) return;
+        drop.setPos(point[0],point[1],point[2]);drop.setItem(stack);
+        drop.lifespan=stack.getEntityLifespan(corpse.level());
+        var velocity = Double.isFinite(motion.lengthSqr()) ? motion : net.minecraft.world.phys.Vec3.ZERO;
+        if (velocity.lengthSqr() > .64) velocity = velocity.normalize().scale(.8);
+        var random = corpse.level().random;
+        drop.setDeltaMovement(velocity.add((random.nextDouble()-.5)*.08, -.025, (random.nextDouble()-.5)*.08));
+        drop.setDefaultPickUpDelay();
+        // Clear only after insertion succeeds; a cancelled spawn retains the original held stack.
+        if (corpse.level().addFreshEntity(drop)) corpse.setBloodEquipment(slot, ItemStack.EMPTY);
+    }
+
     static EquipmentSlot slot(int part, HumanoidArm mainArm) {
         if (part == Skeleton.HEAD) return EquipmentSlot.HEAD;
         if (part == Skeleton.R_LARM || part == Skeleton.L_LARM) {

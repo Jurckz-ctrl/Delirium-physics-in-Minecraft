@@ -24,6 +24,17 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("activeragdoll_equipment")
 @PrefixGameTestTemplate(false)
 public final class CorpseEquipmentGameTests {
+    private static double previousChance;
+    @net.minecraft.gametest.framework.BeforeBatch(batch="defaultBatch")
+    public static void keepHandsForLootTests(net.minecraft.server.level.ServerLevel level) {
+        previousChance=dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.get();
+        dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(0d);
+    }
+    @net.minecraft.gametest.framework.AfterBatch(batch="defaultBatch")
+    public static void restoreChance(net.minecraft.server.level.ServerLevel level) {
+        dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(previousChance);
+    }
+
     private static final EquipmentSlot[] SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
 
@@ -134,6 +145,52 @@ public final class CorpseEquipmentGameTests {
             h.assertTrue(drops.size()==1,"full inventory lost or duplicated loot");
             drops.forEach(ItemEntity::discard);h.succeed();
         } finally {corpse.discard();}
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void handsReleaseAtGripOnceWhileArmorStays(GameTestHelper h) {
+        var corpse=killEquipped(h,0);
+        try {
+            dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(1d);
+            corpse.getPersistentData().remove("RagdollHandsRolled");
+            var motion=new Vec3(.1,0,.05);
+            CorpseEquipment.releaseOnDeath(corpse,motion);
+            h.assertTrue(corpse.equipment(EquipmentSlot.MAINHAND).isEmpty()
+                    && corpse.equipment(EquipmentSlot.OFFHAND).isEmpty(),"hands did not release");
+            for(var slot:new EquipmentSlot[]{EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET})
+                h.assertTrue(!corpse.equipment(slot).isEmpty(),"armor released with hands");
+            var drops=h.getLevel().getEntitiesOfClass(ItemEntity.class,corpse.getBoundingBox().inflate(3),
+                    item -> item.getItem().hasCustomHoverName());
+            h.assertTrue(drops.size()==2,"incorrect released stack count");
+            for(var item:drops) {
+                h.assertTrue(item instanceof dev.ragdoll.forge.entity.DroppedWeaponEntity,"release used floating vanilla item");
+                var pickupCopy=item.copy();
+                h.assertTrue(pickupCopy instanceof dev.ragdoll.forge.entity.DroppedWeaponEntity
+                        && pickupCopy.getType()==item.getType() && ItemStack.matches(pickupCopy.getItem(),item.getItem()),
+                        "pickup animation copy lost renderer-compatible entity class");
+                pickupCopy.getItem().shrink(1);
+                h.assertTrue(!item.getItem().isEmpty(),"pickup copy shares mutable item stack");
+                var tag=new CompoundTag();item.save(tag);
+                var loaded=net.minecraft.world.entity.EntityType.loadEntityRecursive(tag,h.getLevel(),e -> e);
+                h.assertTrue(loaded instanceof dev.ragdoll.forge.entity.DroppedWeaponEntity
+                        && ItemStack.matches(((ItemEntity)loaded).getItem(),item.getItem()),"weapon model entity failed persistence");
+                loaded.discard();
+            }
+            for(var drop:drops) {
+                h.assertTrue(drop.getItem().getDamageValue()==7 && drop.getItem().isEnchanted(),"release changed metadata");
+                boolean left=drop.getItem().is(Items.SHIELD);
+                int part=left?dev.ragdoll.physics.Skeleton.L_LARM:dev.ragdoll.physics.Skeleton.R_LARM;
+                double scale=corpse.size().part(part);
+                var grip=Bleeding.world(corpse.physicsBody().renderState(),part,
+                        new double[]{(left?-6:6)*scale/16,-12*scale/16,-2*scale/16});
+                h.assertTrue(drop.position().distanceToSqr(new Vec3(grip[0],grip[1],grip[2]))<1e-10,"drop did not start at hand");
+                h.assertTrue(drop.getDeltaMovement().x>.05 && drop.getDeltaMovement().y<0,"release lost motion");
+            }
+            CorpseEquipment.releaseOnDeath(corpse,motion);
+            h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,corpse.getBoundingBox().inflate(3),
+                    item -> item.getItem().hasCustomHoverName()).size()==2,"repeat release duplicated weapons");
+            drops.forEach(ItemEntity::discard);h.succeed();
+        } finally {dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(0d);corpse.discard();}
     }
 
     private static int occupied(RagdollEntity corpse) {
