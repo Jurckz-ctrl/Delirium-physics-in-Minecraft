@@ -27,19 +27,22 @@ class WoundExpiryTest {
     void repeatedHitsAtTheCapPreserveMarksElsewhere() {
         ListTag marks = new ListTag();
         BloodMarks.append(marks, mark("gun", 0, -3));
-        for (int i = 1; i <= BloodMarks.MAX; i++) BloodMarks.append(marks, mark("gun", i, 1));
-        assertEquals(BloodMarks.MAX, marks.size());
+        for (int i = 1; i <= BloodMarks.MAX_WOUNDS; i++) BloodMarks.append(marks, mark("gun", i, 1));
+        assertEquals(BloodMarks.MAX_WOUNDS, marks.size());
         assertEquals(-3, marks.getCompound(0).getDouble("X"));
-        assertEquals(BloodMarks.MAX, marks.getCompound(marks.size() - 1).getLong("Born"));
+        assertEquals(BloodMarks.MAX_WOUNDS, marks.getCompound(marks.size() - 1).getLong("Born"));
     }
 
     @Test
     void runoffDoesNotDisplaceExistingImpactMarks() {
         ListTag marks = new ListTag();
-        for (int i = 0; i < BloodMarks.MAX; i++) BloodMarks.append(marks, mark("", i, i));
-        var runoff = mark("", BloodMarks.MAX, 0);
+        for (int i = 0; i < BloodMarks.MAX_WOUNDS; i++) BloodMarks.append(marks, mark("", i, i));
+        var runoff = mark("", BloodMarks.MAX_WOUNDS, 0);
         runoff.putBoolean("Runoff", true);
-        assertFalse(BloodMarks.append(marks, runoff));
+        assertTrue(BloodMarks.append(marks, runoff));
+        for(int i=1;i<200;i++) {
+            var trail=mark("",i,i);trail.putBoolean("Runoff",true);BloodMarks.append(marks,trail);
+        }
         assertEquals(BloodMarks.MAX, marks.size());
         assertEquals(0, marks.getCompound(0).getLong("Born"));
     }

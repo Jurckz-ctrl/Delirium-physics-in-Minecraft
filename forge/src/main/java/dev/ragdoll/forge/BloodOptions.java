@@ -29,7 +29,7 @@ public final class BloodOptions {
         NEARBY_SPLASHES = server.comment("Enable bounded cosmetic splash queries on nearby entities.").define("nearbySplashes", false);
         SPLASH_BUDGET = server.defineInRange("splashBurstsPerTick", 4, 0, 12);
         CONTINUOUS_BLEEDING = server.comment("Enable longer bleeding, gravity-driven surface trails and ground pools.")
-                .define("continuousBleeding", false);
+                .define("continuousBleeding", true);
         SERVER = server.build();
     }
 

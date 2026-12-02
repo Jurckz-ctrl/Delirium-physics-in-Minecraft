@@ -22,7 +22,7 @@ import java.util.function.Predicate;
 public final class Wounds {
     private Wounds() {}
 
-    public static final int MAX_ARROWS = 12;
+    public static final int MAX_ARROWS = 64;
 
     /** One stuck arrow: render box index, point in absolute model px, flight direction in model space. */
     public record Arrow(int part, float px, float py, float pz, float dx, float dy, float dz) {}

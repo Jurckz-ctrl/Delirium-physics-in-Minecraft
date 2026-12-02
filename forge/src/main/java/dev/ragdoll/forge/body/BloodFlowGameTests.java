@@ -31,7 +31,16 @@ public final class BloodFlowGameTests {
             setting.set(true);
             var surface=BloodRunoff.start(Skeleton.BODY,new double[]{-2,2,-2});
             var hit=BloodRunoff.world(surface,body.renderState(),body.size(),0);
-            Bleeding.impact(corpse,body,new Wounds.Entry(Skeleton.BODY,hit,new double[3],new double[3]),5,"arrow");
+            for(int i=0;i<20;i++)
+                Bleeding.impact(corpse,body,new Wounds.Entry(Skeleton.BODY,hit,new double[3],new double[3]),5,"arrow");
+            helper.assertTrue(corpse.getPersistentData().getList(Bleeding.KEY,Tag.TAG_COMPOUND).size()==20,
+                    "twentieth hit displaced an earlier bleeding wound");
+            BloodMarks.runoff(corpse,surface,1,level.getGameTime()+300,1);
+            var initial=corpse.getPersistentData().getList(BloodMarks.KEY,Tag.TAG_COMPOUND);
+            int before=initial.size();float radius=initial.getCompound(before-1).getFloat("Radius");
+            BloodMarks.runoff(corpse,surface,2,level.getGameTime()+300,1);
+            helper.assertTrue(initial.size()==before && initial.getCompound(before-1).getFloat("Radius")>radius,
+                    "neighbouring wounds did not combine into a growing stain");
             // Exercise a complete wound lifecycle with a fixed actual native pose, without wall-clock waiting.
             for(int tick=0;tick<Bleeding.duration(5)+2;tick++) {
                 corpse.tickCount++;
