@@ -33,6 +33,13 @@ public final class AnimationCombat {
 
     static void apply(double[][] pose, LivingEntity entity, float delta, double bodyYaw) {
         if (!(entity instanceof Mob mob) || BodyManager.unarmedZombie(entity)) return;
+        if (!mob.isAggressive() && mob.getTarget() == null && !ranged(mob.getUseItem())) {
+            CombatMotion.Frame activity = ResidentMotion.sample(mob, delta);
+            if (activity != null) {
+                applyArms(pose, activity, mob.getMainArm() == HumanoidArm.LEFT);
+                return;
+            }
+        }
         InteractionHand hand = InteractionHand.MAIN_HAND;
         if (mob.isUsingItem()) {
             hand = mob.getUsedItemHand();

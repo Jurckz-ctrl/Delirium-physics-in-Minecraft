@@ -155,13 +155,22 @@ public final class McRig {
         double amount = M.clamp(speed, 0, 1), swing = Math.cos(phase), stride = Math.sin(phase);
         double run = M.smoothstep(.72, 1, amount);
         double legSwing = (.68 + .2 * run) * amount * swing;
-        double rightKnee = Math.pow(Math.max(0, Math.sin(phase)), 2) * (.30 + .12 * run) * amount;
-        double leftKnee = Math.pow(Math.max(0, -Math.sin(phase)), 2) * (.30 + .12 * run) * amount;
+        // Around midstance roll the shin box about its grounded edge.
+        // One radian of adult gait advances the root by 1 / (3 * .6) blocks.
+        double midstance = Math.asin(Math.abs(swing));
+        double depth = BOX_MAX[R_SHIN][2] / 16;
+        double length = (BOX_MAX[R_SHIN][1] - MODEL[R_UPLEG][1]) / 16;
+        double pivotAngle = Math.atan2(depth, length)
+                + Math.asin(M.clamp((midstance / 1.8 - depth) / Math.hypot(length, depth), -1, 1));
+        double planted = run * (1 - M.smoothstep(.72, 1.25, midstance));
+        legSwing += planted * (Math.copySign(pivotAngle, swing) - legSwing);
+        double rightKnee = Math.pow(Math.max(0, Math.sin(phase)), 2) * (.58 + .62 * run) * amount;
+        double leftKnee = Math.pow(Math.max(0, -Math.sin(phase)), 2) * (.58 + .62 * run) * amount;
         double twist = stride * .025 * amount;
         local[HIPS] = qz(nmYaw(yaw) + twist);
         double lean = (.035 + .075 * run) * amount;
-        double weightShift = Math.cos(phase) * (.035 + .025 * run) * amount;
-        double roll = Math.cos(phase) * (.045 + .035 * run) * amount;
+        double weightShift = stride * (.035 - .012 * run) * amount;
+        double roll = stride * (.045 - .015 * run) * amount;
         local[SPINE] = M.qMul(M.qMul(qz(-twist), qy(-roll)), qx(lean));
         local[SPINE1] = M.qMul(qz(-twist), qy(roll * .45));
         local[HEAD_B] = M.qMul(M.qMul(qz(twist), qy(roll * .55)), qx(-lean));
@@ -178,7 +187,13 @@ public final class McRig {
         double[] sway = M.rot(qz(nmYaw(yaw)), new double[]{weightShift, 0, 0});
         root[0] += sway[0];
         root[1] += sway[1];
-        root[2] += (.012 * Math.cos(2 * phase) + .025 * run * Math.pow(Math.sin(phase), 2)) * amount;
+        // The stance knee is straight. Place its lowest shin-box corner on the
+        // floor, allowing a short flight around the running stride exchange.
+
+
+        double stanceDepth = length * Math.cos(legSwing) + depth * Math.abs(Math.sin(legSwing));
+        double flight = .045 * run * Math.pow(swing, 8);
+        root[2] += stanceDepth - length + flight;
         return fk(local, root);
     }
 

@@ -64,12 +64,15 @@ public final class Net {
             buf.writeFloat(gait.amount());
             buf.writeFloat(gait.previousYaw());
             buf.writeFloat(gait.yaw());
+            buf.writeFloat(gait.previousAmount());
         }
 
         static AnimationGait read(FriendlyByteBuf buf) {
             int id = buf.readVarInt();
-            return new AnimationGait(id, new AnimationFrames.Gait(buf.readFloat(), buf.readFloat(), buf.readFloat(),
-                    buf.readFloat(), buf.readFloat()));
+            float previousPhase = buf.readFloat(), phase = buf.readFloat(), amount = buf.readFloat();
+            float previousYaw = buf.readFloat(), yaw = buf.readFloat();
+            float previousAmount = buf.isReadable() ? buf.readFloat() : amount;
+            return new AnimationGait(id, new AnimationFrames.Gait(previousPhase, phase, amount, previousYaw, yaw, previousAmount));
         }
 
         static void handle(AnimationGait msg, Supplier<NetworkEvent.Context> ctx) {
