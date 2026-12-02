@@ -88,6 +88,7 @@
 - 站立平衡和踉跄；被推、被撞；玩家走进布娃娃时会用身体推开它
 - 按命中部位做受击反应（空手、武器）；箭会留在身上并出血；爆炸
 - Forge 持续出血默认关闭。可在单人世界内的模组菜单开启，服务器可在存档的 `serverconfig/activeragdoll-server.toml` 设置 `continuousBleeding = true`。开启后，普通伤口滴血约 10–30 秒，断肢切口最长约 45 秒。血液随当前姿态沿体表向低处流动，路径最长一格，可浸染衣物和护甲，并在地面形成有限大小的血泊。出血计时和体表血迹随实体保存，地面血迹沿用客户端清理规则。
+- Forge 尸体装备：护甲和双手物品在死亡时保留于布娃娃，右键优先取下命中部位的装备，再依次取出其他装备；每次一件，保留耐久、附魔和血迹。背包满时落在玩家脚边，尸体到期清理时释放剩余装备；消失诅咒仍生效。持拴绳与副手交互不触发取装备。
 - 死亡后变成布娃娃尸体；用 GTA IV 原版动画从趴着或仰面的姿势起身
 - 使用原版拴绳拖拽尸体，可将不同肢体分别拴到栅栏上。栅栏拴绳会随尸体存档。[操作说明](docs/corpse-leads.md)
 - 踉跄时伸手撑住方块，坠落时抓住并挂在边缘上
@@ -128,3 +129,5 @@
 
 GPL-3.0-only，见 [LICENSE](LICENSE)。Delirium、Fabric、Forge、JNA 及相关游戏的说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 本项目与 Rockstar Games、Take-Two Interactive、NaturalMotion、Mojang、Microsoft 均无关联，也未获得其认可。
+
+- 死亡脱手：双手物品分别有 80% 概率从实际手部位置带惯性落下，否则仍握在手中，可右键取下；护甲保留。可在世界 serverconfig 的 `activeragdoll-equipment-server.toml` 中调整 `heldItemReleaseChance`（0–1）。

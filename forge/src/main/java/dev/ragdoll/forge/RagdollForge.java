@@ -37,6 +37,10 @@ public class RagdollForge {
 
     private static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
 
+    public static final RegistryObject<EntityType<dev.ragdoll.forge.entity.DroppedWeaponEntity>> DROPPED_WEAPON = ENTITY_TYPES.register("dropped_weapon", () ->
+            EntityType.Builder.<dev.ragdoll.forge.entity.DroppedWeaponEntity>of(dev.ragdoll.forge.entity.DroppedWeaponEntity::new, MobCategory.MISC)
+                    .sized(.25f,.25f).clientTrackingRange(8).updateInterval(1).build("dropped_weapon"));
+
     public static final RegistryObject<EntityType<RagdollEntity>> RAGDOLL = ENTITY_TYPES.register("ragdoll", () ->
             EntityType.Builder.<RagdollEntity>of(RagdollEntity::new, MobCategory.MISC)
                     .sized(0.6f, 0.6f)
@@ -49,6 +53,7 @@ public class RagdollForge {
         IEventBus modBus = FMLJavaModLoadingContext.get().getModEventBus();
         ENTITY_TYPES.register(modBus);
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, RagdollOptions.SPEC);
+        ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, CorpseEquipmentOptions.SERVER, "activeragdoll-equipment-server.toml");
         ModLoadingContext.get().registerConfig(ModConfig.Type.CLIENT, BloodOptions.CLIENT);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, BloodOptions.SERVER);
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, AnimationOptions.SERVER, "activeragdoll-animation-server.toml");
@@ -76,13 +81,15 @@ public class RagdollForge {
                 : "own keyframes (nm/getup.txt missing: run tools/getup-export on your GTA IV folder)");
     }
 
-    /** From LivingEntity.die, after vanilla dropped the loot (as Fabric's AFTER_DEATH). */
+    /** Confirmed death, before equipment drops, with an idempotent die-tail fallback. */
     public static void onDeath(LivingEntity entity, DamageSource source) {
+        if (entity.getPersistentData().getBoolean("RagdollCorpseCreated")) return;
         if (!BodyManager.HOST_TYPES.contains(entity.getType())) return;
         if (!(entity.level() instanceof ServerLevel level)) return;
 
         // the body keeps falling from exactly where it was, as a corpse
         if (!BodyManager.onDeath(entity, source, level)) return;
+        entity.getPersistentData().putBoolean("RagdollCorpseCreated", true);
 
         // Hide the vanilla corpse (it still runs its 20 tick death timer for XP/particles).
         entity.setInvisible(true);

@@ -94,6 +94,7 @@ What works (checked by headless tests; in-game feel still being tried out):
 - Standing balance and stumbling; pushes, shoves and bumps; players walking into a body push it with theirs
 - Hit reactions where you hit (fists, weapons), arrows that stay in the body with bleeding, explosions
 - Forge continuous bleeding is off by default. Enable it from the in-world mod menu or set `continuousBleeding = true` in the world’s `serverconfig/activeragdoll-server.toml`. Ordinary wounds then bleed for about 10–30 seconds and severed wounds for up to 45 seconds. Gravity drives surface trails up to one block long, stains clothing and armor, and feeds bounded ground pools. Wound timers and body/item stains are saved with the entity. Ground stains still use the client’s cleanup rules.
+- Forge corpse equipment: armor and held items remain on the ragdoll instead of rolling equipment drops. Right-click to take one equipped stack, preferring the targeted body region, then the remaining slots. Durability, enchantments and blood tags are preserved. A full inventory drops overflow at the player; corpse expiry releases unclaimed equipment. Vanishing still applies. Leads and offhand interactions are reserved and do not loot.
 - Death into a ragdoll corpse; GTA IV's own get-up from the front or the back
 - [Corpse leads](docs/corpse-leads.md) attach to individual body segments for dragging or suspension from fences. Fence ties survive chunk reload.
 - Bracing against blocks while stumbling, grabbing and hanging from ledges while falling
@@ -144,3 +145,5 @@ In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength
 
 GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, Forge, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
 Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, NaturalMotion, Mojang or Microsoft.
+
+- Death hand release: each held stack independently has an 80% chance to drop from its posed grip with inherited entity motion. Otherwise it stays available for corpse looting. Configure `heldItemReleaseChance` (0–1) in the world serverconfig `activeragdoll-equipment-server.toml`. Armor remains on the corpse.

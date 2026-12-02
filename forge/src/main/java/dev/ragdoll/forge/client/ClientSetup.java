@@ -37,6 +37,7 @@ public final class ClientSetup {
         @SubscribeEvent
         public static void renderers(EntityRenderersEvent.RegisterRenderers event) {
             event.registerEntityRenderer(RagdollForge.RAGDOLL.get(), RagdollRenderer::new);
+            event.registerEntityRenderer(RagdollForge.DROPPED_WEAPON.get(), DroppedWeaponRenderer::new);
         }
 
         @SubscribeEvent
