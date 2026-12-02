@@ -1,0 +1,189 @@
+package dev.ragdoll.forge.body;
+
+import dev.ragdoll.forge.RagdollForge;
+import dev.ragdoll.forge.entity.RagdollEntity;
+import net.minecraft.commands.arguments.EntityAnchorArgument;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("activeragdoll_equipment")
+@PrefixGameTestTemplate(false)
+public final class CorpseEquipmentGameTests {
+    private static final EquipmentSlot[] SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
+            EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+
+    private static RagdollEntity killEquipped(GameTestHelper h, float chance) {
+        for(int x=0;x<5;x++)for(int z=0;z<5;z++)h.setBlock(new BlockPos(x,0,z),Blocks.STONE);
+        var mob=h.spawn(EntityType.ZOMBIE,new BlockPos(2,1,2));
+        mob.setNoAi(true);mob.setPersistenceRequired();
+        var items=new net.minecraft.world.item.Item[]{Items.IRON_SWORD,Items.SHIELD,Items.IRON_HELMET,
+                Items.IRON_CHESTPLATE,Items.IRON_LEGGINGS,Items.IRON_BOOTS};
+        for(int i=0;i<SLOTS.length;i++) {
+            var stack=new ItemStack(items[i]);stack.setDamageValue(7);
+            stack.setHoverName(Component.literal("corpse-equipment-"+i));
+            stack.enchant(Enchantments.UNBREAKING,2);
+            stack.getOrCreateTag().putString("BloodTest","preserved");
+            mob.setItemSlot(SLOTS[i],stack);mob.setDropChance(SLOTS[i],chance);
+        }
+        mob.kill();
+        var corpses=h.getLevel().getEntities(RagdollForge.RAGDOLL.get(),c ->
+                c.getPersistentData().hasUUID("RagdollSource")
+                        && c.getPersistentData().getUUID("RagdollSource").equals(mob.getUUID()));
+        h.assertTrue(corpses.size()==1,"death must create exactly one corpse");
+        var corpse=corpses.get(0);
+        for(int i=0;i<SLOTS.length;i++) {
+            var stack=corpse.equipment(SLOTS[i]);
+            h.assertTrue(!stack.isEmpty() && stack.getDamageValue()==7 && stack.isEnchanted()
+                    && "preserved".equals(stack.getOrCreateTag().getString("BloodTest")),"equipment changed during death");
+            h.assertTrue(mob.getItemBySlot(SLOTS[i]).isEmpty(),"host retained duplicate equipment");
+        }
+        h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,corpse.getBoundingBox().inflate(3),
+                item -> item.getItem().hasCustomHoverName()).isEmpty(),"equipment dropped before looting");
+        return corpse;
+    }
+
+    private static net.minecraft.world.entity.player.Player aim(GameTestHelper h,RagdollEntity corpse) {
+        var player=h.makeMockPlayer();player.getAbilities().instabuild=false;
+        double[] pose=corpse.physicsBody().renderState();
+        var hit=Wounds.nearest(pose,corpse.position().add(0,1,3),5,corpse.size(),p -> true);
+        h.assertTrue(hit!=null,"no physical target");
+        var at=new Vec3(hit.world()[0],hit.world()[1],hit.world()[2]);
+        player.setPos(at.x,at.y-player.getEyeHeight(),at.z+1.5);
+        player.lookAt(EntityAnchorArgument.Anchor.EYES,at);
+        return player;
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void guaranteedDropsRemainOnCorpseAndCanBeTakenExactlyOnce(GameTestHelper h) {
+        var corpse=killEquipped(h,2);
+        try {
+            var player=aim(h,corpse);
+            for(int i=0;i<8;i++)corpse.interactAt(player,Vec3.ZERO,InteractionHand.MAIN_HAND);
+            for(var slot:SLOTS)h.assertTrue(corpse.equipment(slot).isEmpty(),"slot still occupied after looting");
+            int count=0;
+            for(var stack:player.getInventory().items)if(stack.hasCustomHoverName()) {
+                count+=stack.getCount();
+                h.assertTrue(stack.getDamageValue()==7 && stack.isEnchanted()
+                        && "preserved".equals(stack.getOrCreateTag().getString("BloodTest")),"loot lost original metadata");
+            }
+            h.assertTrue(count==6,"looting duplicated or lost equipment");
+            h.succeed();
+        } finally {corpse.discard();}
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void zeroChanceEquipmentPersistsAndUnclaimedItemsDropAtExpiry(GameTestHelper h) {
+        var corpse=killEquipped(h,0);
+        var saved=new CompoundTag();corpse.saveWithoutId(saved);corpse.discard();
+        saved.putInt("CorpseAge",RagdollEntity.CORPSE_LIFETIME);
+        var restored=RagdollForge.RAGDOLL.get().create(h.getLevel());
+        restored.load(saved);h.getLevel().addFreshEntity(restored);
+        for(var slot:SLOTS)h.assertTrue(!restored.equipment(slot).isEmpty(),"saved equipment lost");
+        var area=restored.getBoundingBox().inflate(4);
+        restored.tick();
+        h.assertTrue(restored.isRemoved(),"corpse did not expire");
+        var drops=h.getLevel().getEntitiesOfClass(ItemEntity.class,area,item -> item.getItem().hasCustomHoverName());
+        h.assertTrue(drops.size()==6,"expiry lost or duplicated equipment");
+        restored.dropRemainingEquipment();
+        h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,area,item -> item.getItem().hasCustomHoverName()).size()==6,
+                "repeated cleanup duplicated equipment");
+        drops.forEach(ItemEntity::discard);h.succeed();
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void fullInventoryDropsLootAndWallsAndOffhandPreventTaking(GameTestHelper h) {
+        var corpse=killEquipped(h,0);
+        try {
+            var player=aim(h,corpse);
+            player.setItemInHand(InteractionHand.MAIN_HAND,new ItemStack(Items.LEAD));
+            corpse.interactAt(player,Vec3.ZERO,InteractionHand.MAIN_HAND);
+            h.assertTrue(occupied(corpse)==6 && !corpse.leadData().isEmpty(),"lead interaction stripped equipment");
+            player.setItemInHand(InteractionHand.MAIN_HAND,ItemStack.EMPTY);player.setShiftKeyDown(true);
+            corpse.interactAt(player,Vec3.ZERO,InteractionHand.MAIN_HAND);
+            h.assertTrue(occupied(corpse)==6 && corpse.leadData().isEmpty(),"release interaction stripped equipment");
+            player.setShiftKeyDown(false);
+            for(int i=0;i<player.getInventory().items.size();i++)player.getInventory().items.set(i,new ItemStack(Items.COBBLESTONE,64));
+            int before=occupied(corpse);
+            corpse.interactAt(player,Vec3.ZERO,InteractionHand.OFF_HAND);
+            h.assertTrue(occupied(corpse)==before,"offhand looted twice");
+            var eye=player.getEyePosition();
+            var wall=BlockPos.containing(eye.add(player.getLookAngle().scale(.5)));
+            h.getLevel().setBlockAndUpdate(wall,Blocks.STONE.defaultBlockState());
+            corpse.interactAt(player,Vec3.ZERO,InteractionHand.MAIN_HAND);
+            h.assertTrue(occupied(corpse)==before,"looted through solid wall");
+            h.getLevel().removeBlock(wall,false);
+            corpse.interactAt(player,Vec3.ZERO,InteractionHand.MAIN_HAND);
+            h.assertTrue(occupied(corpse)==before-1,"full inventory blocked looting");
+            var drops=h.getLevel().getEntitiesOfClass(ItemEntity.class,new AABB(player.position(),player.position()).inflate(3),
+                    item -> item.getItem().hasCustomHoverName());
+            h.assertTrue(drops.size()==1,"full inventory lost or duplicated loot");
+            drops.forEach(ItemEntity::discard);h.succeed();
+        } finally {corpse.discard();}
+    }
+
+    private static int occupied(RagdollEntity corpse) {
+        int count=0;for(var slot:SLOTS)if(!corpse.equipment(slot).isEmpty())count++;return count;
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void cancelledDeathAndFailedCorpseSpawnPreserveVanillaOwnership(GameTestHelper h) {
+        var level=h.getLevel();
+        var mob=h.spawn(EntityType.ZOMBIE,new BlockPos(2,1,2));mob.setNoAi(true);
+        mob.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.DIAMOND_SWORD));
+        mob.setDropChance(EquipmentSlot.MAINHAND,2);
+        java.util.function.Consumer<net.minecraftforge.event.entity.living.LivingDeathEvent> cancelDeath=event -> {
+            if(event.getEntity()==mob)event.setCanceled(true);
+        };
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(cancelDeath);
+        try {
+            mob.kill();
+            h.assertTrue(mob.getMainHandItem().is(Items.DIAMOND_SWORD),"cancelled death removed equipment");
+            h.assertTrue(!mob.getPersistentData().getBoolean("RagdollCorpseCreated"),"cancelled death created corpse");
+        } finally {net.minecraftforge.common.MinecraftForge.EVENT_BUS.unregister(cancelDeath);}
+        java.util.function.Consumer<net.minecraftforge.event.entity.EntityJoinLevelEvent> cancelCorpse=event -> {
+            if(event.getEntity() instanceof RagdollEntity corpse
+                    && corpse.getPersistentData().hasUUID("RagdollSource")
+                    && corpse.getPersistentData().getUUID("RagdollSource").equals(mob.getUUID()))event.setCanceled(true);
+        };
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(cancelCorpse);
+        try {
+            mob.setHealth(20);mob.invulnerableTime=0;mob.kill();
+            h.assertTrue(!mob.getPersistentData().getBoolean("RagdollCorpseCreated"),"failed corpse took ownership");
+            var drops=level.getEntitiesOfClass(ItemEntity.class,mob.getBoundingBox().inflate(3),
+                    item -> item.getItem().is(Items.DIAMOND_SWORD));
+            h.assertTrue(drops.size()==1,"failed corpse normal drops="+drops.size()+", health="+mob.getHealth());
+            drops.forEach(ItemEntity::discard);
+        } finally {net.minecraftforge.common.MinecraftForge.EVENT_BUS.unregister(cancelCorpse);mob.discard();}
+        h.succeed();
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40)
+    public static void vanishingCurseStillRemovesEquipment(GameTestHelper h) {
+        var mob=h.spawn(EntityType.ZOMBIE,new BlockPos(2,1,2));mob.setNoAi(true);
+        var cursed=new ItemStack(Items.DIAMOND_HELMET);cursed.enchant(Enchantments.VANISHING_CURSE,1);
+        mob.setItemSlot(EquipmentSlot.HEAD,cursed);mob.setDropChance(EquipmentSlot.HEAD,2);
+        mob.kill();
+        var corpses=h.getLevel().getEntities(RagdollForge.RAGDOLL.get(),c ->
+                c.getPersistentData().hasUUID("RagdollSource")
+                        && c.getPersistentData().getUUID("RagdollSource").equals(mob.getUUID()));
+        h.assertTrue(corpses.size()==1 && corpses.get(0).equipment(EquipmentSlot.HEAD).isEmpty(),"vanishing equipment survived");
+        h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,mob.getBoundingBox().inflate(3),
+                item -> item.getItem().is(Items.DIAMOND_HELMET)).isEmpty(),"vanishing equipment dropped");
+        corpses.forEach(RagdollEntity::discard);h.succeed();
+    }
+}

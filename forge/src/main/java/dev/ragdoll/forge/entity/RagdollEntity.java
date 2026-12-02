@@ -48,6 +48,8 @@ public class RagdollEntity extends Entity implements PoseSource {
     public static final int CORPSE_LIFETIME = 20 * 60;
     public static final int STATE_FLOATS = Skeleton.PARTS * 7;
 
+    private static final EntityDataAccessor<Boolean> CORPSE =
+            SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Boolean> LEFT_HANDED =
             SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
     /** Drawn with the skeleton's skin and thin limbs (the host was a skeleton). */
@@ -81,12 +83,16 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     @Override public net.minecraft.world.InteractionResult interactAt(net.minecraft.world.entity.player.Player player,
             Vec3 location, net.minecraft.world.InteractionHand hand) {
-        return CorpseLead.interact(this, player, hand);
+        var leadResult = CorpseLead.interact(this, player, hand);
+        return leadResult.consumesAction() ? leadResult
+                : dev.ragdoll.forge.body.CorpseEquipment.interact(this, player, hand);
     }
 
     @Override public net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player player,
             net.minecraft.world.InteractionHand hand) {
-        return CorpseLead.interact(this, player, hand);
+        var leadResult = CorpseLead.interact(this, player, hand);
+        return leadResult.consumesAction() ? leadResult
+                : dev.ragdoll.forge.body.CorpseEquipment.interact(this, player, hand);
     }
 
     // ---- server ----
@@ -125,6 +131,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         body = b;
         getPersistentData().putInt(Dismemberment.KEY, b.severedMask());
         dead = isDead;
+        entityData.set(CORPSE, isDead);
         entityData.set(BABY, b.size().body < 1);
         lastState = b.renderState();
         double[] h = b.hipsMc();
@@ -134,9 +141,9 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public NmBody physicsBody() { return body; }
 
-    public boolean isCorpse() { return dead; }
+    public boolean isCorpse() { return entityData.get(CORPSE); }
 
-    /** Called after vanilla drops and clears the slots that produced item entities. */
+    /** Copy before vanilla loot; the caller clears host slots only after spawning succeeds. */
     public void captureEquipment(LivingEntity host) {
         getPersistentData().putUUID("RagdollSource",host.getUUID());
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
@@ -152,12 +159,22 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public ItemStack equipment(EquipmentSlot slot) { return entityData.get(EQUIPMENT.get(slot)); }
 
+    public void dropRemainingEquipment() {
+        if (level().isClientSide || !dead) return;
+        for (var entry : EQUIPMENT.entrySet()) {
+            ItemStack stack = entityData.get(entry.getValue());
+            if (stack.isEmpty()) continue;
+            if (spawnAtLocation(stack.copy()) != null) entityData.set(entry.getValue(), ItemStack.EMPTY);
+        }
+    }
+
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
 
     public boolean skeletonSkin() { return entityData.get(SKELETON_SKIN); }
 
     @Override
     protected void defineSynchedData() {
+        entityData.define(CORPSE, false);
         entityData.define(LEFT_HANDED, false);
         entityData.define(LEAD, new CompoundTag());
         entityData.define(BABY, false);
@@ -171,6 +188,7 @@ public class RagdollEntity extends Entity implements PoseSource {
       this.dead = tag.getBoolean("Corpse");
       CompoundTag lead = tag.getCompound("CorpseLead");
       setLeadData(CorpseLead.valid(lead) ? lead : new CompoundTag());
+      entityData.set(CORPSE, dead);
       this.corpseAge = Math.max(0, tag.getInt("CorpseAge"));
       entityData.set(BABY, tag.getBoolean("BabyBody"));
       entityData.set(LEFT_HANDED, tag.getBoolean("LeftHanded"));
@@ -258,7 +276,11 @@ public class RagdollEntity extends Entity implements PoseSource {
             if (body == null) return;
         }
         if(dead && leadData().isEmpty())corpseAge++;
-        if (body == null || (dead && corpseAge > CORPSE_LIFETIME)) discard();
+        if (dead && corpseAge > CORPSE_LIFETIME) {
+            // Unclaimed equipment must not disappear with the cosmetic corpse timer.
+            dropRemainingEquipment();
+            discard();
+        } else if (body == null) discard();
     }
 
     /** Stepped alongside the live hosts, after resolving all their pairs. */

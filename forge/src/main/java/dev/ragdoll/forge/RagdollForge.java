@@ -76,13 +76,15 @@ public class RagdollForge {
                 : "own keyframes (nm/getup.txt missing: run tools/getup-export on your GTA IV folder)");
     }
 
-    /** From LivingEntity.die, after vanilla dropped the loot (as Fabric's AFTER_DEATH). */
+    /** Confirmed death, before equipment drops, with an idempotent die-tail fallback. */
     public static void onDeath(LivingEntity entity, DamageSource source) {
+        if (entity.getPersistentData().getBoolean("RagdollCorpseCreated")) return;
         if (!BodyManager.HOST_TYPES.contains(entity.getType())) return;
         if (!(entity.level() instanceof ServerLevel level)) return;
 
         // the body keeps falling from exactly where it was, as a corpse
         if (!BodyManager.onDeath(entity, source, level)) return;
+        entity.getPersistentData().putBoolean("RagdollCorpseCreated", true);
 
         // Hide the vanilla corpse (it still runs its 20 tick death timer for XP/particles).
         entity.setInvisible(true);
