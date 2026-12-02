@@ -1,5 +1,35 @@
 # Changelog / 更新记录
 
+## Forge v0.3.4
+
+For Minecraft 1.20.1 Forge on Windows x64. Update both the mod JAR and the Delirium DLL from the ZIP. Use matching builds on the server and its modded clients.
+
+- The gravity gun grabs the targeted limb up to 24 blocks away. Hold use to pull it toward the crosshair, release during a swing to throw, or click attack while holding to launch it.
+- High-speed collisions with terrain can injure ragdolls. Explosions, impacts, and landings leave marks whose size and density depend on damage. Explosion, sword and axe, and extreme impact dismemberment have independent settings. Impact dismemberment defaults to off.
+- Ragdoll physics distance defaults to 64 blocks and can be adjusted in the mod menu. Distant corpses keep their pose, velocity, equipment, and remaining lifetime until a player approaches. Far-flung detached limbs no longer expand corpse queries without a bound.
+- Attach vanilla leads to individual corpse limbs to drag them or tie them to fence posts. Multiple attachment points and fence ties survive a reload.
+- Corpses retain equipment and can be looted by right-clicking. Held stacks can drop as collectible models on death, with an independent 80% default chance per hand. Corpses retain unclaimed stacks if the drop is rejected.
+- Continuous bleeding follows the body surface, stains clothing and armour, and leaves bounded ground pools. Wounds, embedded arrows, and runoff have higher retention limits, and nearby blood deposits can accumulate. Skeletons, strays, and wither skeletons default to dark damage marks and bone fragments. The normal blood style can be switched back on.
+- Improved running pace, physical turning, and stride-driven arm swing. Optional BetterWorld integration adds work, carrying, reading, and eating poses.
+
+## Forge v0.3.4 更新
+
+适用于 Windows x64 上的 Minecraft 1.20.1 Forge。请同时更新 ZIP 内的模组 JAR 和 Delirium DLL，联机双方使用匹配的构建。
+
+- 重力枪最远 24 格抓取准星指向的肢体。按住使用键牵引，摆动后松手可甩出，抓持时按攻击键可强推。
+- 布娃娃高速撞墙或砸地会受伤。爆炸、撞击和坠落留下的伤痕随伤害量增大。爆炸断肢、剑斧断肢、高速撞击和坠落断肢可分别开关。撞击断肢默认关闭。
+- 「布娃娃物理距离」默认 64 格，可在模组菜单调整。远处尸体保留姿态、速度、装备和剩余寿命，玩家靠近后恢复。飞远的断肢对尸体查询范围的影响已限制。
+- 可用原版拴绳拖拽尸体，或把不同肢体分别拴到栅栏上。多点系绳和栅栏连接会随存档保留。
+- 尸体保留装备，右键可拾取。每只手的物品默认各有 80% 概率在死亡时脱手，落地后可捡起。掉落被拦截时，装备会留在尸体上。
+- 持续出血会沿体表下流，浸染衣物和护甲，并在地面形成有限大小的血泊。提高了伤口、嵌入箭矢和下流血迹的保留上限，附近血迹可以叠加。骷髅、流浪者和凋零骷髅默认使用深色伤痕和骨屑，也可以切回通用血液效果。
+- 改进跑步节奏、物理转向和随步态摆臂。可选的 BetterWorld 联动加入工作、搬运、阅读和进食姿势。
+
+普通僵尸和骷髅仍是主要实机测试对象。其他生物和 BetterWorld 的实际客户端表现验证较少。
+
+Thanks to Jurckz-ctrl for the Forge contributions in #33–#37.
+
+[Full comparison / 完整提交对比](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/compare/v0.3.3...v0.3.4)
+
 ## Forge v0.3.3
 
 For Minecraft 1.20.1 Forge on Windows x64. Install the JAR and the included Delirium DLL together, and use matching builds on the server and its modded clients.

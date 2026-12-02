@@ -79,11 +79,20 @@ turn. `PHYSICAL` uses the balance task and `COORDINATED` (default) rotates the p
 On a dedicated server, set `animatedLocomotion` in `serverconfig/activeragdoll-animation-server.toml`.
 It uses the animated gait for ordinary movement and hands off to physics on impact.
 
-Dismemberment defaults to off. In a singleplayer world, use the same settings screen to choose Off,
-Explosions only, or On. On a dedicated server, set `dismembermentMode` to `OFF`, `EXPLOSION_ONLY`,
-or `ON` in `serverconfig/activeragdoll-dismemberment-server.toml`.
-Nearby exposed limbs can be severed by TNT and TACZ explosive projectiles. On also allows sword and axe cuts.
-Existing cuts are restored in all modes. New cuts require the [Delirium SDK with detached contact support](../native-patches/README.md).
+In a singleplayer world, use the mod menu to toggle dismemberment from explosions, blades, and extreme impacts
+independently. On a dedicated server, set `explosionDismemberment`, `bladeDismemberment`, and
+`impactDismemberment` in `serverconfig/activeragdoll-dismemberment-server.toml` to `ON` or `OFF`.
+`DEFAULT` inherits the legacy setting for explosions and blades and disables impact cuts.
+New cuts from explosions, swords, axes, and extreme collisions require the matching Delirium SDK.
+Existing cuts are restored in all modes. [SDK build and patches](../native-patches/README.md)
+
+**Ragdoll physics distance** defaults to 64 blocks. In `config/activeragdoll-common.toml` this is
+`physics.simulationDistance`. Set it to `0` for unlimited range within ticking chunks. Distant corpses
+keep their pose, motion, and remaining lifetime until a player approaches.
+
+`heldItemReleaseChance` in `serverconfig/activeragdoll-equipment-server.toml` controls the independent
+chance for each hand to drop its held stack on death. The default is `0.8`. Right-click a corpse to loot
+its equipment. `continuousBleeding` defaults to enabled in new worlds and uses the saved value in existing worlds.
 
 Use matching Forge builds on the server and its modded clients for the pose, blood and wound packets.
 
