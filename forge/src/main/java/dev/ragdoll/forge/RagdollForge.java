@@ -130,6 +130,7 @@ public class RagdollForge {
                     int n = 0;
                     for (ServerLevel w : ctx.getSource().getServer().getAllLevels()) {
                         for (RagdollEntity r : w.getEntities(RAGDOLL.get(), e -> true)) {
+                            if (!r.dropRemainingEquipment()) continue;
                             r.discard();
                             n++;
                         }

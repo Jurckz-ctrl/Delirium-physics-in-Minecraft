@@ -106,6 +106,18 @@ public final class CorpseEquipmentGameTests {
         restored.load(saved);h.getLevel().addFreshEntity(restored);
         for(var slot:SLOTS)h.assertTrue(!restored.equipment(slot).isEmpty(),"saved equipment lost");
         var area=restored.getBoundingBox().inflate(4);
+        java.util.function.Consumer<net.minecraftforge.event.entity.EntityJoinLevelEvent> cancelDrop = event -> {
+            if (event.getLevel() == h.getLevel() && event.getEntity() instanceof ItemEntity drop
+                    && drop.getItem().hasCustomHoverName() && area.contains(drop.position())) event.setCanceled(true);
+        };
+        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(cancelDrop);
+        try {
+            restored.tick();
+            h.assertTrue(!restored.isRemoved(), "a corpse with rejected equipment drops expired");
+            for (var slot : SLOTS) h.assertTrue(!restored.equipment(slot).isEmpty(), "a rejected drop lost one slot");
+        } finally {
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.unregister(cancelDrop);
+        }
         restored.tick();
         h.assertTrue(restored.isRemoved(),"corpse did not expire");
         var drops=h.getLevel().getEntitiesOfClass(ItemEntity.class,area,item -> item.getItem().hasCustomHoverName());

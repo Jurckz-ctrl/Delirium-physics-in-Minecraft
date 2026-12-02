@@ -27,6 +27,7 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
@@ -159,13 +160,19 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public ItemStack equipment(EquipmentSlot slot) { return entityData.get(EQUIPMENT.get(slot)); }
 
-    public void dropRemainingEquipment() {
-        if (level().isClientSide || !dead) return;
+    /** Keep a slot on the corpse until its drop actually joins the world. */
+    public boolean dropRemainingEquipment() {
+        if (level().isClientSide || !dead) return true;
+        boolean complete = true;
         for (var entry : EQUIPMENT.entrySet()) {
             ItemStack stack = entityData.get(entry.getValue());
             if (stack.isEmpty()) continue;
-            if (spawnAtLocation(stack.copy()) != null) entityData.set(entry.getValue(), ItemStack.EMPTY);
+            var drop = new ItemEntity(level(), getX(), getY(), getZ(), stack.copy());
+            drop.setDefaultPickUpDelay();
+            if (level().addFreshEntity(drop)) entityData.set(entry.getValue(), ItemStack.EMPTY);
+            else complete = false;
         }
+        return complete;
     }
 
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
@@ -278,8 +285,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         if(dead && leadData().isEmpty())corpseAge++;
         if (dead && corpseAge > CORPSE_LIFETIME) {
             // Unclaimed equipment must not disappear with the cosmetic corpse timer.
-            dropRemainingEquipment();
-            discard();
+            if (dropRemainingEquipment()) discard();
         } else if (body == null) discard();
     }
 
