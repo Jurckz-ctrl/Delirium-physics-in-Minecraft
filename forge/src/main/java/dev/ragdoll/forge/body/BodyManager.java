@@ -333,6 +333,13 @@ public final class BodyManager {
         return h != null && !h.locomotion;
     }
 
+    /** True when this host's steps are driven by the physical balancer. */
+    public static boolean usesPhysicalWalking(Mob mob) {
+        if (mob.level().isClientSide) return false;
+        Host h = ACTIVE.get(mob);
+        return h != null && h.locomotion && !animatedLocomotion();
+    }
+
     public static boolean walkingOnStairs(Mob mob) {
         Host h = ACTIVE.get(mob);
         return h != null && h.body.usingStepSupport();
