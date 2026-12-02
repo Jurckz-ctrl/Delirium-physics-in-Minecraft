@@ -38,7 +38,7 @@ public final class ClientBlood {
         }
     }
     private static final class Stain {
-        final Vec3 p;final float radius;final long seed;final float[] edge=new float[10];int age,light;
+        final Vec3 p;float radius;final long seed;final float[] edge=new float[10];int age,light;
         Stain(Vec3 p,float radius,long seed,int light) {
             this.p=p;this.radius=radius;this.seed=seed;this.light=light;var random=RandomSource.create(seed);
             for(int i=0;i<edge.length;i++)edge[i]=.65f+random.nextFloat()*.35f;
@@ -69,7 +69,7 @@ public final class ClientBlood {
         for(int i=0;i<Math.min(32,msg.count());i++) {
             if(DROPS.size()>=MAX_DROPS)DROPS.removeFirst();
             Vec3 v=new Vec3(msg.vx()+(random.nextDouble()-.5)*spread,msg.vy()+random.nextDouble()*spread,msg.vz()+(random.nextDouble()-.5)*spread);
-            DROPS.addLast(new Drop(p,v,.012f+random.nextFloat()*.013f,random.nextLong(),light));
+            DROPS.addLast(new Drop(p,v,(drip?.022f:.012f)+random.nextFloat()*(drip?.016f:.013f),random.nextLong(),light));
         }
     }
     private static void spawnMist(ClientLevel level, Vec3 at, Net.Blood msg) {
@@ -118,6 +118,12 @@ public final class ClientBlood {
         return dev.ragdoll.forge.body.BloodSurface.supported(level,p,Minecraft.getInstance().player);
     }
     private static void stain(ClientLevel level,Vec3 point,Drop d) {
+        // Repeated drips feed one bounded pool instead of piling up identical decals.
+        for(var stain:STAINS) if(Math.abs(stain.p.y-point.y)<.01 && stain.p.distanceToSqr(point)<.14*.14) {
+            float radius=Math.min(.45f,(float)Math.sqrt(stain.radius*stain.radius+d.radius*d.radius*5));
+            if(dev.ragdoll.forge.body.BloodSurface.fits(level,stain.p,radius,Minecraft.getInstance().player))stain.radius=radius;
+            stain.age=0;stain.light=stainLight(level,stain.p);return;
+        }
         // Separate small lobes fit actual top faces, including slabs, rather than one large floating quad.
         var random=RandomSource.create(d.seed);
         for(int i=0;i<3;i++) {

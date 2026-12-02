@@ -93,6 +93,7 @@ What works (checked by headless tests; in-game feel still being tried out):
 
 - Standing balance and stumbling; pushes, shoves and bumps; players walking into a body push it with theirs
 - Hit reactions where you hit (fists, weapons), arrows that stay in the body with bleeding, explosions
+- Forge continuous bleeding: ordinary wounds last about 10–30 seconds and severed wounds up to 45 seconds, slowing before stopping. Gravity routes bounded surface trails over posed limbs and clothing/armor; downward edges drip into bounded ground pools. Wound timers and body/item stains are saved with the entity; ground decals remain client effects subject to existing cleanup. Cosmetic only; this is not a full fluid solver.
 - Death into a ragdoll corpse; GTA IV's own get-up from the front or the back
 - Bracing against blocks while stumbling, grabbing and hanging from ledges while falling
 - Bodies (dummies, living zombies, corpses) colliding with each other by body part
