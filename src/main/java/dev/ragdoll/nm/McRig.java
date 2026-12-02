@@ -107,6 +107,7 @@ public final class McRig {
     }
 
     static double[] qx(double a) { return new double[]{Math.sin(a / 2), 0, 0, Math.cos(a / 2)}; }
+    static double[] qy(double a) { return new double[]{0, Math.sin(a / 2), 0, Math.cos(a / 2)}; }
     static double[] qz(double a) { return new double[]{0, 0, Math.sin(a / 2), Math.cos(a / 2)}; }
 
     /** NM yaw (about +Z) for a Minecraft body yaw in degrees. */
@@ -151,32 +152,33 @@ public final class McRig {
     public static double[][] walkingPose(double[] hips, double yaw, double phase, double speed) {
         double[][] local = new double[BONES][];
         for (int b = 0; b < BONES; b++) local[b] = M.qId();
-        double amount = M.clamp(speed, 0, 1), stride = Math.cos(phase);
-        double run = M.smoothstep(.55, 1, amount);
-        double swing = Math.sin(phase);
-        // Facing -Y, positive X rotation sends a downward limb backwards. Knees
-        // therefore flex positively, while the thigh advances (decreasing pitch).
-        // Squaring the swing envelope gives a smooth toe-off and landing.
-        double rightKnee = Math.pow(Math.max(0, swing), 2) * (.85 + .20 * run) * amount;
-        double leftKnee = Math.pow(Math.max(0, -swing), 2) * (.85 + .20 * run) * amount;
-        double twist = swing * .035 * amount;
+        double amount = M.clamp(speed, 0, 1), swing = Math.cos(phase), stride = Math.sin(phase);
+        double run = M.smoothstep(.72, 1, amount);
+        double legSwing = (.68 + .2 * run) * amount * swing;
+        double rightKnee = Math.pow(Math.max(0, Math.sin(phase)), 2) * (.30 + .12 * run) * amount;
+        double leftKnee = Math.pow(Math.max(0, -Math.sin(phase)), 2) * (.30 + .12 * run) * amount;
+        double twist = stride * .025 * amount;
         local[HIPS] = qz(nmYaw(yaw) + twist);
         double lean = (.035 + .075 * run) * amount;
-        local[SPINE] = M.qMul(qz(-twist), qx(lean));
-        local[SPINE1] = qz(-twist);
-        local[HEAD_B] = M.qMul(qz(twist), qx(-lean));
-        double strideAngle = (.55 + .20 * run) * amount;
-        local[R_UPLEG] = qx(stride * strideAngle - rightKnee * .45);
-        local[L_UPLEG] = qx(-stride * strideAngle - leftKnee * .45);
+        double weightShift = Math.cos(phase) * (.035 + .025 * run) * amount;
+        double roll = Math.cos(phase) * (.045 + .035 * run) * amount;
+        local[SPINE] = M.qMul(M.qMul(qz(-twist), qy(-roll)), qx(lean));
+        local[SPINE1] = M.qMul(qz(-twist), qy(roll * .45));
+        local[HEAD_B] = M.qMul(M.qMul(qz(twist), qy(roll * .55)), qx(-lean));
+        local[R_UPLEG] = qx(legSwing - rightKnee * .45);
+        local[L_UPLEG] = qx(-legSwing - leftKnee * .45);
         local[R_LEG] = qx(rightKnee);
         local[L_LEG] = qx(leftKnee);
-        double armSwing = (.42 + .08 * run) * amount;
-        local[R_ARM] = qx(-stride * armSwing);
-        local[L_ARM] = qx(stride * armSwing);
+        double armSwing = .7 * amount * (1 + .08 * run);
+        local[R_ARM] = qx(-swing * armSwing);
+        local[L_ARM] = qx(swing * armSwing);
         local[R_FORE] = qx(-(.10 + .55 * run + .16 * Math.max(0, stride)) * amount);
         local[L_FORE] = qx(-(.10 + .55 * run + .16 * Math.max(0, -stride)) * amount);
         double[] root = hips.clone();
-        root[2] -= .012 * (1 - Math.cos(2 * phase)) * amount;
+        double[] sway = M.rot(qz(nmYaw(yaw)), new double[]{weightShift, 0, 0});
+        root[0] += sway[0];
+        root[1] += sway[1];
+        root[2] += (.012 * Math.cos(2 * phase) + .025 * run * Math.pow(Math.sin(phase), 2)) * amount;
         return fk(local, root);
     }
 

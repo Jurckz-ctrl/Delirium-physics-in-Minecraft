@@ -7,6 +7,7 @@ import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.Dismemberment;
 import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.body.Wounds;
+import dev.ragdoll.forge.body.CorpseLead;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
@@ -63,6 +64,30 @@ public class RagdollEntity extends Entity implements PoseSource {
     }
 
     private static final EntityDataAccessor<Boolean> BABY = SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.BOOLEAN);
+    private static final EntityDataAccessor<CompoundTag> LEAD = SynchedEntityData.defineId(RagdollEntity.class, EntityDataSerializers.COMPOUND_TAG);
+
+    public CompoundTag leadData() { return entityData.get(LEAD).copy(); }
+    // Transient ownership follows this entity's lifecycle, never a static world cache.
+    private final java.util.Map<net.minecraft.core.BlockPos, net.minecraft.world.entity.decoration.LeashFenceKnotEntity> leadKnots = new java.util.HashMap<>();
+    public net.minecraft.world.entity.decoration.LeashFenceKnotEntity leadKnot() { return leadKnots.values().stream().findFirst().orElse(null); }
+    public net.minecraft.world.entity.decoration.LeashFenceKnotEntity leadKnot(net.minecraft.core.BlockPos pos) { return leadKnots.get(pos); }
+    public void setLeadKnot(net.minecraft.core.BlockPos pos, net.minecraft.world.entity.decoration.LeashFenceKnotEntity knot) {
+        if (knot == null) leadKnots.remove(pos); else leadKnots.put(pos.immutable(), knot);
+    }
+    public void setLeadData(CompoundTag data) {
+        if (!CorpseLead.valid(data)) throw new IllegalArgumentException("Invalid corpse lead");
+        entityData.set(LEAD, data.copy());
+    }
+
+    @Override public net.minecraft.world.InteractionResult interactAt(net.minecraft.world.entity.player.Player player,
+            Vec3 location, net.minecraft.world.InteractionHand hand) {
+        return CorpseLead.interact(this, player, hand);
+    }
+
+    @Override public net.minecraft.world.InteractionResult interact(net.minecraft.world.entity.player.Player player,
+            net.minecraft.world.InteractionHand hand) {
+        return CorpseLead.interact(this, player, hand);
+    }
 
     // ---- server ----
     private NmBody body;
@@ -134,6 +159,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     @Override
     protected void defineSynchedData() {
         entityData.define(LEFT_HANDED, false);
+        entityData.define(LEAD, new CompoundTag());
         entityData.define(BABY, false);
         entityData.define(SKELETON_SKIN, false);
         entityData.define(PIGLIN_SKIN,false);
@@ -143,6 +169,8 @@ public class RagdollEntity extends Entity implements PoseSource {
 
    protected void readAdditionalSaveData(CompoundTag tag) {
       this.dead = tag.getBoolean("Corpse");
+      CompoundTag lead = tag.getCompound("CorpseLead");
+      setLeadData(CorpseLead.valid(lead) ? lead : new CompoundTag());
       this.corpseAge = Math.max(0, tag.getInt("CorpseAge"));
       entityData.set(BABY, tag.getBoolean("BabyBody"));
       entityData.set(LEFT_HANDED, tag.getBoolean("LeftHanded"));
@@ -161,6 +189,7 @@ public class RagdollEntity extends Entity implements PoseSource {
    protected void addAdditionalSaveData(CompoundTag tag) {
       tag.putInt("BodyStateVersion", 1);
       tag.putBoolean("Corpse",dead);
+      tag.put("CorpseLead", leadData());
       tag.putInt("CorpseAge",corpseAge);
       tag.putBoolean("BabyBody", entityData.get(BABY));
       tag.putBoolean("LeftHanded",entityData.get(LEFT_HANDED));
@@ -186,8 +215,28 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     @Override
     public void remove(RemovalReason reason) {
+        if (!level().isClientSide && reason.shouldDestroy()) CorpseLead.release(this);
         super.remove(reason);
+        clearRemovedBody();
+    }
+
+    @Override
+    public void onRemovedFromWorld() {
+        // Stopping tracking can precede the entity manager's final disk save.
+        // Preserve a resumable snapshot before releasing native resources.
+        if (!level().isClientSide && getRemovalReason() != null && getRemovalReason().shouldDestroy()) CorpseLead.release(this);
+        clearRemovedBody();
+        super.onRemovedFromWorld();
+    }
+
+    private void clearRemovedBody() {
+        leadKnots.clear();
         if (body != null && !level().isClientSide) {
+            if (getRemovalReason() == null || !getRemovalReason().shouldDestroy()) {
+                pendingBodyState = body.saveBodyState();
+                getPersistentData().putInt(Dismemberment.KEY, body.severedMask());
+                restoreAttempted = false;
+            }
             body.destroy();
             body = null;
         }
@@ -208,7 +257,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             }
             if (body == null) return;
         }
-        if(dead)corpseAge++;
+        if(dead && leadData().isEmpty())corpseAge++;
         if (body == null || (dead && corpseAge > CORPSE_LIFETIME)) discard();
     }
 
@@ -223,6 +272,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             body.setWaterLevel(BodyIO.waterSurface(level, body.hipsMc()));
             var movers = BodyManager.corpseMovers(level, this);
             boolean movingBoxNearby = movers.stream().anyMatch(box -> box[6] * box[6] + box[7] * box[7] + box[8] * box[8] > 0.01);
+            CorpseLead.tick(this);
             if (body.sleepCorpse(movingBoxNearby)) return;
             body.setMovers(movers);
             body.tick();

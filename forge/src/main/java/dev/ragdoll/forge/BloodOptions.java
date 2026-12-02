@@ -10,6 +10,7 @@ public final class BloodOptions {
     public static final ForgeConfigSpec.BooleanValue GROUND_BLOOD, BLOOD_MIST, SUBTLE_BLOOD_MIST, BODY_BLOOD, ARMOR_BLOOD, WOUNDS, NEARBY_SPLASHES;
     public static final ForgeConfigSpec.EnumValue<Style> STYLE;
     public static final ForgeConfigSpec.IntValue SPLASH_BUDGET;
+    public static final ForgeConfigSpec.BooleanValue CONTINUOUS_BLEEDING;
 
     static {
         var client = new ForgeConfigSpec.Builder();
@@ -27,6 +28,8 @@ public final class BloodOptions {
         var server = new ForgeConfigSpec.Builder();
         NEARBY_SPLASHES = server.comment("Enable bounded cosmetic splash queries on nearby entities.").define("nearbySplashes", false);
         SPLASH_BUDGET = server.defineInRange("splashBurstsPerTick", 4, 0, 12);
+        CONTINUOUS_BLEEDING = server.comment("Enable longer bleeding, gravity-driven surface trails and ground pools.")
+                .define("continuousBleeding", false);
         SERVER = server.build();
     }
 

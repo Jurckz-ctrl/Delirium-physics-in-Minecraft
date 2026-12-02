@@ -33,6 +33,17 @@ class WoundExpiryTest {
         assertEquals(BloodMarks.MAX, marks.getCompound(marks.size() - 1).getLong("Born"));
     }
 
+    @Test
+    void runoffDoesNotDisplaceExistingImpactMarks() {
+        ListTag marks = new ListTag();
+        for (int i = 0; i < BloodMarks.MAX; i++) BloodMarks.append(marks, mark("", i, i));
+        var runoff = mark("", BloodMarks.MAX, 0);
+        runoff.putBoolean("Runoff", true);
+        assertFalse(BloodMarks.append(marks, runoff));
+        assertEquals(BloodMarks.MAX, marks.size());
+        assertEquals(0, marks.getCompound(0).getLong("Born"));
+    }
+
     private static CompoundTag mark(String kind, long born, double x) {
         var mark = new CompoundTag();
         mark.putString("Kind", kind);

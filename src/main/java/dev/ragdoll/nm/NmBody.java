@@ -508,7 +508,17 @@ public final class NmBody {
         steerFacing();
         double[] before = phase != Phase.GETUP && !fallSurfaces.isEmpty() ? hipsMc() : null;
         maintainBuoyancy();
-        nm.check(L.nm_agent_step(agent, world, DT), "physics step");
+        tethers.keySet().retainAll(tetherRequested);
+        if (!tethers.isEmpty() && phase == Phase.DEAD) {
+            // Solve against native poses between small steps; one force per game
+            // tick cannot hold the weight of a whole articulated hanging body.
+            for (int step = 0; step < 3; step++) {
+                for (var rope : tethers.values()) solveTether(rope, DT / 3);
+                nm.check(L.nm_agent_step(agent, world, DT / 3), "tethered physics step");
+                for (var rope : tethers.values()) projectTether(rope);
+            }
+        } else nm.check(L.nm_agent_step(agent, world, DT), "physics step");
+        tetherRequested.clear();
         readPose();
         if (before != null) preventFloorCrossing(before, hipsMc());
         if (landingFrom != null && landingTick == NAVIGATION_LANDING_TICKS) {
@@ -1366,6 +1376,132 @@ public final class NmBody {
         if (phase == Phase.DEAD) L.nm_agent_apply_push(agent, f(toNm(at)), f(dirToNm(imp)));
         else L.nm_agent_task_melee_hit(agent, world, f(toNm(at)), f(dirToNm(imp)), f(toNm(eyeMc)), 0);
         return part;
+    }
+
+    /** A unilateral, compliant rope constraint at an exact rendered surface point.
+     * Impulses and bounded point stabilization work with the native anatomical joints.
+     */
+    private record Tether(int part, double[] local, double[] target, double[] velocity, double length, boolean hanging) {}
+    private final java.util.Map<Integer,Tether> tethers = new java.util.TreeMap<>();
+    private final java.util.Set<Integer> tetherRequested = new java.util.HashSet<>();
+
+    public void clearTether() { tethers.clear(); tetherRequested.clear(); }
+    public void clearTether(int renderPart) { tethers.remove(renderPart); tetherRequested.remove(renderPart); }
+
+    public void tetherRenderPart(int renderPart, double[] point, double[] target, double[] targetVelocity, double length) {
+        tetherRenderPart(renderPart, point, target, targetVelocity, length, M.len(targetVelocity) < .1);
+    }
+
+    public void tetherRenderPart(int renderPart, double[] point, double[] target, double[] targetVelocity, double length, boolean hanging) {
+        if (phase != Phase.DEAD || renderPart < 0 || renderPart >= dev.ragdoll.physics.Skeleton.PARTS) return;
+        int part = nm.map[McRig.PART_BONE[renderPart]];
+        if (part < 0) return;
+        for (double[] values : new double[][]{point, target, targetVelocity})
+            for (double value : values) if (!Double.isFinite(value)) throw new IllegalArgumentException("Invalid rope point");
+        if (!Double.isFinite(length) || length <= 0) throw new IllegalArgumentException("Invalid rope length");
+        var previous = tethers.get(renderPart);
+        double[] local;
+        if (previous != null && previous.part() == part) {
+            local = previous.local();
+        } else {
+            float[] transforms = new float[fitted.contactShapes().length * 7];
+            nm.check(L.nm_agent_get_part_transforms(agent, transforms, fitted.contactShapes().length), "rope part pose");
+            int offset = part * 7;
+            double[] center = {transforms[offset], transforms[offset + 1], transforms[offset + 2]};
+            double[] rotation = {transforms[offset + 3], transforms[offset + 4], transforms[offset + 5], transforms[offset + 6]};
+            local = M.rot(M.qConj(rotation), M.sub(toNm(point), center));
+        }
+        tethers.put(renderPart, new Tether(part, local,
+                toNm(target), dirToNm(targetVelocity), length, hanging));
+        tetherRequested.add(renderPart);
+        wakeCorpse();
+    }
+
+    private void solveTether(Tether tether, float dt) {
+        int part = tether.part();
+        float[] transforms = new float[fitted.contactShapes().length * 7];
+        nm.check(L.nm_agent_get_part_transforms(agent, transforms, fitted.contactShapes().length), "rope substep pose");
+        double[] center = {transforms[part*7], transforms[part*7+1], transforms[part*7+2]};
+        double[] rotation = {transforms[part*7+3], transforms[part*7+4], transforms[part*7+5], transforms[part*7+6]};
+        double[] arm = M.rot(rotation, tether.local()), at = M.add(center, arm);
+        double[] delta = M.sub(tether.target(), at);
+        double distance = M.len(delta);
+        if (distance <= tether.length() || distance < 1e-6) return;
+        double[] normal = M.mul(delta, 1 / distance);
+        float[] linear = new float[3], angular = new float[3];
+        nm.check(L.nm_agent_get_part_velocity(agent, part, linear, angular), "rope point velocity");
+        boolean hanging = tether.hanging();
+        if (hanging) {
+            // Passive torsional damping at the rope contact dissipates spinning
+            // without prescribing a head/limb orientation or holding a pose.
+            float damping = (float)Math.exp(-6 * dt);
+            for (int axis=0; axis<3; axis++) angular[axis] *= damping;
+            nm.check(L.nm_agent_set_part_state(agent, part, f(center), f(rotation), linear, angular), "damp suspension spin");
+        }
+        double[] velocity = M.add(new double[]{linear[0], linear[1], linear[2]},
+                M.cross(new double[]{angular[0], angular[1], angular[2]}, arm));
+        var shape = fitted.contactShapes()[part];
+        double[] lever = M.cross(arm, normal);
+        // Moving holders need help overcoming floor friction. A stationary
+        // suspension instead uses the actual point mass/inertia: the old large
+        // head impulse plus whole-body velocity assistance overdrove the neck.
+        boolean detached = detachedNative(part);
+        double localShare = detached || hanging ? 1 : .25;
+        double inverseMass = detached || hanging
+                ? shape.inverseMass() + shape.inverseInertia() * M.dot(lever, lever)
+                : fitted.inverseBodyMass() + .04 * localShare * shape.inverseInertia() * M.dot(lever, lever);
+        double relative = M.dot(M.sub(velocity, tether.velocity()), normal);
+        double correction = Math.min(hanging ? 2 : 6, (distance - tether.length()) * .25 / dt);
+        double impulse = M.clamp((correction - relative) / Math.max(.001, inverseMass), 0, imp(180) * dt / DT / tethers.size());
+        nm.check(L.nm_agent_apply_impulse(agent, part, f(at), f(M.mul(normal, impulse * localShare))), "corpse rope tension");
+        if (!detached && localShare < 1) nm.check(addAttachedVelocity(f(M.mul(normal,
+                impulse * (1 - localShare) * fitted.inverseBodyMass()))), "transfer rope tension through joints");
+    }
+
+    /** Translate the connected pose together to remove residual rope stretch.
+     * Moving just the head/hand stretched anatomical joints and introduced kicks.
+     * Local point impulses above still provide the rotation and articulation.
+     */
+    private void projectTether(Tether tether) {
+        int part = tether.part();
+        float[] transforms = new float[fitted.contactShapes().length * 7];
+        nm.check(L.nm_agent_get_part_transforms(agent, transforms, fitted.contactShapes().length), "rope stabilization pose");
+        double[] center = {transforms[part*7], transforms[part*7+1], transforms[part*7+2]};
+        float[] rotation = {transforms[part*7+3], transforms[part*7+4], transforms[part*7+5], transforms[part*7+6]};
+        double[] at = M.add(center, M.rot(new double[]{rotation[0],rotation[1],rotation[2],rotation[3]}, tether.local()));
+        double[] delta = M.sub(tether.target(), at);
+        double distance = M.len(delta);
+        if (distance <= tether.length() + .015) return;
+        double[] normal = M.mul(delta, 1 / distance);
+        double[] correction = M.mul(normal, Math.min(.035 * size.body / tethers.size(), (distance - tether.length() - .015) * .4));
+        if (!detachedNative(part)) {
+            int count = fitted.contactShapes().length;
+            float[] states = new float[count * 13];
+            float[] linear = new float[3], angular = new float[3], comVelocity = new float[3];
+            nm.check(L.nm_agent_get_com(agent, null, comVelocity), "rope body velocity");
+            double outward = Math.min(0, M.dot(M.sub(new double[]{comVelocity[0],comVelocity[1],comVelocity[2]}, tether.velocity()), normal));
+            for (int i=0; i<count; i++) {
+                int offset=i*13;
+                System.arraycopy(transforms, i*7, states, offset, 7);
+                nm.check(L.nm_agent_get_part_velocity(agent, i, linear, angular), "rope joint velocity");
+                for (int axis=0; axis<3; axis++) {
+                    states[offset+7+axis] = linear[axis];
+                    states[offset+10+axis] = angular[axis];
+                    if (!detachedNative(i)) {
+                        states[offset+axis] += (float)correction[axis];
+                        states[offset+7+axis] -= (float)(normal[axis]*outward);
+                    }
+                }
+            }
+            nm.check(L.nm_agent_set_part_states(agent, states, count), "stabilize connected rope pose");
+            return;
+        }
+        float[] linear = new float[3], angular = new float[3];
+        nm.check(L.nm_agent_get_part_velocity(agent, part, linear, angular), "rope stabilization velocity");
+        double outward = M.dot(M.sub(new double[]{linear[0],linear[1],linear[2]}, tether.velocity()), normal);
+        if (outward < 0) for (int axis=0;axis<3;axis++) linear[axis] -= (float)(normal[axis] * outward);
+        nm.check(L.nm_agent_set_part_state(agent, part, f(M.add(center,correction)), rotation, linear, angular),
+                "stabilize corpse rope");
     }
 
     /** Keep the melee impact and balance task, with no hand cover in the upper-body flinch. */

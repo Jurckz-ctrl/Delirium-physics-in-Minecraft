@@ -33,12 +33,14 @@ public final class ClientBlood {
     private static ClientLevel world;
     private static final class Drop {
         Vec3 p,previous,v;int age,light;final float radius;final long seed;
-        Drop(Vec3 p,Vec3 v,float radius,long seed,int light) {
+        final boolean runoff;
+        Drop(Vec3 p,Vec3 v,float radius,long seed,int light,boolean runoff) {
             this.p=this.previous=p;this.v=v;this.radius=radius;this.seed=seed;this.light=light;
+            this.runoff=runoff;
         }
     }
     private static final class Stain {
-        final Vec3 p;final float radius;final long seed;final float[] edge=new float[10];int age,light;
+        final Vec3 p;float radius;final long seed;final float[] edge=new float[10];int age,light;
         Stain(Vec3 p,float radius,long seed,int light) {
             this.p=p;this.radius=radius;this.seed=seed;this.light=light;var random=RandomSource.create(seed);
             for(int i=0;i<edge.length;i++)edge[i]=.65f+random.nextFloat()*.35f;
@@ -69,7 +71,9 @@ public final class ClientBlood {
         for(int i=0;i<Math.min(32,msg.count());i++) {
             if(DROPS.size()>=MAX_DROPS)DROPS.removeFirst();
             Vec3 v=new Vec3(msg.vx()+(random.nextDouble()-.5)*spread,msg.vy()+random.nextDouble()*spread,msg.vz()+(random.nextDouble()-.5)*spread);
-            DROPS.addLast(new Drop(p,v,.012f+random.nextFloat()*.013f,random.nextLong(),light));
+            boolean runoff = msg.runoff();
+            float radius = (runoff ? .022f : .012f) + random.nextFloat() * (runoff ? .016f : .013f);
+            DROPS.addLast(new Drop(p,v,radius,random.nextLong(),light,runoff));
         }
     }
     private static void spawnMist(ClientLevel level, Vec3 at, Net.Blood msg) {
@@ -118,6 +122,21 @@ public final class ClientBlood {
         return dev.ragdoll.forge.body.BloodSurface.supported(level,p,Minecraft.getInstance().player);
     }
     private static void stain(ClientLevel level,Vec3 point,Drop d) {
+        // Repeated drips feed one bounded pool instead of piling up identical decals.
+        if (d.runoff) {
+            var recent = STAINS.descendingIterator();
+            for (int i = 0; i < 128 && recent.hasNext(); i++) {
+                Stain stain = recent.next();
+                if (Math.abs(stain.p.y - point.y) >= .01 || stain.p.distanceToSqr(point) >= .14 * .14) continue;
+                float radius = Math.min(.45f, (float) Math.sqrt(stain.radius * stain.radius + d.radius * d.radius * 5));
+                if (dev.ragdoll.forge.body.BloodSurface.fits(level, stain.p, radius, Minecraft.getInstance().player)) stain.radius = radius;
+                stain.age = 0;
+                stain.light = stainLight(level, stain.p);
+                recent.remove();
+                STAINS.addLast(stain);
+                return;
+            }
+        }
         // Separate small lobes fit actual top faces, including slabs, rather than one large floating quad.
         var random=RandomSource.create(d.seed);
         for(int i=0;i<3;i++) {

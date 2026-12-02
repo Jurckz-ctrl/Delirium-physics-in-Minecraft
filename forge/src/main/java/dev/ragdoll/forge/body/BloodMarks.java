@@ -24,15 +24,39 @@ public final class BloodMarks {
         add(owner,part,local,scale,cut,"blood");
     }
     public static void add(Entity owner,int part,double[] local,double scale,boolean cut,String kind) {
-        if(part<0 || part>=10 || !Double.isFinite(local[0]+local[1]+local[2]))return;
+        addSource(owner,part,local,scale,cut,kind,0);
+    }
+    public static long addSource(Entity owner,int part,double[] local,double scale,boolean cut,String kind,int duration) {
+        if(part<0 || part>=10 || !Double.isFinite(local[0]+local[1]+local[2]))return 0;
         var marks=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
         var mark=new CompoundTag();mark.putInt("Part",part);
         mark.putDouble("X",-local[0]*16/scale);mark.putDouble("Y",-local[1]*16/scale);mark.putDouble("Z",local[2]*16/scale);
         mark.putFloat("Radius",cut?2.1f:1.4f);mark.putLong("Born",owner.level().getGameTime());mark.putLong("Seed",owner.level().random.nextLong());
+        if(duration>0){mark.putInt("BleedFor",duration);mark.putLong("WetUntil",owner.level().getGameTime()+duration);}
         if(!kind.equals("blood")){mark.putString("Kind",kind);mark.putFloat("Radius",kind.equals("slash")?2.2f:1.3f);}
         append(marks, mark);owner.getPersistentData().put(KEY,marks);
         stainArmor(owner,mark);
         send(owner);
+        return mark.getLong("Seed");
+    }
+
+    /** Small overlapping deposits form a persistent trail on clothing and armour. */
+    public static boolean runoff(Entity owner,BloodRunoff.Point point,long source,long until,float volume) {
+        var marks=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
+        var mark=point.save();mark.putBoolean("Runoff",true);mark.putLong("Source",source);
+        mark.putLong("Seed",source ^ (long)point.part()<<32 ^ point.hashCode());
+        mark.putLong("Born",owner.level().getGameTime());mark.putLong("WetUntil",until);
+        mark.putFloat("Radius",.50f+.35f*volume);
+        // Coalesce visits to the same texel instead of adding a mark every drop.
+        for(int i=0;i<marks.size();i++) {
+            var old=marks.getCompound(i);
+            if(old.getBoolean("Runoff") && old.getLong("Source")==source && old.getInt("Part")==point.part()
+                    && old.getInt("Face")==point.face() && Math.abs(old.getDouble("X")-point.x())<.6
+                    && Math.abs(old.getDouble("Y")-point.y())<.6 && Math.abs(old.getDouble("Z")-point.z())<.6)return false;
+        }
+        if (!append(marks, mark)) return false;
+        owner.getPersistentData().put(KEY,marks);stainArmor(owner,mark);
+        return true;
     }
     public static net.minecraft.world.entity.EquipmentSlot slot(int part) {
         return part==0?net.minecraft.world.entity.EquipmentSlot.HEAD:part<6?net.minecraft.world.entity.EquipmentSlot.CHEST
@@ -47,18 +71,21 @@ public final class BloodMarks {
         var stack=equipment(owner,slot);
         if(!(stack.getItem() instanceof net.minecraft.world.item.ArmorItem armor) || armor.getEquipmentSlot()!=slot)return;
         var copy=stack.copy();var list=copy.getOrCreateTag().getList(KEY,Tag.TAG_COMPOUND);
-        var stain=mark.copy();stain.remove("Kind");stain.putBoolean("Armor",true);append(list, stain);copy.getOrCreateTag().put(KEY,list);
+        var stain=mark.copy();stain.remove("Kind");stain.putBoolean("Armor",true);
+        if (!append(list, stain)) return;
+        copy.getOrCreateTag().put(KEY,list);
         if(owner instanceof net.minecraft.world.entity.LivingEntity living)living.setItemSlot(slot,copy);
         else if(owner instanceof dev.ragdoll.forge.entity.RagdollEntity corpse)corpse.setBloodEquipment(slot,copy);
     }
     public static CompoundTag data(Entity owner) {var tag=new CompoundTag();tag.put("Marks",owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());return tag;}
     public static void send(Entity owner) {Net.toTracking(owner,new Net.Marks(owner.getId(),data(owner)));}
-    static void append(ListTag marks, CompoundTag mark) {
+    static boolean append(ListTag marks, CompoundTag mark) {
         while (marks.size() >= MAX) {
             int redundant = -1;
             for (int i = 0; i < marks.size(); i++) {
                 CompoundTag old = marks.getCompound(i);
-                if (old.getInt("Part") == mark.getInt("Part") && old.getString("Kind").equals(mark.getString("Kind"))
+                if (old.getBoolean("Runoff") == mark.getBoolean("Runoff")
+                        && old.getInt("Part") == mark.getInt("Part") && old.getString("Kind").equals(mark.getString("Kind"))
                         && Math.abs(old.getDouble("X") - mark.getDouble("X")) < .5
                         && Math.abs(old.getDouble("Y") - mark.getDouble("Y")) < .5
                         && Math.abs(old.getDouble("Z") - mark.getDouble("Z")) < .5) {
@@ -66,9 +93,14 @@ public final class BloodMarks {
                     break;
                 }
             }
+            if(redundant<0) {
+                for(int i=0;i<marks.size();i++)if(marks.getCompound(i).getBoolean("Runoff")){redundant=i;break;}
+                if (redundant < 0 && mark.getBoolean("Runoff")) return false;
+            }
             marks.remove(redundant < 0 ? 0 : redundant);
         }
         marks.add(mark);
+        return true;
     }
 
     static int dryWounds(ListTag marks, long now) {

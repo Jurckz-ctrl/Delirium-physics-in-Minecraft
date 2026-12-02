@@ -94,20 +94,66 @@ public final class BodyBlood {
             Waist waist = part == Skeleton.BODY && surface.axis != 1 && !skeleton && !illager && !mark.getBoolean("Armor")
                     ? new Waist(surface, sampled, severed, leggings, boots)
                     : null;
-            float fresh = Math.max(0, 1 - age / 1200f);
+            float fresh = mark.contains("WetUntil")
+                    ? Math.max(0,1-Math.max(0,now-mark.getLong("WetUntil"))/800f)
+                    : Math.max(0, 1 - age / 1200f);
             long seed = mark.getLong("Seed");
+            if(mark.getBoolean("Runoff")) {
+                float radius=Mth.clamp(mark.getFloat("Radius"),.3f,1.5f)*(1+1.15f*absorption(mark,age));
+                drawSoakedPatch(surface,buffers,seed,radius,fresh,pixelStyle,false);
+                continue;
+            }
+            if(mark.contains("BleedFor")) {
+                // The wound keeps soaking cloth after the leading tip moves on.
+                drawSoakedPatch(surface,buffers,seed,1.25f+2.15f*absorption(mark,age),fresh,pixelStyle,true);
+            }
             if (pixelStyle) {
                 var vertices = buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
                 drawPixels(surface, waist, vertices, kind, seed, age, fresh, woundOpacity);
-                if (wound) drawFlow(surface, waist, vertices, kind, seed, age, fresh, true);
+                if (wound && !mark.contains("BleedFor")) drawFlow(surface, waist, vertices, kind, seed, age, fresh, true);
             } else {
                 float radius = Mth.clamp(mark.getFloat("Radius"), .5f, 3f) * (1 + Math.min(1, age / 100f) * .3f);
                 drawDetailed(surface, waist, buffers, wound, kind, seed, radius, fresh, woundOpacity);
-                if (wound && waist != null && age >= PixelBlood.FLOW_START && PixelBlood.flowLength(seed) > 0) {
+                if (wound && !mark.contains("BleedFor") && age >= PixelBlood.FLOW_START && PixelBlood.flowLength(seed) > 0) {
                     drawFlow(surface, waist, buffers.getBuffer(BloodRenderLayer.layer(BLOOD_TEXTURE)), kind, seed, age, fresh, false);
                 }
             }
         }
+    }
+
+    private static float absorption(CompoundTag mark,long age) {
+        long fed=Math.min(age,Math.max(0,mark.getLong("WetUntil")-mark.getLong("Born")));
+        return Math.min(1,fed/100f);
+    }
+
+    /** Connected irregular saturation patches with an absorbed edge and darker wet centre. */
+    private static void drawSoakedPatch(Surface surface,MultiBufferSource buffers,long seed,float radius,
+                                        float fresh,boolean pixelStyle,boolean source) {
+        double u=surface.point[surface.u],v=surface.point[surface.v];
+        var random=RandomSource.create(seed);
+        if(pixelStyle) {
+            u = surface.texelU(u) + .5;
+            v = surface.texelV(v) + .5;
+            var vertices=buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
+            int reach=(int)Math.ceil(radius);
+            for(int x=-reach;x<=reach;x++)for(int y=-reach;y<=reach;y++) {
+                double distance=(x*x+y*y)/(radius*radius);
+                double edge=.78+random.nextDouble()*.35;
+                if(distance>edge || !surface.hasTexel(u+x,v+y))continue;
+                surface.pixel(vertices,u+x,v+y,.24f+.23f*fresh,distance<.35?.88f:.64f,true);
+            }
+            return;
+        }
+        var vertices=buffers.getBuffer(BloodRenderLayer.layer(BLOOD_TEXTURE));
+        for(int lobe=0;lobe<(source?5:3);lobe++) {
+            double x=u+(lobe==0?0:(random.nextDouble()-.5)*radius*1.25);
+            double y=v+(lobe==0?0:(random.nextDouble()-.5)*radius*1.25);
+            double r=radius*(lobe==0?1.22:.62+random.nextDouble()*.22);
+            surface.quad(vertices,x-r,y-r,x+r,y+r,.008+lobe*.004,
+                    .24f+.25f*fresh,.008f,.015f,lobe==0?.58f:.78f);
+        }
+        double core=radius*.55;
+        surface.quad(vertices,u-core,v-core,u+core,v+core,.035,.19f+.20f*fresh,.004f,.009f,.90f);
     }
 
     private static boolean wearsArmor(Entity owner, EquipmentSlot slot) {
@@ -282,6 +328,9 @@ public final class BodyBlood {
                         sign = side;
                     }
                 }
+            }
+            if(mark.contains("Face") && mark.getInt("Face")>=0 && mark.getInt("Face")<3 && Math.abs(mark.getInt("Side"))==1) {
+                axis=mark.getInt("Face");sign=mark.getInt("Side");
             }
             double pad = skeleton ? 0 : part == 0 ? (piglin ? .02 : .52) : .27;
             if (illager) pad = part == Skeleton.BODY ? .52 : .02;

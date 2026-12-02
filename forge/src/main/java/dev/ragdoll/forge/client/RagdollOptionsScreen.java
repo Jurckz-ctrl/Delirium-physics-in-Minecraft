@@ -32,6 +32,7 @@ final class RagdollOptionsScreen extends Screen {
     private Boolean animatedLocomotion;
     private TurnStyle turnStyle;
     private Mode dismemberment;
+    private Boolean continuousBleeding;
     private boolean editable;
 
     RagdollOptionsScreen(Screen parent) {
@@ -124,6 +125,16 @@ final class RagdollOptionsScreen extends Screen {
             addBloodToggle("armor_blood", BloodOptions.ARMOR_BLOOD, left, y + row);
             addBloodToggle("wounds", BloodOptions.WOUNDS, left + 124, y + row);
         }
+        boolean bloodServerLoaded = BloodOptions.SERVER.isLoaded();
+        boolean compact = height < 195;
+        if (continuousBleeding == null && bloodServerLoaded) continuousBleeding = BloodOptions.CONTINUOUS_BLEEDING.get();
+        var runoff = CycleButton.onOffBuilder(Boolean.TRUE.equals(continuousBleeding))
+                .create(left, first + 7 * row, compact ? 166 : 244, 20, Component.translatable("activeragdoll.options.continuous_bleeding"),
+                        (button, value) -> continuousBleeding = value);
+        runoff.active = local && bloodServerLoaded;
+        runoff.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options." + (runoff.active
+                ? "continuous_bleeding_hint" : local ? "open_world" : "server_controlled"))));
+        addRenderableWidget(runoff);
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> {
             if (editable) RagdollOptions.saveSkeletonHitbox(skeletonHitbox);
             if (AnimationOptions.SERVER.isLoaded() && local) {
@@ -145,8 +156,12 @@ final class RagdollOptionsScreen extends Screen {
                 BloodOptions.CLIENT.save();
                 if (!BloodOptions.GROUND_BLOOD.get()) ClientBlood.clear();
             }
+            if (runoff.active && BloodOptions.SERVER.isLoaded() && continuousBleeding != BloodOptions.CONTINUOUS_BLEEDING.get()) {
+                BloodOptions.CONTINUOUS_BLEEDING.set(continuousBleeding);
+                BloodOptions.SERVER.save();
+            }
             onClose();
-        }).bounds(width / 2 - 75, first + 7 * row, 150, 20).build());
+        }).bounds(compact ? left + 170 : width / 2 - 75, first + (compact ? 7 : 8) * row, compact ? 74 : 150, 20).build());
     }
 
     private void addBloodToggle(String key, ForgeConfigSpec.BooleanValue setting, int x, int y) {
@@ -168,7 +183,7 @@ final class RagdollOptionsScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
-    private int rowSpacing() { return height < 194 ? 20 : 22; }
+    private int rowSpacing() { return height < 211 ? 20 : 22; }
 
-    private int titleY() { return Math.max(0, (height - (35 + 7 * rowSpacing())) / 2); }
+    private int titleY() { return Math.max(0, (height - (35 + (height < 195 ? 7 : 8) * rowSpacing())) / 2); }
 }

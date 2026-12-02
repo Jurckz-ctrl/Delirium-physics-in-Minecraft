@@ -24,7 +24,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "6";
+    private static final String VERSION = "7";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -163,16 +163,22 @@ public final class Net {
         }
     }
    public static void blood(net.minecraft.server.level.ServerLevel level,double[] at,double[] velocity,int count) {
+      blood(level, at, velocity, count, false);
+   }
+   public static void runoffDrop(net.minecraft.server.level.ServerLevel level, double[] at, int count) {
+      blood(level, at, new double[]{0, -.025, 0}, count, true);
+   }
+   private static void blood(net.minecraft.server.level.ServerLevel level,double[] at,double[] velocity,int count, boolean runoff) {
       if(at==null || !Double.isFinite(at[0]+at[1]+at[2]+velocity[0]+velocity[1]+velocity[2])) return;
       long seed=level.random.nextLong();
-      dev.ragdoll.forge.body.BloodSplashes.burst(level,at,velocity,count,seed);
+      if (!runoff) dev.ragdoll.forge.body.BloodSplashes.burst(level,at,velocity,count,seed);
 
       CHANNEL.send(PacketDistributor.NEAR.with(()->new PacketDistributor.TargetPoint(at[0],at[1],at[2],48,level.dimension())),
-         new Blood(level.dimension().location(),at[0],at[1],at[2],(float)velocity[0],(float)velocity[1],(float)velocity[2],Math.max(1,Math.min(32,count)),seed));
+         new Blood(level.dimension().location(),at[0],at[1],at[2],(float)velocity[0],(float)velocity[1],(float)velocity[2],Math.max(1,Math.min(32,count)),seed,runoff));
    }
-   public record Blood(ResourceLocation dimension,double x,double y,double z,float vx,float vy,float vz,int count,long seed) {
-      void write(FriendlyByteBuf b) {b.writeResourceLocation(dimension);b.writeDouble(x);b.writeDouble(y);b.writeDouble(z);b.writeFloat(vx);b.writeFloat(vy);b.writeFloat(vz);b.writeByte(count);b.writeLong(seed);}
-      static Blood read(FriendlyByteBuf b) {return new Blood(b.readResourceLocation(),b.readDouble(),b.readDouble(),b.readDouble(),b.readFloat(),b.readFloat(),b.readFloat(),b.readUnsignedByte(),b.readLong());}
+   public record Blood(ResourceLocation dimension,double x,double y,double z,float vx,float vy,float vz,int count,long seed,boolean runoff) {
+      void write(FriendlyByteBuf b) {b.writeResourceLocation(dimension);b.writeDouble(x);b.writeDouble(y);b.writeDouble(z);b.writeFloat(vx);b.writeFloat(vy);b.writeFloat(vz);b.writeByte(count);b.writeLong(seed);b.writeBoolean(runoff);}
+      static Blood read(FriendlyByteBuf b) {return new Blood(b.readResourceLocation(),b.readDouble(),b.readDouble(),b.readDouble(),b.readFloat(),b.readFloat(),b.readFloat(),b.readUnsignedByte(),b.readLong(),b.readBoolean());}
       static void handle(Blood msg,Supplier<NetworkEvent.Context> ctx) {
          ctx.get().enqueueWork(()->DistExecutor.unsafeRunWhenOn(Dist.CLIENT,()->()->dev.ragdoll.forge.client.ClientBlood.spawn(msg)));
          ctx.get().setPacketHandled(true);

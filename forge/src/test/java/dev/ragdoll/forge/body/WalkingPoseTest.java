@@ -42,5 +42,16 @@ class WalkingPoseTest {
         for (int bone = 0; bone < McRig.BONES; bone++) assertArrayEquals(start[bone], end[bone], 1e-9);
     }
 
+    @Test void armsCounterSwingAtFullStride() {
+        for (double phase : new double[]{0, Math.PI}) {
+            var pose = McRig.walkingPose(new double[]{0, 0, .75}, 0, phase, 1);
+            for (int[] joints : new int[][]{{McRig.R_UPLEG, McRig.R_ARM}, {McRig.L_UPLEG, McRig.L_ARM}}) {
+                double[] thigh = M.sub(position(pose[joints[0] + 1]), position(pose[joints[0]]));
+                double[] arm = M.sub(position(pose[joints[1] + 1]), position(pose[joints[1]]));
+                assertTrue(thigh[1] * arm[1] < 0, "same-side arm and thigh swing in the same direction");
+            }
+        }
+    }
+
     private static double[] position(double[] frame) { return Arrays.copyOf(frame, 3); }
 }

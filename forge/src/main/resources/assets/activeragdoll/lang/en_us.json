@@ -1,4 +1,6 @@
 {
+  "activeragdoll.options.continuous_bleeding": "Continuous bleeding",
+  "activeragdoll.options.continuous_bleeding_hint": "Wounds bleed longer, soak clothing and armor, and form larger pools. Off keeps the short blood effect.",
   "activeragdoll.options.title": "Active Ragdoll Settings",
   "activeragdoll.options.skeleton_hitbox": "Skeleton projectile hitbox",
   "activeragdoll.options.humanoid": "Standard",

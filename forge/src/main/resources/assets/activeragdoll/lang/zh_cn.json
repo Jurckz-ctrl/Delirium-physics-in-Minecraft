@@ -1,4 +1,6 @@
 {
+  "activeragdoll.options.continuous_bleeding": "持续出血",
+  "activeragdoll.options.continuous_bleeding_hint": "伤口持续滴血，血液会浸染衣物和护甲并在地面汇聚。关闭时沿用短时出血效果。",
   "activeragdoll.options.title": "Active Ragdoll 设置",
   "activeragdoll.options.skeleton_hitbox": "骷髅投射物命中盒",
   "activeragdoll.options.humanoid": "标准人形",

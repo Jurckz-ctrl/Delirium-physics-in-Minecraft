@@ -3,6 +3,21 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BleedingTest {
+    @Test void bleedingSlowsAndStopsWithBoundedDamageDuration() {
+        assertEquals(200,Bleeding.duration(-1));
+        assertEquals(200,Bleeding.duration(Float.NaN));
+        assertEquals(600,Bleeding.duration(Float.POSITIVE_INFINITY));
+        assertEquals(600,Bleeding.duration(Float.MAX_VALUE));
+        assertEquals(300,Bleeding.duration(5));
+        assertEquals(3,Bleeding.interval(600,600));
+        assertEquals(20,Bleeding.interval(0,600));
+        assertEquals(1,Bleeding.intensity(600,600));
+        assertEquals(0,Bleeding.intensity(0,600));
+        for(int left=1;left<600;left++) {
+            assertTrue(Bleeding.intensity(left,600)<=Bleeding.intensity(left+1,600));
+            assertTrue(Bleeding.interval(left,600)>=Bleeding.interval(left+1,600));
+        }
+    }
     @Test void woundFollowsDetachedPartTranslationAndRotation() {
         double[] pose=new double[70];
         for(int part=0;part<10;part++)pose[part*7+6]=1;
