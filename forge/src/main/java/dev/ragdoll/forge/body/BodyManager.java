@@ -704,7 +704,7 @@ public final class BodyManager {
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
         if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
-        b.tick(idle);
+        b.tick(idle, free && h.walking && step == StepWalk.NONE && vehicle == null);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
 
         if (vehicle != null && b.phase == NmBody.Phase.ACTIVE) {
@@ -971,7 +971,10 @@ public final class BodyManager {
                 if (!h.walking) b.resumeWalking();
                 h.walking = true;
                 h.guided = false;
-                b.walkForward(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75 * h.stepPace, 2.4),
+                // Navigation supplies intent even while the recovering or turning pelvis hardly advances.
+                // Using last tick's displacement alone feeds a stalled step back into its own speed target.
+                double requested = Math.max(movement.horizontalDistance() * 20, h.mob.getSpeed() * 20);
+                b.walkForward(direction.x, direction.z, Mth.clamp(requested, 0.75 * h.stepPace, 2.4),
                         AnimationOptions.physicalTurning());
                 return direction;
             }
@@ -1015,6 +1018,19 @@ public final class BodyManager {
         }
         if (h.walking) {
             double progress = next.subtract(h.lastFeet).dot(walkingDirection);
+            // Sweep the host box along the extra stride before advancing a grounded rig.
+            // The previous host position already follows the pelvis and can understate intended travel.
+            double stride = h.body.runningPace() / 20;
+            if (!balanceStep && !h.body.fallen() && stride > 0 && progress < stride && h.mob.onGround()) {
+                Vec3 offset = walkingDirection.scale(Math.min(stride - progress, stride));
+                Vec3 advanced = next.add(offset);
+                if (HostEnvironment.safeWalk(level, h.mob, advanced)
+                        && level.noCollision(h.mob, h.mob.getBoundingBox().move(next.subtract(feet)).expandTowards(offset).deflate(.001))) {
+                    h.body.followNavigation(HostEnvironment.xyz(hips.add(offset)), h.body.motionMc());
+                    next = advanced;
+                    progress += offset.dot(walkingDirection);
+                }
+            }
             Vec3 root = next;
             if (balanceStep) {
                 // Put the host hitbox on the terrain under the physical root as the feet cross the edge.

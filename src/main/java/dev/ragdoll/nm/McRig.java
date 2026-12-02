@@ -132,16 +132,24 @@ public final class McRig {
 
     /** An upright arm target in the current chest frame, with a small bend at the elbow. */
     static double[][] restingArms(double[][] pose) {
+        return locomotionArms(pose, 0);
+    }
+
+    static double[][] locomotionArms(double[][] pose, double running) {
         double[][] target = pose.clone();
         double[] chest = rotation(pose[SPINE2]);
-        double[] elbow = M.qMul(chest, qx(-0.12));
+        double[] forward = M.rot(chest, new double[]{0, -1, 0});
+        double lead = M.dot(M.sub(position(pose[R_FOOT]), position(pose[L_FOOT])), forward);
         for (int shoulder : new int[]{L_ARM, R_ARM}) {
+            double swing = M.clamp(lead * 1.6, -.75, .75) * running;
+            double[] upper = M.qMul(chest, qx(shoulder == R_ARM ? swing : -swing));
+            double[] elbow = M.qMul(upper, qx(-.12 - .8 * running));
             int forearm = shoulder + 1;
             int hand = shoulder + 2;
             double[] socket = position(pose[shoulder]);
-            double[] joint = M.add(socket, M.rot(chest, M.sub(BIND[forearm], BIND[shoulder])));
+            double[] joint = M.add(socket, M.rot(upper, M.sub(BIND[forearm], BIND[shoulder])));
             double[] wrist = M.add(joint, M.rot(elbow, M.sub(BIND[hand], BIND[forearm])));
-            target[shoulder] = frame(socket, chest);
+            target[shoulder] = frame(socket, upper);
             target[forearm] = frame(joint, elbow);
             target[hand] = frame(wrist, elbow);
         }
