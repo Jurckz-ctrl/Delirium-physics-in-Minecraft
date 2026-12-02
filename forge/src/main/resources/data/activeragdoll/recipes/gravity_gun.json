@@ -1,0 +1,13 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "equipment",
+  "pattern": ["ICI", "RPE", " I "],
+  "key": {
+    "I": {"item": "minecraft:iron_ingot"},
+    "C": {"item": "minecraft:copper_ingot"},
+    "R": {"item": "minecraft:redstone"},
+    "P": {"item": "minecraft:ender_pearl"},
+    "E": {"item": "minecraft:amethyst_shard"}
+  },
+  "result": {"item": "activeragdoll:gravity_gun"}
+}

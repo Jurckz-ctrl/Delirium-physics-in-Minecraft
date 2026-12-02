@@ -11,6 +11,7 @@ import com.sun.jna.Pointer;
 public interface NmLib extends Library {
     int nm_version();
     int nm_detached_contacts_supported();
+    int nm_static_impacts_supported();
     int nm_crash_report(byte[] dir);
     int nm_last_error(byte[] buf, int len);
     /** Your GTA IV folder, its GTAIV.exe, or (patched SDK only) a numbers file nm_export_numbers wrote. */
@@ -50,6 +51,7 @@ public interface NmLib extends Library {
     Pointer nm_agent_create(Pointer build, float[] pos, float yaw, float seed);
     void nm_agent_destroy(Pointer a);
     int nm_agent_step(Pointer a, Pointer w, float dt);
+    int nm_agent_get_part_transform(Pointer a, int part, float[] position, float[] rotation);
     int nm_agent_get_part_transforms(Pointer a, float[] out, int parts);
     int nm_agent_set_part_state(Pointer a, int i, float[] pos, float[] rot, float[] vel, float[] angvel);
     int nm_agent_set_part_states(Pointer a, float[] states, int parts);
@@ -106,6 +108,7 @@ public interface NmLib extends Library {
     int nm_agent_task_brace(Pointer a, Pointer w, String set);
     int nm_agent_task_brace_control(Pointer a, Pointer w, float[] car, float[] hit, float[] look);
     int nm_agent_car_hit(Pointer a, Pointer w, float health, int agility, int playerDriver, float[] damage, int[] box);
+    int nm_agent_take_static_impact(Pointer a, float health, int[] part, float[] out);
     int nm_agent_set_stick(Pointer a, int on, float x, float y, float camera);
     int nm_agent_set_reactions(Pointer a, int bits);
 

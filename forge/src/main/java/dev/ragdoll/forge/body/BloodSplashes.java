@@ -44,7 +44,9 @@ public final class BloodSplashes {
                 if(closest!=null) {
                     if (painted.add(closest)) {
                         // The ray already returned the point in unscaled model coordinates.
-                        BloodMarks.add(closest, wound.part(), wound.local(), 1, false);
+                        if (!ImpactMaterial.of(closest).isBone()) {
+                            BloodMarks.add(closest, wound.part(), wound.local(), 1, false);
+                        }
                     }
                     break;
                 }

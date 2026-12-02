@@ -306,6 +306,7 @@ public final class NmBody {
     }
     private int fallWallsUntil;
     private List<double[]> fallSurfaces = List.of();
+    private boolean sweptSideWalls;
 
     /**
      * Solid block boxes in Minecraft coordinates, optionally tagged with a surface row, as an outward
@@ -337,39 +338,57 @@ public final class NmBody {
         return verticalSpeed < -6 || !fallSurfaces.isEmpty();
     }
 
+    public boolean needsSideWallTerrain(double[] motion) {
+        return sweptSideWalls || fastHorizontal(motion);
+    }
+
+    private static boolean fastHorizontal(double[] motion) {
+        return motion[0] * motion[0] + motion[2] * motion[2] > 12 * 12;
+    }
+
     /** The mesh supplies ground queries. Solid boxes catch a fast body that can cross a triangle in one step. */
     public void setFallTerrain(List<double[]> terrain, double[] motion) {
-        boolean fast = motion[1] < -6;
-        if (fast) fallWallsUntil = ticks + 8;
-        if (!fast && fallSurfaces.isEmpty()) return;
+        setFastTerrain(terrain, motion, false);
+    }
+
+    public void setFastTerrain(List<double[]> terrain, double[] motion, boolean includeSideWalls) {
+        boolean fastFall = motion[1] < -6;
+        boolean fastSide = includeSideWalls && fastHorizontal(motion);
+        if (fastFall) fallWallsUntil = ticks + 8;
+        if (!fastFall && !fastSide && fallSurfaces.isEmpty() && !sweptSideWalls) return;
         double[] hips = hipsMc();
         double x = hips[0], y = hips[1], z = hips[2];
         double dx = motion[0] * DT, dz = motion[2] * DT;
-        double minY = y - 1.5 + Math.min(0, motion[1] * DT);
+        double dy = motion[1] * DT;
+        double minY = y - 1.5 + Math.min(0, dy);
         float[] boxes = new float[terrain.size() * 10];
         List<double[]> surfaces = new ArrayList<>();
-        if (ticks < fallWallsUntil) {
-            for (double[] b : terrain) {
-                if (b[4] < minY || b[4] > y + 0.02
-                        || b[3] <= x + Math.min(0, dx) - 1 || b[0] >= x + Math.max(0, dx) + 1
-                        || b[5] <= z + Math.min(0, dz) - 1 || b[2] >= z + Math.max(0, dz) + 1) continue;
-                int i = surfaces.size() * 10;
-                surfaces.add(b);
-                double[] center = toNm(new double[]{(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2});
-                boxes[i] = (float) center[0];
-                boxes[i + 1] = (float) center[1];
-                boxes[i + 2] = (float) center[2];
-                boxes[i + 6] = 1;
-                boxes[i + 7] = (float) ((b[3] - b[0]) / 2);
-                boxes[i + 8] = (float) ((b[5] - b[2]) / 2);
-                boxes[i + 9] = (float) ((b[4] - b[1]) / 2);
-            }
+        int count = 0;
+        boolean sideWalls = false;
+        for (double[] b : terrain) {
+            if (b[3] <= x + Math.min(0, dx) - 1 || b[0] >= x + Math.max(0, dx) + 1
+                    || b[5] <= z + Math.min(0, dz) - 1 || b[2] >= z + Math.max(0, dz) + 1) continue;
+            boolean landing = ticks < fallWallsUntil && b[4] >= minY && b[4] <= y + 0.02;
+            boolean side = fastSide && b[4] > y - 0.45 * size.body + Math.min(0, dy)
+                    && b[1] < y + 1.25 * size.body + Math.max(0, dy);
+            if (!landing && !side) continue;
+            if (landing) surfaces.add(b);
+            sideWalls |= side;
+            int i = count++ * 10;
+            double[] center = toNm(new double[]{(b[0] + b[3]) / 2, (b[1] + b[4]) / 2, (b[2] + b[5]) / 2});
+            boxes[i] = (float) center[0];
+            boxes[i + 1] = (float) center[1];
+            boxes[i + 2] = (float) center[2];
+            boxes[i + 6] = 1;
+            boxes[i + 7] = (float) ((b[3] - b[0]) / 2);
+            boxes[i + 8] = (float) ((b[5] - b[2]) / 2);
+            boxes[i + 9] = (float) ((b[4] - b[1]) / 2);
         }
-        int count = surfaces.size();
-        if (count > 0 || !fallSurfaces.isEmpty()) {
-            nm.check(L.nm_world_set_walls(world, count == 0 ? null : boxes, count), "solid landing surfaces");
+        if (count > 0 || !fallSurfaces.isEmpty() || sweptSideWalls) {
+            nm.check(L.nm_world_set_walls(world, count == 0 ? null : boxes, count), "fast terrain collision boxes");
         }
         fallSurfaces = surfaces;
+        sweptSideWalls = sideWalls;
     }
 
     private int lastMovers;
@@ -519,7 +538,13 @@ public final class NmBody {
         double[] before = phase != Phase.GETUP && !fallSurfaces.isEmpty() ? hipsMc() : null;
         maintainBuoyancy();
         tethers.keySet().retainAll(tetherRequested);
-        if (!tethers.isEmpty() && phase == Phase.DEAD) {
+        if (gravityGrip != null) {
+            // Follow the aim through physics substeps, with no pose rewrites or collision bypass.
+            for (int step = 0; step < 3; step++) {
+                driveGravityGrip(DT / 3);
+                nm.check(L.nm_agent_step(agent, world, DT / 3), "gravity grip physics step");
+            }
+        } else if (!tethers.isEmpty() && phase == Phase.DEAD) {
             // Solve against native poses between small steps; one force per game
             // tick cannot hold the weight of a whole articulated hanging body.
             for (int step = 0; step < 3; step++) {
@@ -730,6 +755,11 @@ public final class NmBody {
 
     /** Keep the impulse's local limb motion when giving the body the host's outgoing velocity. */
     public void launch(double[] motion) {
+        loosenForFreeMotion();
+        nm.check(addAttachedVelocity(f(dirToNm(M.sub(motion, motionMc())))), "transfer the launch velocity");
+    }
+
+    private void loosenForFreeMotion() {
         wakeCorpse();
         refreshWaterAfterReaction();
         if (phase != Phase.DEAD) {
@@ -737,7 +767,85 @@ public final class NmBody {
             L.nm_msg_send_text(agent, world, "stopAllBehaviours");
             nm.check(L.nm_agent_task_relax(agent, 2, 0.75f), "loosen the launched body");
         }
-        nm.check(addAttachedVelocity( f(dirToNm(M.sub(motion, motionMc())))), "transfer the launch velocity");
+    }
+
+    private static final class GravityGrip {
+        final int part;
+        final float[] position = new float[3];
+        final float[] rotation = new float[4];
+        final float[] linear = new float[3];
+        final float[] angular = new float[3];
+        final float[] comVelocity = new float[3];
+        double[] local;
+        double[] anchor;
+
+        GravityGrip(int part, double[] anchor) {
+            this.part = part;
+            this.anchor = anchor;
+        }
+    }
+
+    private GravityGrip gravityGrip;
+
+    /** Store the precise grab point in its native part's local space. */
+    public boolean startGravityGrip(int renderPart, double[] point) {
+        int part = nm.map[McRig.PART_BONE[renderPart]];
+        if (gravityGrip != null || part < 0 || detachedNative(part)) return false;
+        cancelGetUp();
+        aimAt(null);
+        faceToward(null);
+        loosenForFreeMotion();
+        GravityGrip grip = new GravityGrip(part, toNm(point));
+        nm.check(L.nm_agent_get_part_transform(agent, part, grip.position, grip.rotation), "gravity grip attachment");
+        var q = new double[]{grip.rotation[0], grip.rotation[1], grip.rotation[2], grip.rotation[3]};
+        grip.local = M.rot(M.qConj(q), M.sub(grip.anchor, vector(grip.position)));
+        gravityGrip = grip;
+        return true;
+    }
+
+    public boolean moveGravityGrip(double[] anchor) {
+        if (gravityGrip == null || detachedNative(gravityGrip.part)) return false;
+        wakeCorpse();
+        gravityGrip.anchor = toNm(anchor);
+        return true;
+    }
+
+    public void stopGravityGrip() {
+        gravityGrip = null;
+    }
+
+    private void driveGravityGrip(float dt) {
+        GravityGrip grip = gravityGrip;
+        int part = grip.part;
+        nm.check(L.nm_agent_get_part_transform(agent, part, grip.position, grip.rotation), "gravity grip pose");
+        nm.check(L.nm_agent_get_part_velocity(agent, part, grip.linear, grip.angular), "gravity grip point velocity");
+        nm.check(L.nm_agent_get_com(agent, null, grip.comVelocity), "gravity grip body velocity");
+        var q = new double[]{grip.rotation[0], grip.rotation[1], grip.rotation[2], grip.rotation[3]};
+        double[] arm = M.rot(q, grip.local);
+        double[] point = M.add(vector(grip.position), arm);
+        double[] velocity = M.add(vector(grip.linear), M.cross(vector(grip.angular), arm));
+        double[] com = vector(grip.comVelocity);
+        double[] wanted = M.limit(M.mul(M.sub(grip.anchor, point), 13), 28);
+        double[] limbMotion = M.limit(M.sub(velocity, com), 4);
+        double[] follow = M.sub(M.sub(wanted, M.mul(limbMotion, .45)), com);
+        double[] delta = M.limit(M.mul(follow, 26 * dt), 420 * dt);
+        nm.check(addAttachedVelocity(f(delta)), "accelerate gravity-held body");
+
+        // The whole-body drive hauls it quickly. A smaller point impulse keeps the grabbed limb leading
+        // the motion and lets the rest of the body swing around it under gravity.
+        double[] localDelta = M.limit(M.mul(M.sub(wanted, M.add(velocity, delta)), 16 * dt), 1.6);
+        double speed = M.len(localDelta);
+        if (speed < .001) return;
+        double[] axis = M.mul(localDelta, 1 / speed);
+        double[] lever = M.cross(arm, axis);
+        var shape = fitted.contactShapes()[part];
+        double inverseMass = shape.inverseMass() + shape.inverseInertia() * M.dot(lever, lever);
+        nm.check(L.nm_agent_apply_impulse(agent, part, f(point), f(M.mul(localDelta, 1 / Math.max(.001, inverseMass)))),
+                "pull the selected gravity grip point");
+    }
+
+    private static double[] vector(float[] values) {
+        return new double[]{values[0], values[1], values[2]};
     }
 
     /** Follow the height resolved by vanilla while the limbs keep their physical motion. */
@@ -1180,6 +1288,37 @@ public final class NmBody {
         int[] box = new int[1];
         int hit = nm.check(L.nm_agent_car_hit(agent, world, (float) health, agility, 0, damage, box), "vehicle contact");
         return hit == 1 && box[0] == 0 ? damage[0] : 0;
+    }
+
+    /** Strongest new static contact in the last native step, in world coordinates. */
+    public record StaticImpact(int nativePart, float damage, float normalImpulse, float approachSpeed,
+                               double[] point, double[] normal) {}
+
+    private final int[] staticImpactPart = new int[1];
+    private final float[] staticImpactData = new float[9];
+
+    public StaticImpact takeStaticImpact() {
+        if (!nm.staticImpactsSupported) return null;
+        int hit = nm.check(L.nm_agent_take_static_impact(agent, (float) health, staticImpactPart, staticImpactData),
+                "static terrain impact");
+        if (hit == 0) return null;
+        for (float value : staticImpactData) if (!Float.isFinite(value)) return null;
+        var point = toMc(new double[]{staticImpactData[3], staticImpactData[4], staticImpactData[5]});
+        var normal = dirToMc(new double[]{staticImpactData[6], staticImpactData[7], staticImpactData[8]});
+        return new StaticImpact(staticImpactPart[0], staticImpactData[0], staticImpactData[1], staticImpactData[2], point, normal);
+    }
+
+    public int impactRenderPart(int nativePart) {
+        int count = fitted.contactShapes().length;
+        int[] parent = new int[1];
+        for (int depth = 0; depth < count && nativePart >= 0 && nativePart < count; depth++) {
+            for (int part = 0; part < McRig.PART_BONE.length; part++) {
+                if (nm.map[McRig.PART_BONE[part]] == nativePart) return part;
+            }
+            nm.check(L.nm_build_part_info(fitted.build(), nativePart, null, null, null, parent), "impact limb hierarchy");
+            nativePart = parent[0];
+        }
+        return dev.ragdoll.physics.Skeleton.BODY;
     }
 
     public void startWalking() {
@@ -2005,6 +2144,16 @@ public final class NmBody {
       }
       return out;
    }
+   public void resumeLivingPose(int mask, double[] saved, double[] displacement) {
+      int count = fitted.contactShapes().length;
+      if (saved.length != count * 13 + 70) throw new IllegalArgumentException("Invalid suspended body snapshot");
+      for (int part = 0; part < count; part++) {
+         for (int axis = 0; axis < 3; axis++) saved[part * 13 + axis] += displacement[axis];
+      }
+      restoreBodyState(mask, saved);
+      loosenForFreeMotion();
+   }
+
    public void restoreBodyState(int mask, double[] saved) {
       int count = fitted.contactShapes().length;
       if (severedMask != 0 || saved == null || saved.length != count * 13 + 70)

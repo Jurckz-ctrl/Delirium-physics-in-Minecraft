@@ -21,6 +21,7 @@ import java.util.Properties;
 public final class NmSystem {
     public final NmLib lib;
     public final boolean detachedContactsSupported;
+    public final boolean staticImpactsSupported;
     public final Pointer baseBuild;
     /** The body fitted to the Minecraft biped's bones. */
     public final Pointer build;
@@ -100,6 +101,7 @@ public final class NmSystem {
         // the SDK takes UTF-8 paths (JNA's default is the system code page: GBK breaks Chinese folder names)
         lib = Native.load(libPath.toString(), NmLib.class, java.util.Map.of(com.sun.jna.Library.OPTION_STRING_ENCODING, "UTF-8"));
         detachedContactsSupported = supportsDetachedContacts(lib);
+        staticImpactsSupported = supportsStaticImpacts(lib);
         lib.nm_crash_report(utf8(configDir.toAbsolutePath().toString()));
         int unlocked = lib.nm_unlock(utf8(gta));
         if (unlocked != 0 && fromNumbersFile) throw new IllegalStateException("nm_unlock " + gta + ": " + lastError()
@@ -149,6 +151,14 @@ public final class NmSystem {
     private static boolean supportsDetachedContacts(NmLib lib) {
         try {
             return lib.nm_detached_contacts_supported() == 1;
+        } catch (UnsatisfiedLinkError unavailable) {
+            return false;
+        }
+    }
+
+    private static boolean supportsStaticImpacts(NmLib lib) {
+        try {
+            return lib.nm_static_impacts_supported() == 1;
         } catch (UnsatisfiedLinkError unavailable) {
             return false;
         }

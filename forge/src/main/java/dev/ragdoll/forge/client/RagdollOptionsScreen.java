@@ -5,7 +5,7 @@ import dev.ragdoll.forge.AnimationOptions.TurnStyle;
 import dev.ragdoll.forge.BloodOptions;
 import dev.ragdoll.forge.BloodOptions.Style;
 import dev.ragdoll.forge.DismembermentOptions;
-import dev.ragdoll.forge.DismembermentOptions.Mode;
+import dev.ragdoll.forge.DismembermentOptions.Trigger;
 import dev.ragdoll.forge.RagdollOptions;
 import dev.ragdoll.forge.RagdollOptions.SkeletonHitbox;
 import dev.ragdoll.forge.body.BodyManager;
@@ -18,7 +18,11 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraftforge.common.ForgeConfigSpec;
 
+import java.util.List;
+import java.util.TreeSet;
 import java.util.LinkedHashMap;
+import java.util.EnumMap;
+import java.util.Locale;
 import java.util.Map;
 
 final class RagdollOptionsScreen extends Screen {
@@ -26,13 +30,15 @@ final class RagdollOptionsScreen extends Screen {
 
     private final Screen parent;
     private SkeletonHitbox skeletonHitbox = RagdollOptions.skeletonHitbox();
+    private int simulationDistance = RagdollOptions.simulationDistance();
     private final Map<ForgeConfigSpec.BooleanValue, Boolean> bloodSettings = new LinkedHashMap<>();
     private Style bloodStyle;
     private MistStyle bloodMist;
     private Boolean animatedLocomotion;
     private TurnStyle turnStyle;
-    private Mode dismemberment;
+    private final Map<Trigger, Boolean> dismemberment = new EnumMap<>(Trigger.class);
     private Boolean continuousBleeding;
+    private Boolean skeletonBlood;
     private boolean editable;
 
     RagdollOptionsScreen(Screen parent) {
@@ -80,22 +86,33 @@ final class RagdollOptionsScreen extends Screen {
                 ? "turn_style_hint" : local ? "open_world" : "server_controlled"))));
         addRenderableWidget(turns);
 
+        var distances = new TreeSet<>(List.of(0, 16, 24, 32, 48, 64, 96, 128, 192, RagdollOptions.MAX_SIMULATION_DISTANCE));
+        distances.add(simulationDistance);
+        var simulation = CycleButton.<Integer>builder(distance -> distance == 0
+                        ? Component.translatable("activeragdoll.options.simulation_unlimited")
+                        : Component.translatable("activeragdoll.options.simulation_blocks", distance))
+                .withValues(distances).withInitialValue(simulationDistance)
+                .create(left, first + 8 * row, 244, 20, Component.translatable("activeragdoll.options.simulation_distance"),
+                        (button, value) -> simulationDistance = value);
+        simulation.active = editable;
+        simulation.setTooltip(Tooltip.create(Component.translatable(editable
+                ? "activeragdoll.options.simulation_distance_hint" : "activeragdoll.options.server_controlled")));
+        addRenderableWidget(simulation);
+
         boolean dismembermentLoaded = DismembermentOptions.SERVER.isLoaded();
-        if (dismemberment == null && dismembermentLoaded) dismemberment = DismembermentOptions.mode();
-        CycleButton<Mode> cuts = CycleButton.<Mode>builder(mode -> Component.translatable(switch (mode) {
-                    case OFF -> "activeragdoll.options.cuts_off";
-                    case EXPLOSION_ONLY -> "activeragdoll.options.cuts_explosions";
-                    case ON -> "activeragdoll.options.cuts_on";
-                }))
-                .withValues(Mode.values()).withInitialValue(dismemberment == null ? Mode.OFF : dismemberment)
-                .create(left, first + 3 * row, 244, 20,
-                        Component.translatable("activeragdoll.options.dismemberment"),
-                        (button, value) -> dismemberment = value);
-        cuts.active = local && dismembermentLoaded && BodyManager.detachedContactsSupported();
-        String cutsHint = !local ? "server_controlled" : !dismembermentLoaded ? "open_world"
-                : cuts.active ? "dismemberment_hint" : "dismemberment_sdk";
-        cuts.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options." + cutsHint)));
-        addRenderableWidget(cuts);
+        boolean cutsEditable = local && dismembermentLoaded && BodyManager.detachedContactsSupported();
+        for (Trigger trigger : Trigger.values()) {
+            String name = "cuts_" + trigger.name().toLowerCase(Locale.ROOT);
+            boolean selected = dismemberment.computeIfAbsent(trigger, DismembermentOptions::enabled);
+            var cuts = CycleButton.onOffBuilder(selected).create(left + trigger.ordinal() * 82, first + 3 * row,
+                    80, 20, Component.translatable("activeragdoll.options." + name),
+                    (button, value) -> dismemberment.put(trigger, value));
+            cuts.active = cutsEditable;
+            String hint = !local ? "server_controlled" : !dismembermentLoaded ? "open_world"
+                    : cutsEditable ? name + "_hint" : "dismemberment_sdk";
+            cuts.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options." + hint)));
+            addRenderableWidget(cuts);
+        }
 
         if (BloodOptions.CLIENT.isLoaded()) {
             int y = first + 5 * row;
@@ -126,17 +143,28 @@ final class RagdollOptionsScreen extends Screen {
             addBloodToggle("wounds", BloodOptions.WOUNDS, left + 124, y + row);
         }
         boolean bloodServerLoaded = BloodOptions.SERVER.isLoaded();
-        boolean compact = height < 195;
+        boolean compact = height < 215;
         if (continuousBleeding == null && bloodServerLoaded) continuousBleeding = BloodOptions.CONTINUOUS_BLEEDING.get();
         var runoff = CycleButton.onOffBuilder(Boolean.TRUE.equals(continuousBleeding))
-                .create(left, first + 7 * row, compact ? 166 : 244, 20, Component.translatable("activeragdoll.options.continuous_bleeding"),
+                .create(left, first + 7 * row, 128, 20, Component.translatable("activeragdoll.options.continuous_bleeding"),
                         (button, value) -> continuousBleeding = value);
         runoff.active = local && bloodServerLoaded;
         runoff.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options." + (runoff.active
                 ? "continuous_bleeding_hint" : local ? "open_world" : "server_controlled"))));
         addRenderableWidget(runoff);
+        if (skeletonBlood == null && bloodServerLoaded) skeletonBlood = BloodOptions.SKELETON_BLOOD.get();
+        var bones = CycleButton.onOffBuilder(Boolean.TRUE.equals(skeletonBlood))
+                .create(left + 132, first + 7 * row, 112, 20, Component.translatable("activeragdoll.options.skeleton_blood"),
+                        (button, value) -> skeletonBlood = value);
+        bones.active = local && bloodServerLoaded;
+        bones.setTooltip(Tooltip.create(Component.translatable("activeragdoll.options." + (bones.active
+                ? "skeleton_blood_hint" : local ? "open_world" : "server_controlled"))));
+        addRenderableWidget(bones);
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, button -> {
-            if (editable) RagdollOptions.saveSkeletonHitbox(skeletonHitbox);
+            if (editable) {
+                RagdollOptions.saveSkeletonHitbox(skeletonHitbox);
+                RagdollOptions.saveSimulationDistance(simulationDistance);
+            }
             if (AnimationOptions.SERVER.isLoaded() && local) {
                 boolean animationChanged = animatedLocomotion != null && AnimationOptions.ENABLED.get() != animatedLocomotion;
                 boolean turnsChanged = turnStyle != null && AnimationOptions.TURN_STYLE.get() != turnStyle;
@@ -144,9 +172,15 @@ final class RagdollOptionsScreen extends Screen {
                 if (turnsChanged) AnimationOptions.TURN_STYLE.set(turnStyle);
                 if (animationChanged || turnsChanged) AnimationOptions.SERVER.save();
             }
-            if (cuts.active && DismembermentOptions.SERVER.isLoaded() && dismemberment != DismembermentOptions.mode()) {
-                DismembermentOptions.MODE.set(dismemberment);
-                DismembermentOptions.SERVER.save();
+            if (cutsEditable && DismembermentOptions.SERVER.isLoaded()) {
+                boolean changed = false;
+                for (var entry : dismemberment.entrySet()) {
+                    if (entry.getValue() == DismembermentOptions.enabled(entry.getKey())) continue;
+                    DismembermentOptions.setting(entry.getKey()).set(entry.getValue()
+                            ? DismembermentOptions.Override.ON : DismembermentOptions.Override.OFF);
+                    changed = true;
+                }
+                if (changed) DismembermentOptions.SERVER.save();
             }
             if (!bloodSettings.isEmpty() && BloodOptions.CLIENT.isLoaded()) {
                 bloodSettings.forEach(ForgeConfigSpec.BooleanValue::set);
@@ -156,12 +190,16 @@ final class RagdollOptionsScreen extends Screen {
                 BloodOptions.CLIENT.save();
                 if (!BloodOptions.GROUND_BLOOD.get()) ClientBlood.clear();
             }
-            if (runoff.active && BloodOptions.SERVER.isLoaded() && continuousBleeding != BloodOptions.CONTINUOUS_BLEEDING.get()) {
-                BloodOptions.CONTINUOUS_BLEEDING.set(continuousBleeding);
-                BloodOptions.SERVER.save();
+            if (bloodServerLoaded && local && BloodOptions.SERVER.isLoaded()) {
+                boolean runoffChanged = !continuousBleeding.equals(BloodOptions.CONTINUOUS_BLEEDING.get());
+                boolean bonesChanged = !skeletonBlood.equals(BloodOptions.SKELETON_BLOOD.get());
+                if (runoffChanged) BloodOptions.CONTINUOUS_BLEEDING.set(continuousBleeding);
+                if (bonesChanged) BloodOptions.SKELETON_BLOOD.set(skeletonBlood);
+                if (runoffChanged || bonesChanged) BloodOptions.SERVER.save();
             }
             onClose();
-        }).bounds(compact ? left + 170 : width / 2 - 75, first + (compact ? 7 : 8) * row, compact ? 74 : 150, 20).build());
+        }).bounds(compact ? width - 68 : width / 2 - 75, compact ? Math.max(0, titleY() - 3) : first + 9 * row,
+                compact ? 64 : 150, 20).build());
     }
 
     private void addBloodToggle(String key, ForgeConfigSpec.BooleanValue setting, int x, int y) {
@@ -183,7 +221,7 @@ final class RagdollOptionsScreen extends Screen {
         super.render(graphics, mouseX, mouseY, partialTick);
     }
 
-    private int rowSpacing() { return height < 211 ? 20 : 22; }
+    private int rowSpacing() { return height < 233 ? 20 : 22; }
 
-    private int titleY() { return Math.max(0, (height - (35 + (height < 195 ? 7 : 8) * rowSpacing())) / 2); }
+    private int titleY() { return Math.max(0, (height - (35 + (height < 215 ? 8 : 9) * rowSpacing())) / 2); }
 }

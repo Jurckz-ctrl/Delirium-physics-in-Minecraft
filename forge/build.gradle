@@ -38,6 +38,7 @@ minecraft {
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
             property 'forge.enabledGameTestNamespaces', project.findProperty('gameTestNamespaces') ?: 'activeragdoll'
             property 'activeragdoll.debugGuns', 'true'
+            property 'activeragdoll.testSimulateWithoutPlayers', 'true'
             mods { activeragdoll { source sourceSets.main } }
         }
     }
@@ -148,6 +149,7 @@ if (project.hasProperty('persistenceAcceptance')) {
         server {
             workingDirectory project.file('build/persistence-acceptance')
             property 'ragdoll.persistenceStage', project.property('persistenceAcceptance').toString()
+            property 'activeragdoll.testSimulateWithoutPlayers', 'true'
             property 'forge.enabledGameTestNamespaces', ''
             args '--nogui'
             mods { activeragdoll { source sourceSets.main } }

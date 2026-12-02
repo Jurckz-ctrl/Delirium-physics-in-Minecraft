@@ -23,6 +23,7 @@ import java.util.WeakHashMap;
 
 /** Shared helpers: block collision around a body, network sync of the render boxes. */
 public final class BodyIO {
+    private static final double DETACHED_BOUNDS_RADIUS = 12;
     private static final Map<Entity, Net.State> SENT = new WeakHashMap<>();
 
     private BodyIO() {}
@@ -32,21 +33,22 @@ public final class BodyIO {
         return collectTerrain(level, terrainAround(center));
     }
 
-    /** Refresh every tick while falling fast, including after a living body becomes a corpse. */
+    /** Refresh along the next step of a fast fall or throw, including for corpses. */
     public static void refreshTerrain(Level level, NmBody body, boolean refreshMesh) {
         if (!refreshMesh && body.corpseSleeping()) return;
         double[] motion = body.motionMc();
         boolean falling = body.needsFallTerrain(motion[1]);
-        if (!refreshMesh && !falling) return;
+        boolean swept = body.needsSideWallTerrain(motion);
+        if (!refreshMesh && !falling && !swept) return;
         AABB query = terrainAround(body.hipsMc());
-        if (falling) {
+        if (falling || swept) {
             query = query.expandTowards(Mth.clamp(motion[0] * NmBody.DT, -6, 6),
-                    Mth.clamp(motion[1] * NmBody.DT, -12, 0),
+                    Mth.clamp(motion[1] * NmBody.DT, -12, swept ? 6 : 0),
                     Mth.clamp(motion[2] * NmBody.DT, -6, 6));
         }
         List<double[]> terrain = collectTerrain(level, query);
         body.setTerrain(terrain);
-        body.setFallTerrain(terrain, motion);
+        body.setFastTerrain(terrain, motion, true);
     }
 
     private static AABB terrainAround(double[] center) {
@@ -120,18 +122,30 @@ public final class BodyIO {
     }
 
     public static AABB bounds(double[] state, BipedSize size) {
-        return bounds(state, size, 0, Skeleton.PARTS);
+        return bounds(state, size, 0);
+    }
+
+    /** Nearby cuts remain in the bounds. A distant cut must not expand every entity query around the torso. */
+    public static AABB bounds(double[] state, BipedSize size, int severed) {
+        return bounds(state, size, 0, Skeleton.PARTS, severed);
     }
 
     static AABB partBounds(double[] state, BipedSize size, int part) {
-        return bounds(state, size, part, part + 1);
+        return bounds(state, size, part, part + 1, 0);
     }
 
-    private static AABB bounds(double[] state, BipedSize size, int first, int end) {
+    private static AABB bounds(double[] state, BipedSize size, int first, int end, int severed) {
         double minX = 1e18, minY = 1e18, minZ = 1e18;
         double maxX = -1e18, maxY = -1e18, maxZ = -1e18;
         for (int part = first; part < end; part++) {
             int offset = part * 7;
+            if ((severed & (1 << part)) != 0) {
+                int torso = Skeleton.BODY * 7;
+                double x = state[offset] - state[torso];
+                double y = state[offset + 1] - state[torso + 1];
+                double z = state[offset + 2] - state[torso + 2];
+                if (x * x + y * y + z * z > DETACHED_BOUNDS_RADIUS * DETACHED_BOUNDS_RADIUS) continue;
+            }
             double qx = state[offset + 3], qy = state[offset + 4], qz = state[offset + 5], qw = state[offset + 6];
             double scale = size.part(part);
             for (double[] bind : Skeleton.BIND[part]) {

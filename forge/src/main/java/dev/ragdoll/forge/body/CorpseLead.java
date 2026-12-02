@@ -69,6 +69,7 @@ public final class CorpseLead {
         var item = player.getItemInHand(hand);
         if (!item.is(Items.LEAD) && !(attached && player.isShiftKeyDown() && item.isEmpty())) return InteractionResult.PASS;
         if (corpse.level().isClientSide) return InteractionResult.SUCCESS;
+        if (GravityGun.isHeld(corpse)) return InteractionResult.FAIL;
         if (corpse.physicsBody() == null) return InteractionResult.FAIL;
         Vec3 eye = player.getEyePosition();
         Vec3 end = eye.add(player.getLookAngle().scale(player.getEntityReach()));

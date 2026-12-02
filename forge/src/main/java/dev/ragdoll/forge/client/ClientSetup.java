@@ -13,6 +13,7 @@ import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.EntityRenderersEvent;
+import net.minecraftforge.client.event.InputEvent;
 import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.event.entity.EntityLeaveLevelEvent;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
@@ -66,9 +67,15 @@ public final class ClientSetup {
         public static void renderBlood(net.minecraftforge.client.event.RenderLevelStageEvent event) {ClientBlood.render(event);}
 
         @SubscribeEvent
+        public static void gravityInput(InputEvent.InteractionKeyMappingTriggered event) {
+            ClientGravityGun.input(event, Minecraft.getInstance());
+        }
+
+        @SubscribeEvent
         public static void tick(TickEvent.ClientTickEvent event) {
             if (event.phase != TickEvent.Phase.END) return;
             Minecraft mc = Minecraft.getInstance();
+            ClientGravityGun.tick(mc);
             if (mc.level != null && !mc.isPaused()) {
                 ClientBodies.tick(mc.level);
                 ClientBlood.tick(mc.level);
@@ -89,6 +96,7 @@ public final class ClientSetup {
 
         @SubscribeEvent
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
+            ClientGravityGun.clear();
             ClientBodies.clear();
             AnimatedPose.clear();
             RunPose.clear();

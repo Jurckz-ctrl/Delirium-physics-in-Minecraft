@@ -11,6 +11,7 @@ public final class BloodOptions {
     public static final ForgeConfigSpec.EnumValue<Style> STYLE;
     public static final ForgeConfigSpec.IntValue SPLASH_BUDGET;
     public static final ForgeConfigSpec.BooleanValue CONTINUOUS_BLEEDING;
+    public static final ForgeConfigSpec.BooleanValue SKELETON_BLOOD;
 
     static {
         var client = new ForgeConfigSpec.Builder();
@@ -30,6 +31,8 @@ public final class BloodOptions {
         SPLASH_BUDGET = server.defineInRange("splashBurstsPerTick", 4, 0, 12);
         CONTINUOUS_BLEEDING = server.comment("Enable longer bleeding, gravity-driven surface trails and ground pools.")
                 .define("continuousBleeding", true);
+        SKELETON_BLOOD = server.comment("Give skeletons the standard blood effects. Off uses bone fragments and black impact marks.")
+                .define("skeletonBlood", false);
         SERVER = server.build();
     }
 

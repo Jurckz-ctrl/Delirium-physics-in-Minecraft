@@ -2,7 +2,7 @@ package dev.ragdoll.forge.body;
 
 import com.mojang.brigadier.arguments.StringArgumentType;
 import dev.ragdoll.forge.DismembermentOptions;
-import dev.ragdoll.forge.DismembermentOptions.Mode;
+import dev.ragdoll.forge.DismembermentOptions.Trigger;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.commands.Commands;
@@ -28,6 +28,8 @@ import net.minecraftforge.fml.common.Mod.EventBusSubscriber;
 public final class Dismemberment {
    public static final String KEY="ActiveRagdollSevered";
    private static final int[] LIMBS = {Skeleton.R_UARM, Skeleton.L_UARM, Skeleton.R_THIGH, Skeleton.L_THIGH};
+   static final double EXTREME_IMPACT_SPEED = 27;
+   private static final java.util.Map<NmBody, Integer> LAST_IMPACT_CUT = new java.util.WeakHashMap<>();
    private Dismemberment() {}
    static void save(Mob mob,dev.ragdoll.nm.NmBody body) {
       if(body.severedMask()==0)return;
@@ -41,7 +43,7 @@ public final class Dismemberment {
       body.restoreDetachedState(mob.getPersistentData().getInt(KEY),saved);
    }
    static void hit(Mob mob,DamageSource source,float damage,Wounds.Entry contact) {
-      if(DismembermentOptions.mode() != Mode.ON || damage<6
+      if(!DismembermentOptions.enabled(Trigger.BLADE) || damage<6
          || !(source.is(DamageTypes.PLAYER_ATTACK) || source.is(DamageTypes.MOB_ATTACK)
               || source.is(DamageTypes.MOB_ATTACK_NO_AGGRO))
          || !(source.getDirectEntity() instanceof LivingEntity attacker)
@@ -53,7 +55,7 @@ public final class Dismemberment {
    public static boolean cut(Mob mob,int part) { return cut(mob,part,null); }
 
    private static boolean cut(Mob mob,int part,DamageSource ongoingHit) {
-      if(DismembermentOptions.mode() != Mode.ON || !BodyManager.detachedContactsSupported()
+      if(!DismembermentOptions.enabled(Trigger.BLADE) || !BodyManager.detachedContactsSupported()
          || !HostTypes.eligible(mob) || mob.isRemoved() || ongoingHit == null && !mob.isAlive()
          || !(mob.level() instanceof ServerLevel level)) return false;
       var host=BodyManager.ensure(mob,level);if(host==null)return false;
@@ -73,7 +75,7 @@ public final class Dismemberment {
 
    /** Select one exposed limb near the detonation, using the rendered joint positions. */
    static void blast(Entity owner, NmBody body, Vec3 center, float radius) {
-      if (DismembermentOptions.mode() == Mode.OFF || !BodyManager.detachedContactsSupported()
+      if (!DismembermentOptions.enabled(Trigger.EXPLOSION) || !BodyManager.detachedContactsSupported()
           || !Float.isFinite(radius) || radius <= 0 || owner.ignoreExplosion()) return;
       if (owner instanceof LivingEntity living && living.isInvulnerable()) return;
       double reach = Math.min(2.5, radius * 0.55);
@@ -95,6 +97,30 @@ public final class Dismemberment {
          }
       }
       if (selected >= 0 && body.severLimb(selected)) recordCut(owner, body, selected);
+   }
+
+   static void impact(Entity owner, NmBody body, int contactPart, Vec3 point, double speed) {
+      if (speed < EXTREME_IMPACT_SPEED || !DismembermentOptions.enabled(Trigger.IMPACT)
+          || !BodyManager.detachedContactsSupported() || body.ticks - LAST_IMPACT_CUT.getOrDefault(body, -8) < 8) return;
+      int limb = contactPart >= Skeleton.R_UARM ? contactPart & ~1 : -1;
+      if (limb >= 0 && (body.severedMask() & (1 << limb)) != 0) return;
+      if (limb < 0) {
+         double[] pose = body.renderState();
+         double best = Double.POSITIVE_INFINITY;
+         for (int candidate : LIMBS) {
+            if ((body.severedMask() & (1 << candidate)) != 0) continue;
+            int offset = candidate * 7;
+            double distance = point.distanceToSqr(pose[offset], pose[offset + 1], pose[offset + 2]);
+            if (distance < best) {
+               best = distance;
+               limb = candidate;
+            }
+         }
+      }
+      if (limb >= 0 && body.severLimb(limb)) {
+         LAST_IMPACT_CUT.put(body, body.ticks);
+         recordCut(owner, body, limb);
+      }
    }
 
    private static void recordCut(Entity owner, NmBody body, int part) {

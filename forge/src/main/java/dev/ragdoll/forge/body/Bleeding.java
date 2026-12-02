@@ -54,18 +54,30 @@ public final class Bleeding {
         add(owner,body,1,point,continuous ? 900 : 240,true);
         // The detached side follows its own native body after separation.
         add(owner,body,upper,point,continuous ? 480 : 120,true);
-        if(owner.level() instanceof ServerLevel level) Wounds.bleed(level,point,new double[]{0,-1,0},1.5);
+        Wounds.bleed(owner,point,new double[]{0,-1,0},1.5);
     }
 
     private static void add(Entity owner,NmBody body,int part,double[] point,int ticks,boolean cut) {
         add(owner,body,part,point,ticks,cut,"blood");
     }
     private static void add(Entity owner,NmBody body,int part,double[] point,int ticks,boolean cut,String kind) {
+        add(owner, body, part, point, ticks, cut, kind, 0);
+    }
+
+    static void trauma(Entity owner, NmBody body, Wounds.Entry contact, float damage, String kind, float radius) {
+        add(owner, body, contact.part(), contact.world(), hitDuration(damage), false, kind, radius);
+    }
+
+    private static void add(Entity owner,NmBody body,int part,double[] point,int ticks,boolean cut,String kind,float traumaRadius) {
         if (part < 0 || part >= Skeleton.PARTS) return;
         double[] state=body.renderState(); int o=part*7;
         double[] q={state[o+3],state[o+4],state[o+5],state[o+6]};
         double[] local=M.rot(M.qConj(q),M.sub(point,new double[]{state[o],state[o+1],state[o+2]}));
         if (!Double.isFinite(local[0] + local[1] + local[2])) return;
+        if (ImpactMaterial.of(owner).isBone()) {
+            BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,0,traumaRadius);
+            return;
+        }
         boolean continuous = BloodOptions.CONTINUOUS_BLEEDING.get();
         ListTag wounds=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
         CompoundTag wound=new CompoundTag();
@@ -73,7 +85,7 @@ public final class Bleeding {
         wound.putDouble("X",local[0]);wound.putDouble("Y",local[1]);wound.putDouble("Z",local[2]);
         appendSource(wounds,wound);owner.getPersistentData().put(KEY,wounds);
         if(!owner.getPersistentData().contains(RESERVE))owner.getPersistentData().putDouble(RESERVE,1);
-        long seed=BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,continuous ? ticks : 0);
+        long seed=BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,continuous ? ticks : 0,traumaRadius);
         if (!continuous) return;
         wound.putInt("Total", ticks);
         wound.putLong("Until", owner.level().getGameTime() + ticks);
@@ -103,6 +115,12 @@ public final class Bleeding {
     public static void tick(Entity owner,NmBody body) {
         if(!(owner.level() instanceof ServerLevel level) || !owner.getPersistentData().contains(KEY))return;
         var data=owner.getPersistentData();ListTag wounds=data.getList(KEY,Tag.TAG_COMPOUND);
+        if (ImpactMaterial.of(owner).isBone()) {
+            // A world upgraded from the blood-only version can contain active skeleton wounds.
+            data.remove(KEY);
+            data.remove("RagdollBloodDirty");
+            return;
+        }
         double[] pose=null;int drops=0,stains=0;
         long now=level.getGameTime();
         boolean continuous = BloodOptions.CONTINUOUS_BLEEDING.get();
@@ -183,7 +201,9 @@ public final class Bleeding {
         to.getPersistentData().putLong(DEATH,from.getPersistentData().contains(DEATH)
                 ?from.getPersistentData().getLong(DEATH):to.level().getGameTime());
         if(from.getPersistentData().contains(KEY)) {
-            to.getPersistentData().put(KEY,from.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());
+            if (!ImpactMaterial.of(to).isBone()) {
+                to.getPersistentData().put(KEY,from.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());
+            }
             from.getPersistentData().remove(KEY);
         }
     }

@@ -6,7 +6,7 @@ import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.BloodOptions;
 import dev.ragdoll.forge.body.BloodMarks;
 import dev.ragdoll.forge.body.HostTypes;
-import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.forge.body.ImpactMaterial;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.texture.OverlayTexture;
@@ -19,7 +19,6 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
@@ -67,7 +66,8 @@ public final class BodyBlood {
         }
         if (marks.isEmpty()) return;
 
-        boolean skeleton = entity instanceof AbstractSkeleton || entity instanceof RagdollEntity corpse && corpse.skeletonSkin();
+        boolean skeleton = ImpactMaterial.skeletonModel(entity);
+        boolean boneMode = ImpactMaterial.of(entity).isBone();
         boolean piglin = HostTypes.piglinModel(entity);
         boolean illager = HostTypes.illagerModel(HostTypes.appearanceType(entity));
         boolean pixelStyle = BloodOptions.STYLE.get() == BloodOptions.Style.PIXEL;
@@ -83,12 +83,17 @@ public final class BodyBlood {
             CompoundTag mark = marks.getCompound(i);
             int part = mark.getInt("Part");
             if (part < 0 || part >= Skeleton.PARTS) continue;
+            if (boneMode && mark.getBoolean("Runoff")) continue;
             String kind = mark.getString("Kind");
             boolean wound = kind.equals("gun") || kind.equals("arrow") || kind.equals("slash");
             long age = Math.max(0, now - mark.getLong("Born"));
             float woundOpacity = wound && showWounds ? (mark.getBoolean("Dried") ? .65f : 1) : 0;
             Surface surface = Surface.at(sampled, origin, matrices.last(), light, mark, part, skeleton, piglin, illager);
             if (surface == null) continue;
+            if (boneMode || mark.getBoolean("Bone")) {
+                if (showWounds) drawBoneScar(surface, buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE)), mark, pixelStyle);
+                continue;
+            }
             Waist waist = part == Skeleton.BODY && surface.axis != 1 && !skeleton && !illager && !mark.getBoolean("Armor")
                     ? new Waist(surface, sampled, severed, leggings, boots)
                     : null;
@@ -107,7 +112,8 @@ public final class BodyBlood {
             }
             if (pixelStyle) {
                 var vertices = buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
-                drawPixels(surface, waist, vertices, kind, seed, age, fresh, woundOpacity);
+                float spread = mark.getBoolean("Trauma") ? Mth.clamp(mark.getFloat("Radius") / 1.45f, .55f, 2.2f) : 1;
+                drawPixels(surface, waist, vertices, kind, seed, age, fresh, woundOpacity, spread);
                 if (wound && !mark.contains("BleedFor")) drawFlow(surface, waist, vertices, kind, seed, age, fresh, true);
             } else {
                 float radius = Mth.clamp(mark.getFloat("Radius"), .5f, 3f) * (1 + Math.min(1, age / 100f) * .3f);
@@ -116,6 +122,26 @@ public final class BodyBlood {
                     drawFlow(surface, waist, buffers.getBuffer(BloodRenderLayer.layer(BLOOD_TEXTURE)), kind, seed, age, fresh, false);
                 }
             }
+        }
+    }
+
+    private static void drawBoneScar(Surface surface, VertexConsumer vertices, CompoundTag mark, boolean pixel) {
+        double u = Mth.clamp(surface.point[surface.u], surface.min[surface.u] + .28, surface.max[surface.u] - .28);
+        double v = Mth.clamp(surface.point[surface.v], surface.min[surface.v] + .28, surface.max[surface.v] - .28);
+        double radius = Mth.clamp(mark.getFloat("Radius"), .65f, 3.2f);
+        double sign = (mark.getLong("Seed") & 1) == 0 ? 1 : -1;
+        for (int step = -1; step <= 1; step++) {
+            double x = u + step * .46 * radius;
+            double y = v + step * sign * .30 * radius;
+            if (pixel) {
+                x = surface.texelU(x) + .5;
+                y = surface.texelV(y) + .5;
+            }
+            double width = pixel ? .5 : radius * (step == 0 ? .48 : .29);
+            double height = pixel ? .5 : radius * (step == 0 ? .36 : .22);
+            float shade = step == 0 ? .012f : .038f;
+            surface.quad(vertices, x - width, y - height, x + width, y + height, .007 + (step + 1) * .004,
+                    shade, shade, shade, step == 0 ? .96f : .82f);
         }
     }
 
@@ -159,14 +185,14 @@ public final class BodyBlood {
     }
 
     private static void drawPixels(Surface surface, Waist waist, VertexConsumer vertices, String kind, long seed,
-                                   long age, float fresh, float woundOpacity) {
+                                   long age, float fresh, float woundOpacity, float spacing) {
         double centerU = PixelBlood.texel(surface.point[surface.u], surface.min[surface.u], surface.max[surface.u]);
         double centerV = PixelBlood.texel(surface.point[surface.v], surface.min[surface.v], surface.max[surface.v]);
         float stainRed = .44f + .17f * fresh;
         var spread = PixelBlood.cells(kind);
         for (PixelBlood.Cell cell : spread) {
             if (cell.delay() > age) continue;
-            double u = centerU + cell.u(seed), v = centerV + cell.v(seed);
+            double u = centerU + Math.round(cell.u(seed) * spacing), v = centerV + Math.round(cell.v(seed) * spacing);
             Surface target = pixelSurface(surface, waist, u, v);
             if (target == null) continue;
             float core = target == surface && cell.core() ? woundOpacity : 0;

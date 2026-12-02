@@ -136,11 +136,11 @@ public final class Wounds {
     }
 
     /** Blood where a blow along `dirMc` from `fromMc` meets the drawn body (or at `fallback`). */
-    public static void bleedAt(ServerLevel level, double[] state, double[] fromMc, double[] dirMc, double[] fallback,
+    public static void bleedAt(Entity owner, double[] state, double[] fromMc, double[] dirMc, double[] fallback,
                                double strength, BipedSize size) {
         Entry e = entry(state, fromMc, dirMc, 12, size);
         double[] at = e != null ? M.sub(e.world(), M.mul(M.norm(dirMc), 0.04)) : fallback;
-        bleed(level, at, dirMc, strength);
+        bleed(owner, at, dirMc, strength);
     }
 
     /** A dead host's arrows go with its corpse. */
@@ -177,10 +177,11 @@ public final class Wounds {
      * Blood from a hit at `at`, sprayed back out of the wound against the blow `dirMc`
      * (strength: 1 an arrow, about 0.4 a punch).
      */
-    public static void bleed(ServerLevel level, double[] at, double[] dirMc, double strength) {
-        if (at == null || !Double.isFinite(at[0] + at[1] + at[2])) return;
+    public static void bleed(Entity owner, double[] at, double[] dirMc, double strength) {
+        if (!(owner.level() instanceof ServerLevel level) || at == null || !Double.isFinite(at[0] + at[1] + at[2])) return;
         double[] back = M.mul(M.norm(dirMc), -1.0);
         int droplets = (int) Math.round(10 * strength) + 2;
-        Net.blood(level, at, new double[]{back[0] * .14, back[1] * .14 + .04, back[2] * .14}, droplets);
+        Net.impactBurst(level, at, new double[]{back[0] * .14, back[1] * .14 + .04, back[2] * .14},
+                droplets, ImpactMaterial.of(owner));
     }
 }

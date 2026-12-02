@@ -28,13 +28,22 @@ public final class BloodMarks {
         addSource(owner,part,local,scale,cut,kind,0);
     }
     public static long addSource(Entity owner,int part,double[] local,double scale,boolean cut,String kind,int duration) {
+        return addSource(owner, part, local, scale, cut, kind, duration, 0);
+    }
+
+    static long addSource(Entity owner,int part,double[] local,double scale,boolean cut,String kind,int duration,float traumaRadius) {
         if(part<0 || part>=10 || !Double.isFinite(local[0]+local[1]+local[2]))return 0;
         var marks=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
         var mark=new CompoundTag();mark.putInt("Part",part);
+        if (ImpactMaterial.of(owner).isBone()) mark.putBoolean("Bone", true);
         mark.putDouble("X",-local[0]*16/scale);mark.putDouble("Y",-local[1]*16/scale);mark.putDouble("Z",local[2]*16/scale);
         mark.putFloat("Radius",cut?2.1f:1.4f);mark.putLong("Born",owner.level().getGameTime());mark.putLong("Seed",owner.level().random.nextLong());
         if(duration>0){mark.putInt("BleedFor",duration);mark.putLong("WetUntil",owner.level().getGameTime()+duration);}
         if(!kind.equals("blood")){mark.putString("Kind",kind);mark.putFloat("Radius",kind.equals("slash")?2.2f:1.3f);}
+        if (traumaRadius > 0) {
+            mark.putFloat("Radius", traumaRadius);
+            mark.putBoolean("Trauma", true);
+        }
         append(marks, mark);owner.getPersistentData().put(KEY,marks);
         stainArmor(owner,mark);
         send(owner);
@@ -93,7 +102,7 @@ public final class BloodMarks {
             if(old.getBoolean("Runoff")!=runoff)continue;
             count++;
             if(oldest<0)oldest=i;
-            if(old.getInt("Part")==mark.getInt("Part")
+            if(old.getBoolean("Bone")==mark.getBoolean("Bone") && old.getInt("Part")==mark.getInt("Part")
                     && old.getInt("Face")==mark.getInt("Face")
                     && old.getString("Kind").equals(mark.getString("Kind"))
                     && Math.abs(old.getDouble("X")-mark.getDouble("X"))<.5

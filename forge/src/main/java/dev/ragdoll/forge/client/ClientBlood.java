@@ -3,6 +3,7 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.blaze3d.vertex.*;
 import dev.ragdoll.forge.BloodOptions;
+import dev.ragdoll.forge.body.ImpactMaterial;
 import dev.ragdoll.forge.net.Net;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -25,6 +26,7 @@ import java.util.Iterator;
 /** Client-side blood mist, bounded droplets and collision-surface stains. */
 public final class ClientBlood {
     static final int MAX_DROPS=512,MAX_STAINS=2048,LIFETIME=3600;
+    private static final int FRAGMENT_LIFETIME = 240;
     private static final DustParticleOptions MIST = new DustParticleOptions(new Vector3f(.45f, .02f, .02f), 1);
     private static final DustParticleOptions SUBTLE_MIST = new DustParticleOptions(new Vector3f(.45f, .02f, .02f), .60f);
     private static final ResourceLocation WHITE_TEXTURE = new ResourceLocation("minecraft", "textures/misc/white.png");
@@ -34,17 +36,22 @@ public final class ClientBlood {
     private static final class Drop {
         Vec3 p,previous,v;int age,light;final float radius;final long seed;
         final boolean runoff;
-        Drop(Vec3 p,Vec3 v,float radius,long seed,int light,boolean runoff) {
+        final ImpactMaterial material;
+        Drop(Vec3 p,Vec3 v,float radius,long seed,int light,boolean runoff,ImpactMaterial material) {
             this.p=this.previous=p;this.v=v;this.radius=radius;this.seed=seed;this.light=light;
             this.runoff=runoff;
+            this.material=material;
         }
     }
     private static final class Stain {
         final Vec3 p;float radius;final long seed;final float[] edge=new float[10];int age,light;
-        Stain(Vec3 p,float radius,long seed,int light) {
+        final ImpactMaterial material;
+        Stain(Vec3 p,float radius,long seed,int light,ImpactMaterial material) {
             this.p=p;this.radius=radius;this.seed=seed;this.light=light;var random=RandomSource.create(seed);
+            this.material=material;
             for(int i=0;i<edge.length;i++)edge[i]=.65f+random.nextFloat()*.35f;
         }
+        int lifetime() { return material.isBone() ? FRAGMENT_LIFETIME : LIFETIME; }
     }
     private ClientBlood() {}
     public static void clear() {DROPS.clear();STAINS.clear();world=null;}
@@ -73,7 +80,8 @@ public final class ClientBlood {
             Vec3 v=new Vec3(msg.vx()+(random.nextDouble()-.5)*spread,msg.vy()+random.nextDouble()*spread,msg.vz()+(random.nextDouble()-.5)*spread);
             boolean runoff = msg.runoff();
             float radius = (runoff ? .022f : .012f) + random.nextFloat() * (runoff ? .016f : .013f);
-            DROPS.addLast(new Drop(p,v,radius,random.nextLong(),light,runoff));
+            if (msg.material().isBone()) radius *= 1.55f;
+            DROPS.addLast(new Drop(p,v,radius,random.nextLong(),light,runoff,msg.material()));
         }
     }
     private static void spawnMist(ClientLevel level, Vec3 at, Net.Blood msg) {
@@ -81,6 +89,10 @@ public final class ClientBlood {
         int count = (int) Math.round((Math.min(32, msg.count()) - 2) * .6) + 1;
         boolean subtle = BloodOptions.SUBTLE_BLOOD_MIST.get();
         DustParticleOptions particle = subtle ? SUBTLE_MIST : MIST;
+        if (msg.material().isBone()) {
+            int color = boneColor(msg.material(), true);
+            particle = new DustParticleOptions(new Vector3f(red(color), green(color), blue(color)), subtle ? .43f : .72f);
+        }
         if (subtle) count = (count + 1) / 2;
         var random = RandomSource.create(msg.seed());
         for (int i = 0; i < count; i++) {
@@ -115,7 +127,7 @@ public final class ClientBlood {
                 s.light = stainLight(level, s.p);
                 if(level.isRainingAt(pos.above()))s.age+=160;
             }
-            if(s.age>=LIFETIME)it.remove();
+            if(s.age>=s.lifetime())it.remove();
         }
     }
     private static boolean supported(ClientLevel level,Vec3 p) {
@@ -127,7 +139,7 @@ public final class ClientBlood {
             var recent = STAINS.descendingIterator();
             for (int i = 0; i < 128 && recent.hasNext(); i++) {
                 Stain stain = recent.next();
-                if (Math.abs(stain.p.y - point.y) >= .01 || stain.p.distanceToSqr(point) >= .14 * .14) continue;
+                if (stain.material.isBone() || Math.abs(stain.p.y - point.y) >= .01 || stain.p.distanceToSqr(point) >= .14 * .14) continue;
                 float radius = Math.min(.45f, (float) Math.sqrt(stain.radius * stain.radius + d.radius * d.radius * 5));
                 if (dev.ragdoll.forge.body.BloodSurface.fits(level, stain.p, radius, Minecraft.getInstance().player)) stain.radius = radius;
                 stain.age = 0;
@@ -139,12 +151,20 @@ public final class ClientBlood {
         }
         // Separate small lobes fit actual top faces, including slabs, rather than one large floating quad.
         var random=RandomSource.create(d.seed);
+        if (d.material.isBone()) {
+            float size = d.radius * 1.25f;
+            if (dev.ragdoll.forge.body.BloodSurface.fits(level,point,size,Minecraft.getInstance().player)) {
+                if (STAINS.size() >= MAX_STAINS) STAINS.removeFirst();
+                STAINS.addLast(new Stain(point, size, d.seed, stainLight(level, point), d.material));
+            }
+            return;
+        }
         for(int i=0;i<3;i++) {
             float radius=d.radius*(i==0?3.5f:1.7f);
             Vec3 p=point.add(i==0?0:(random.nextDouble()-.5)*.17,0,i==0?0:(random.nextDouble()-.5)*.17);
             if(!dev.ragdoll.forge.body.BloodSurface.fits(level,p,radius,Minecraft.getInstance().player))continue;
             if(STAINS.size()>=MAX_STAINS)STAINS.removeFirst();
-            STAINS.addLast(new Stain(p, radius, random.nextLong(), stainLight(level, p)));
+            STAINS.addLast(new Stain(p, radius, random.nextLong(), stainLight(level, p), d.material));
         }
     }
     private static int stainLight(ClientLevel level, Vec3 surface) {
@@ -183,6 +203,10 @@ public final class ClientBlood {
             float red=.16f+.25f*fresh;
             // Offset from the collision surface avoids fighting the block's own depth.
             Vec3 center=s.p.add(0,.003,0).subtract(camera);
+            if (s.material.isBone()) {
+                renderBoneFragment(b, matrix, s, center);
+                continue;
+            }
             if (pixelStyle) {
                 renderPixelStain(b, matrix, s, center, fresh, alpha);
                 continue;
@@ -197,6 +221,17 @@ public final class ClientBlood {
         if (pixelStyle) renderPixelDrops(b, matrix, event, camera);
         else renderDetailedDrops(b, matrix, event.getPartialTick(), camera);
         BufferUploader.drawWithShader(b.end());
+    }
+
+    private static void renderBoneFragment(BufferBuilder b, Matrix4f matrix, Stain fragment, Vec3 center) {
+        double angle = (fragment.seed & 255) * (Math.PI / 128);
+        Vec3 along = new Vec3(Math.cos(angle), 0, Math.sin(angle)).scale(fragment.radius);
+        Vec3 across = new Vec3(-along.z, 0, along.x).scale(.48);
+        int color = boneColor(fragment.material, false);
+        float alpha = Math.min(1, (FRAGMENT_LIFETIME - fragment.age) / 35f);
+        vertex(b, matrix, center.subtract(along), red(color) * .72f, green(color) * .72f, blue(color) * .72f, alpha, fragment.light);
+        vertex(b, matrix, center.add(along).subtract(across), red(color), green(color), blue(color), alpha, fragment.light);
+        vertex(b, matrix, center.add(along.scale(.4)).add(across), red(color), green(color), blue(color), alpha, fragment.light);
     }
 
     private static void renderPixelStain(BufferBuilder b, Matrix4f matrix, Stain stain, Vec3 center, float fresh, float alpha) {
@@ -216,24 +251,53 @@ public final class ClientBlood {
         Vec3 right = new Vec3(x.x, x.y, x.z), up = new Vec3(y.x, y.y, y.z);
         for (Drop drop : DROPS) {
             Vec3 at = drop.previous.lerp(drop.p, event.getPartialTick()).subtract(camera);
+            int color = boneColor(drop.material, false);
             square(b, matrix, at, right.scale(drop.radius), up.scale(drop.radius),
-                    .43f, .022f, .021f, 1, drop.light);
+                    drop.material.isBone() ? red(color) : .43f,
+                    drop.material.isBone() ? green(color) : .022f,
+                    drop.material.isBone() ? blue(color) : .021f, 1, drop.light);
         }
     }
 
     private static void renderDetailedDrops(BufferBuilder b, Matrix4f matrix, float delta, Vec3 camera) {
         for (Drop d : DROPS) {
             Vec3 p = d.previous.lerp(d.p, delta).subtract(camera);
-            double r = d.radius, h = r * (1 + Math.min(2, d.v.length() * 5));
+            boolean bone = d.material.isBone();
+            int color = boneColor(d.material, false);
+            double r = d.radius, h = r * (bone ? 1.15 : 1 + Math.min(2, d.v.length() * 5));
             Vec3[] ring = {p.add(r, 0, 0), p.add(0, 0, r), p.add(-r, 0, 0), p.add(0, 0, -r)};
             for (int i = 0; i < 4; i++) {
                 for (int sign = -1; sign <= 1; sign += 2) {
-                    vertex(b, matrix, p.add(0, h * sign, 0), .39f, .008f, .016f, 1, d.light);
-                    vertex(b, matrix, ring[i], .24f, .003f, .008f, 1, d.light);
-                    vertex(b, matrix, ring[(i + 1) % 4], .31f, .005f, .01f, 1, d.light);
+                    if (bone) {
+                        boneVertex(b, matrix, p.add(0, h * sign, 0), color, 1, d.light);
+                        boneVertex(b, matrix, ring[i], color, .69f, d.light);
+                        boneVertex(b, matrix, ring[(i + 1) % 4], color, .85f, d.light);
+                    } else {
+                        vertex(b, matrix, p.add(0, h * sign, 0), .39f, .008f, .016f, 1, d.light);
+                        vertex(b, matrix, ring[i], .24f, .003f, .008f, 1, d.light);
+                        vertex(b, matrix, ring[(i + 1) % 4], .31f, .005f, .01f, 1, d.light);
+                    }
                 }
             }
         }
+    }
+
+    // Representative opaque texels from the three vanilla skeleton textures.
+    private static int boneColor(ImpactMaterial material, boolean dust) {
+        return switch (material) {
+            case BONE -> dust ? 0xd3d3d3 : 0xbcbcbc;
+            case STRAY_BONE -> dust ? 0xc5d6d5 : 0x9caeac;
+            case WITHER_BONE -> dust ? 0x3c4141 : 0x343434;
+            case BLOOD -> 0;
+        };
+    }
+
+    private static float red(int rgb) { return (rgb >> 16 & 255) / 255f; }
+    private static float green(int rgb) { return (rgb >> 8 & 255) / 255f; }
+    private static float blue(int rgb) { return (rgb & 255) / 255f; }
+
+    private static void boneVertex(BufferBuilder b, Matrix4f matrix, Vec3 at, int rgb, float shade, int light) {
+        vertex(b, matrix, at, red(rgb) * shade, green(rgb) * shade, blue(rgb) * shade, 1, light);
     }
 
     private static void square(BufferBuilder b, Matrix4f matrix, Vec3 center, Vec3 x, Vec3 y,

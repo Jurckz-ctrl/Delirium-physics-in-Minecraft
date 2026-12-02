@@ -1,0 +1,151 @@
+diff --git a/crates/delirium-sdk/include/delirium_physics.h b/crates/delirium-sdk/include/delirium_physics.h
+index c85676b..57b4d6a 100644
+--- a/crates/delirium-sdk/include/delirium_physics.h
++++ b/crates/delirium-sdk/include/delirium_physics.h
+@@ -397,6 +397,12 @@ NM_API int32_t nm_agent_task_brace(NmAgent* a, const NmWorld* w, const char* set
+ NM_API int32_t nm_agent_task_brace_control(NmAgent* a, const NmWorld* w, const float* car, const float* hit, const float* look);
+ /* The game's hit by a moving box (nm_world_set_boxes, gathered over 8/60 s): call after each step. 1 when one is ready: `damage` the health it takes (RUNOVERBYCAR, from the ped's `health` and the push; the host takes it off), `hit_box` the box's index, and its reaction started (bracing, rolling up, staggering or limp, by the game's rules: `agility` its ped's, under 3 weak; the box's kind, nm_world_set_box_kinds, a car without; `player_driver` 1 when the player drives it, for boxes without a kind). 0: none (or too light to hurt). */
+ NM_API int32_t nm_agent_car_hit(NmAgent* a, const NmWorld* w, float health, int32_t agility, int32_t player_driver, float* damage, int32_t* hit_box);
++NM_API int32_t nm_static_impacts_supported(void);
++/* Consume a LEAD agent's strongest fast impact against the static mesh or wall boxes in the last step.
++ * Returns 1 on contact, 0 if absent/already read, or a negative error. 'part' is the native struck part index;
++ * 'out' holds 9 floats: damage (GTA health units, can be zero), normal impulse and approach speed (host
++ * units), impact point (xyz, host units), and outward surface normal (xyz). The host owns health. */
++NM_API int32_t nm_agent_take_static_impact(NmAgent* a, float health, int32_t* part, float* out);
+ /* Delirium's dragged-from-the-car (the room's cab; the game's is an animation): both hands on box `hit_box`'s side at `at` (null: the nearest side, under his waist), balancing while it stands; once it moves he's dragged, legs kicking and writhing, till it's going 12 m/s or 6 s on, then lets go and falls (smartFall). Set the boxes first. */
+ NM_API int32_t nm_agent_task_car_door(NmAgent* a, const NmWorld* w, int32_t hit_box, const float* at);
+ /* This body dives at `target` (another LEAD body within 4 m, else NM_E_STATE): thrown on toward him (leading his speed), his hands latch onto the target's chest (`low` 0) or thighs (`low` 1), he drives on and pulls him down, and both go to ground. No hold within a second: a miss, he just lands. He lets go 2 s after the hold, never with `keep` 1 (another task ends it). The target reacts by being driven, with no message of his own. Keep `target` alive while it's on. */
+diff --git a/crates/delirium-sdk/src/lib.rs b/crates/delirium-sdk/src/lib.rs
+index 1a37cd5..e90cbaf 100644
+--- a/crates/delirium-sdk/src/lib.rs
++++ b/crates/delirium-sdk/src/lib.rs
+@@ -1136,6 +1136,8 @@ fn agent_step(a: &mut NmAgent, w: &NmWorld, dt: f32, before: Option<&Stepped>) -
+ }
+
+ fn step_agent(a: &mut NmAgent, w: &NmWorld, dt: f32, before: Option<&Stepped>) -> i32 {
++    a.agent.doll.static_impact = None;
++    a.agent.doll.track_static_impact = a.mode == NM_MODE_LEAD;
+     let dt = dt / a.u.time();
+     if a.mode == NM_MODE_FOLLOW {
+         return step_in(a, w, dt, &[]);
+@@ -3426,6 +3428,43 @@ pub unsafe extern "C" fn nm_agent_car_hit(a: *mut NmAgent, w: *const NmWorld, he
+     1
+ }
+
++#[unsafe(no_mangle)]
++pub extern "C" fn nm_static_impacts_supported() -> i32 {
++    1
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn nm_agent_take_static_impact(a: *mut NmAgent, health: f32, part: *mut i32, out: *mut f32) -> i32 {
++    use delirium::bump::{self, Kind, Thing};
++    let a = agent!(a);
++    if part.is_null() || out.is_null() || !health.is_finite() {
++        return fail(NM_E_ARG, "nm_agent_take_static_impact: bad arguments");
++    }
++    let d = &mut a.agent.doll;
++    let Some(hit) = d.static_impact.take() else { return 0 };
++    let imp = bump::Impact {
++        impulse: hit.impulse, dt: 1.0 / 60.0, component: hit.part as i32,
++        other: Some(Thing { id: -1, kind: Kind::Building }),
++    };
++    let ped = bump::Ped {
++        id: -2, health: health.max(1.0), inv_mass: 1.0 / d.mass().max(1.0), woke: false, drop: None,
++        vz: d.vel(0).0.z, tough: false, player_cut: false, player: false, mission: false,
++        quick_relax: false, agility: 0, gun: false, place: d.com().0,
++        vel: Vec3::ZERO, standing_on: None,
++    };
++    let mut rand = RAND.lock().unwrap_or_else(|e| e.into_inner());
++    let damage = bump::damage(&ped, &imp, &mut rand).map_or(0.0, |(amount, _)| amount);
++    unsafe {
++        *part = hit.part as i32;
++        *out = damage;
++        *out.add(1) = hit.impulse * a.u.impulse();
++        *out.add(2) = hit.approach * a.u.time();
++        put3(out.add(3), hit.point * a.u.len());
++        put3(out.add(6), hit.normal);
++    }
++    1
++}
++
+ const DOOR_HOLD: f32 = 6.0;
+ const DOOR_LET_GO: f32 = 12.0;
+ const DOOR_MOVING: f32 = 0.5;
+diff --git a/crates/delirium/src/ragdoll.rs b/crates/delirium/src/ragdoll.rs
+index c700cf8..285a573 100644
+--- a/crates/delirium/src/ragdoll.rs
++++ b/crates/delirium/src/ragdoll.rs
+@@ -2239,6 +2239,15 @@ fn GHOST() -> f32 { delirium_data::kv!(60) }
+
+ pub static CARRY_PUSHES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
++#[derive(Clone, Copy)]
++pub struct StaticImpact {
++    pub part: usize,
++    pub point: Vec3,
++    pub normal: Vec3,
++    pub impulse: f32,
++    pub approach: f32,
++}
++
+ pub struct Ragdoll {
+     pub nm: usize,
+     pub links: Vec<Quat>,
+@@ -2266,6 +2275,8 @@ pub struct Ragdoll {
+     push_shift: Vec3,
+     pub hit: Vec<Option<(Vec3, Vec3, i32)>>,
+     pub contact: crate::bump::ContactRecord<i32>,
++    pub track_static_impact: bool,
++    pub static_impact: Option<StaticImpact>,
+     pub ob_hits: Vec<(i32, Vec3, Vec3)>,
+     pub ob_hit_left: Vec<f32>,
+     ped_world: std::collections::HashMap<(i32, usize), ChildWorld>,
+@@ -2400,7 +2411,8 @@ impl Ragdoll {
+         }
+         Ragdoll { halves: build.parts.iter().map(bound_half).collect(), nm: build.nm, links: build.links.clone(), pins: vec![None; n], cons: vec![(None, None); n], tethers: vec![None; n], grips: vec![], gone: 0, joins: vec![], carried: None, carried_hits: vec![], carried_push: vec![], ob_push: vec![], carried_touch: vec![], locks: vec![], snapped: vec![], grip_rows: vec![], join_rows: vec![], touch: vec![0; n], contact_off: 0, rules: Rules::Gta4, limit_row: vec![], limit_broken: 0, fric: vec![], anchor_v: vec![], lim_floor: vec![], lim_warm: vec![], early: None, pass_after: false, skip_collide: false, push_shift: Vec3::ZERO, hit: vec![None; n], contact: crate::bump::ContactRecord::new(), ob_hits: vec![], ob_hit_left: vec![], wall: vec![], ped_world: Default::default(), held: vec![vec![]; n], stage_vel: vec![], stage_lt: vec![], root_moment: vec![], roll_push: None, stage_lim: vec![], stiff: vec![], bodies, order, mode: 1, still: [SLEEP_STOP() - 2, SLEEP_SLEEP() - 2],
+                   sleep_tol: [SLEEP_V2(), SLEEP_W2(), SLEEP_MEAN2()], asleep: false, age: 0.0, fresh: false, wake_step: false, pending: vec![], kicks: None, pairs: vec![], pushed: vec![], seen: vec![], coll: vec![], last_a: vec![], seen_w: vec![], seen_r: vec![], held_pairs: vec![], held_keys: vec![], held_car: vec![], ghost_on: vec![], no_collision: None, no_collision_met: false, prep_twist: vec![], hinge_b: vec![], rigid: None, rage_vo: None, inertia: None, inst: None, out: vec![(Vec3::ZERO, Vec3::ZERO); n], joint_torque: vec![Vec3::ZERO; n], armature: vec![0.0; n], o, bound_c: crate::nmrs::cg(build.nm),
+-                  rejuv: 0, mwc: (1, 0), held_inst: None, ped_inst: None, pool: 0 }
++                  rejuv: 0, mwc: (1, 0), held_inst: None, ped_inst: None, pool: 0,
++                  track_static_impact: false, static_impact: None }
+     }
+
+     pub fn set_body(&mut self, k: usize, x: Vec3, q: Quat, v: Vec3, w: Vec3) {
+@@ -4417,6 +4429,7 @@ impl Ragdoll {
+
+     fn middle(&mut self, st: &mut Stage) -> bool {
+         let mass = self.mass();
++        let mut strongest = None::<StaticImpact>;
+         for b in &st.blocks {
+             if let Some((id, at, n)) = b.joined {
+                 let ts = frame(n);
+@@ -4437,6 +4450,17 @@ impl Ragdoll {
+             let l = b.lambda.as_vec3();
+             let impulse = ts[0] * l.x + ts[1] * l.y + ts[2] * l.z;
+             let a = (b.lambda * b.scale).as_vec3();
++            if self.track_static_impact && id < 0 && a.x > 0.0 {
++                let (v, w) = st.free_vel[k];
++                let approach = -(v + w.cross(at - self.o - self.bodies[k].x)).dot(n);
++                // Resting support and slow grazing contacts are not impacts.
++                let minimum = if n.z > 0.55 { 6.5 } else { 4.5 };
++                if approach.is_finite() && approach >= minimum && a.x.is_finite()
++                    && strongest.is_none_or(|hit| a.x > hit.impulse)
++                {
++                    strongest = Some(StaticImpact { part: k, point: at, normal: n, impulse: a.x, approach });
++                }
++            }
+             if id > WORLD_ID {
+                 self.ob_hits.push((id, -(ts[0] * a.x + ts[1] * a.y + ts[2] * a.z), at));
+             }
+@@ -4444,6 +4468,11 @@ impl Ragdoll {
+                                            component: k as i32, extra: [0; 2] };
+             self.contact.add(crate::bump::Gate { ragdoll: true, flagged: false, damages: false }, &c, mass, 0);
+         }
++        if let Some(hit) = strongest {
++            if self.static_impact.is_none_or(|previous| hit.impulse > previous.impulse) {
++                self.static_impact = Some(hit);
++            }
++        }
+         for b in &st.blocks {
+             match b.held {
+                 Some(r) => self.rec_mut(r).imp = b.lambda.as_vec3(),

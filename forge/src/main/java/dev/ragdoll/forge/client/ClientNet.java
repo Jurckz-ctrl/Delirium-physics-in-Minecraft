@@ -16,12 +16,14 @@ public final class ClientNet {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
         Entity e = mc.level.getEntity(id);
-        if (e instanceof RagdollEntity r) r.receiveState(state);   // corpse
+        if (e instanceof RagdollEntity r) r.receiveState(state, severed);   // corpse
         else ClientBodies.receive(id, state, combatAllowed, shotAge);  // living body, possibly before spawn
     }
 
     public static void drop(int id) {
         ClientBodies.remove(id);
+        var level = Minecraft.getInstance().level;
+        if (level != null && level.getEntity(id) instanceof RagdollEntity ragdoll) ragdoll.clearClientState();
     }
 
     public static void gait(int id, AnimationFrames.Gait gait) {

@@ -6,6 +6,7 @@ import dev.ragdoll.forge.body.BodyIO;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.body.Dismemberment;
 import dev.ragdoll.forge.body.HostTypes;
+import dev.ragdoll.forge.body.GravityGun;
 import dev.ragdoll.forge.body.Wounds;
 import dev.ragdoll.forge.body.CorpseLead;
 import dev.ragdoll.forge.compat.Tacz;
@@ -110,6 +111,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     private final double[] curState = new double[STATE_FLOATS];
     private final double[] prevState = new double[STATE_FLOATS];
     private boolean hasState;
+    private int clientSevered;
 
     public RagdollEntity(EntityType<? extends RagdollEntity> type, Level level) {
         super(type, level);
@@ -137,7 +139,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         lastState = b.renderState();
         double[] h = b.hipsMc();
         setPos(h[0], h[1], h[2]);
-        setBoundingBox(BodyIO.bounds(lastState, size()));
+        setBoundingBox(BodyIO.bounds(lastState, size(), body.severedMask()));
     }
 
     public NmBody physicsBody() { return body; }
@@ -230,10 +232,10 @@ public class RagdollEntity extends Entity implements PoseSource {
       tag.put("BodyState",values);
    }
    public boolean shouldBeSaved() {
-      return dead && !isRemoved() && (body!=null || pendingBodyState!=null);
+      return !isRemoved() && (body != null || pendingBodyState != null);
    }
     @Override public Packet<ClientGamePacketListener> getAddEntityPacket() { return NetworkHooks.getEntitySpawningPacket(this); }
-    @Override public boolean isPickable() { return !this.isRemoved(); }
+    @Override public boolean isPickable() { return !isRemoved() && (level().isClientSide ? hasState : body != null); }
     @Override public boolean canBeHitByProjectile() { return false; }
     @Override public boolean isPushable() { return false; }
     @Override public boolean canBeCollidedWith() { return false; }
@@ -254,9 +256,12 @@ public class RagdollEntity extends Entity implements PoseSource {
         super.onRemovedFromWorld();
     }
 
+    private int lastTerrainImpact = -6;
+
     private void clearRemovedBody() {
         leadKnots.clear();
         if (body != null && !level().isClientSide) {
+            GravityGun.releaseTarget(this);
             if (getRemovalReason() == null || !getRemovalReason().shouldDestroy()) {
                 pendingBodyState = body.saveBodyState();
                 getPersistentData().putInt(Dismemberment.KEY, body.severedMask());
@@ -274,6 +279,14 @@ public class RagdollEntity extends Entity implements PoseSource {
             clientTick();
             return;
         }
+        if (body == null && pendingBodyState == null) {
+            discard();
+            return;
+        }
+        if (level() instanceof ServerLevel level && !BodyManager.inSimulationRange(level, this)) {
+            if (body != null) suspendSimulation();
+            return;
+        }
         if (body == null && pendingBodyState != null) {
             // Retry on the next entity load after an unavailable SDK or a failed restore.
             if (!restoreAttempted) {
@@ -282,11 +295,22 @@ public class RagdollEntity extends Entity implements PoseSource {
             }
             if (body == null) return;
         }
-        if(dead && leadData().isEmpty())corpseAge++;
+        if(dead && leadData().isEmpty() && !GravityGun.isHeld(this))corpseAge++;
         if (dead && corpseAge > CORPSE_LIFETIME) {
             // Unclaimed equipment must not disappear with the cosmetic corpse timer.
             if (dropRemainingEquipment()) discard();
-        } else if (body == null) discard();
+        }
+    }
+
+    private void suspendSimulation() {
+        pendingBodyState = body.saveBodyState();
+        getPersistentData().putInt(Dismemberment.KEY, body.severedMask());
+        GravityGun.releaseTarget(this);
+        body.destroy();
+        body = null;
+        lastState = null;
+        restoreAttempted = false;
+        BodyIO.sendDrop(this);
     }
 
     /** Stepped alongside the live hosts, after resolving all their pairs. */
@@ -301,18 +325,22 @@ public class RagdollEntity extends Entity implements PoseSource {
             var movers = BodyManager.corpseMovers(level, this);
             boolean movingBoxNearby = movers.stream().anyMatch(box -> box[6] * box[6] + box[7] * box[7] + box[8] * box[8] > 0.01);
             CorpseLead.tick(this);
+            boolean held = GravityGun.update(this, body);
             if (body.sleepCorpse(movingBoxNearby)) return;
             body.setMovers(movers);
             body.tick();
             if (!body.finite()) { discard(); return; }
-            if (!dead) {
+            if (!held && tickCount - lastTerrainImpact >= 6 && BodyManager.corpseTerrainImpact(this, body)) {
+                lastTerrainImpact = tickCount;
+            }
+            if (!dead && !held) {
                 if (!body.floating() && body.shouldGetUp(1.0f)) body.startGetUp();
                 if (body.getUpDone()) body.finishGetUpAndBalance();
             }
             lastState = body.renderState();
             double[] h = body.hipsMc();
             setPos(h[0], h[1], h[2]);
-            setBoundingBox(BodyIO.bounds(lastState, size()));
+            setBoundingBox(BodyIO.bounds(lastState, size(), body.severedMask()));
             BodyIO.sendState(this, lastState);
         } catch (RuntimeException e) {
             RagdollForge.LOG.error("Ragdoll {} failed, removing it", getId(), e);
@@ -349,21 +377,26 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     // ------------------------------------------------------------------ client side
 
-    public void receiveState(double[] state) {
+    public void receiveState(double[] state, int severed) {
+        clientSevered = severed;
         System.arraycopy(state, 0, netState, 0, STATE_FLOATS);
         if (!hasState) {
             System.arraycopy(state, 0, curState, 0, STATE_FLOATS);
             System.arraycopy(state, 0, prevState, 0, STATE_FLOATS);
             hasState = true;
-            setBoundingBox(BodyIO.bounds(curState, size()));
+            setBoundingBox(BodyIO.bounds(curState, size(), clientSevered));
         }
+    }
+
+    public void clearClientState() {
+        hasState = false;
     }
 
     private void clientTick() {
         if (!hasState) return;
         System.arraycopy(curState, 0, prevState, 0, STATE_FLOATS);
         System.arraycopy(netState, 0, curState, 0, STATE_FLOATS);
-        setBoundingBox(BodyIO.bounds(curState, size()));
+        setBoundingBox(BodyIO.bounds(curState, size(), clientSevered));
     }
 
     public boolean hasState() {

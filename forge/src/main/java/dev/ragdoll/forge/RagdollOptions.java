@@ -5,7 +5,10 @@ import net.minecraftforge.common.ForgeConfigSpec;
 public final class RagdollOptions {
     public enum SkeletonHitbox { HUMANOID, SLIM }
 
+    public static final int DEFAULT_SIMULATION_DISTANCE = 64;
+    public static final int MAX_SIMULATION_DISTANCE = 256;
     public static final ForgeConfigSpec SPEC;
+    private static final ForgeConfigSpec.IntValue SIMULATION_DISTANCE;
     private static final ForgeConfigSpec.EnumValue<SkeletonHitbox> SKELETON_HITBOX;
 
     static {
@@ -15,10 +18,25 @@ public final class RagdollOptions {
                 .comment("Skeleton projectile hitboxes: HUMANOID uses the standard limb width, SLIM uses the skin width.")
                 .defineEnum("skeletonHitbox", SkeletonHitbox.HUMANOID);
         builder.pop();
+        builder.push("physics");
+        SIMULATION_DISTANCE = builder
+                .comment("Simulate ragdolls only within this distance of a player, in blocks. Use 0 for unlimited distance.")
+                .defineInRange("simulationDistance", DEFAULT_SIMULATION_DISTANCE, 0, MAX_SIMULATION_DISTANCE);
+        builder.pop();
         SPEC = builder.build();
     }
 
     private RagdollOptions() {}
+
+    public static int simulationDistance() {
+        return SPEC.isLoaded() ? SIMULATION_DISTANCE.get() : DEFAULT_SIMULATION_DISTANCE;
+    }
+
+    public static void saveSimulationDistance(int distance) {
+        if (!SPEC.isLoaded() || distance == SIMULATION_DISTANCE.get()) return;
+        SIMULATION_DISTANCE.set(distance);
+        SPEC.save();
+    }
 
     public static SkeletonHitbox skeletonHitbox() {
         return SPEC.isLoaded() ? SKELETON_HITBOX.get() : SkeletonHitbox.HUMANOID;

@@ -1,12 +1,29 @@
 package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.body.AnimationFrames;
+import dev.ragdoll.forge.body.ImpactMaterial;
 import io.netty.buffer.Unpooled;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SeveredStatePacketTest {
+   @Test void impactBurstPreservesItsBonePalette() {
+      for (ImpactMaterial material : ImpactMaterial.values()) {
+         var message = new Net.Blood(new ResourceLocation("overworld"), 2, 4, -6,
+                 .15f, .24f, -.02f, 12, 735, false, material);
+         var buffer = new FriendlyByteBuf(Unpooled.buffer());
+         try {
+            message.write(buffer);
+            assertEquals(message, Net.Blood.read(buffer));
+            assertEquals(0, buffer.readableBytes());
+         } finally {
+            buffer.release();
+         }
+      }
+   }
+
    @Test void animationGaitPreservesBothFramesAndYaw() {
       var gait = new AnimationFrames.Gait(12.5f, 13.25f, .75f, 179, -178);
       var message = new Net.AnimationGait(123, gait);
