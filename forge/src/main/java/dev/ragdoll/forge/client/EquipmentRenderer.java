@@ -62,6 +62,7 @@ public final class EquipmentRenderer {
             }
         }
         ItemStack main = living != null ? living.getMainHandItem() : corpse.equipment(EquipmentSlot.MAINHAND);
+        if (living != null && main.isEmpty()) main = ResidentProps.display(living);
         ItemStack off = living != null ? living.getOffhandItem() : corpse.equipment(EquipmentSlot.OFFHAND);
         HumanoidArm hand = living != null ? living.getMainArm() : corpse.mainArm();
         drawHeld(pose, entity, living, main, hand == HumanoidArm.LEFT, tickDelta, x, y, z, poseStack, buffers, light);

@@ -473,6 +473,10 @@ public final class NmBody {
     }
 
     public void tick(boolean allowIdleArms) {
+        tick(allowIdleArms, false);
+    }
+
+    public void tick(boolean allowIdleArms, boolean allowRunning) {
         ticks++;
         if (aimingNow()) {
             if (idleArmTicks > 0) releaseIdleArms();
@@ -483,6 +487,12 @@ public final class NmBody {
             double[] aim = dirToNm(M.sub(aimMc, chestMc()));
             double[][] pose = reaching ? McRig.reachingArms(bones, aim) : McRig.aimingArms(bones, aim);
             nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "set the aiming arm pose");
+            aimHeld = true;
+        } else if (allowRunning && walkStick && !bodyContact && !fallen() && walkingPace > 1.5) {
+            nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support running arms");
+            nm.check(L.nm_agent_follow(agent, "ua", 1), "guide running arms");
+            double blend = M.smoothstep(1.5, 2.4, walkingPace);
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(McRig.locomotionArms(bones, blend))), "follow running stride");
             aimHeld = true;
         } else if (allowIdleArms && phase == Phase.ACTIVE && !bodyContact && stairGait == null
                 && landingFrom == null && leftGrip == null && settledStanding() && !taskRunning() && movingSlowly(0.30)) {
@@ -575,6 +585,7 @@ public final class NmBody {
     static final double TURN_START = 35, TURN_DONE = 12, TURN_STICK = 0.25;
     private boolean walkStick, turnStick, navigationTurning;
     private boolean coordinatedTurnActive;
+    private double walkingPace;
     private double turnExitSpeed = Double.POSITIVE_INFINITY;
     private double turnDirection;
     private double closestTurnAngle;
@@ -1188,7 +1199,7 @@ public final class NmBody {
         }
         double ux = dx / length, uz = dz / length;
         // Stepping depends on the pelvis facing. The torso can twist well ahead of planted feet.
-        double[] turnBone = bones[physicalTurn ? McRig.HIPS : McRig.SPINE1];
+        double[] turnBone = bones[McRig.HIPS];
         double[] forward = M.rot(new double[]{turnBone[3], turnBone[4], turnBone[5], turnBone[6]}, new double[]{0, -1, 0});
         double forwardX = forward[0], forwardZ = -forward[1];
         double angle = Math.atan2(forwardZ * ux - forwardX * uz, forwardX * ux + forwardZ * uz);
@@ -1196,6 +1207,12 @@ public final class NmBody {
         boolean shouldTurn = Math.abs(angle) > Math.toRadians(navigationTurning ? 24 : 45);
         if (!shouldTurn || phase != Phase.ACTIVE || leftGrip != null || stairGait != null || landingFrom != null) {
             navigationTurning = false;
+            // Track small path bends while striding. Otherwise the native stick and
+            // navigation can alternate between full stops and freshly restarted pivots.
+            if (!physicalTurn && phase == Phase.ACTIVE && leftGrip == null && stairGait == null
+                    && landingFrom == null && Math.abs(angle) > .05) {
+                rotatePoseAboutHips(M.clamp(angle, -.12, .12), null);
+            }
             // Rebuild forward speed after the pivot before returning to the regular gait.
             double pace = Math.min(speed, turnExitSpeed);
             turnExitSpeed = pace < speed ? turnExitSpeed + 0.10 : Double.POSITIVE_INFINITY;
@@ -1204,6 +1221,7 @@ public final class NmBody {
         }
 
         if (!navigationTurning) {
+            walkingPace = 0;
             turnExitSpeed = 0;
             turnDirection = Math.copySign(1, angle);
             closestTurnAngle = Math.abs(angle);
@@ -1271,6 +1289,10 @@ public final class NmBody {
         nm.check(L.nm_agent_apply_impulse(agent, pelvis, right, new float[]{0, -impulse, 0}), "turn pelvis right offset");
     }
 
+    public double runningPace() {
+        return walkStick && !navigationTurning ? walkingPace * M.smoothstep(1.5, 2.4, walkingPace) : 0;
+    }
+
     public boolean navigationTurning() { return navigationTurning; }
 
     public boolean steppingThroughNavigationTurn() {
@@ -1289,7 +1311,9 @@ public final class NmBody {
         double[] forward = M.rot(new double[]{hip[3], hip[4], hip[5], hip[6]}, new double[]{0, -1, 0});
         double alignment = (forward[0] * dx - forward[1] * dz) / length;
         double effort = 0.42 + 0.58 * M.clamp((alignment + 0.15) / 1.10, 0, 1);
-        speed *= effort;
+        // Allow the support foot to load before asking the pelvis to accelerate.
+        walkingPace += M.clamp(speed * effort - walkingPace, -.28, .12);
+        speed = walkingPace;
         walkStick = true;
         turnStick = false;
         nm.check(L.nm_agent_set_stick(agent, 1, 0, (float) effort, heading), "walking input");
@@ -1325,6 +1349,7 @@ public final class NmBody {
     }
 
     public void stopWalking() {
+        walkingPace = 0;
         if (navigationTurning) nm.check(L.nm_msg_send_text(agent, world, TURN_TO_TARGET), "restore reactive balance turning");
         navigationTurning = false;
         turnExitSpeed = Double.POSITIVE_INFINITY;

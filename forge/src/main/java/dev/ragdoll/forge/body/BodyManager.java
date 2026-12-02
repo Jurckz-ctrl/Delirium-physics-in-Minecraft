@@ -218,7 +218,7 @@ public final class BodyManager {
 
     public static boolean isAnimatedHost(Entity target) {
         return animatedLocomotion() && target instanceof Mob mob && mob.isAlive() && isHost(mob)
-                && !HostTypes.usesVanillaSwimming(mob);
+                && !HostTypes.usesNativePose(mob);
     }
 
     /** The vanilla box is adequate for finding nearby bodies, with room for extended limbs. */
@@ -333,6 +333,13 @@ public final class BodyManager {
         return h != null && !h.locomotion;
     }
 
+    /** Whether navigation is currently driving a live physical walking body. */
+    public static boolean usesPhysicalWalking(Mob mob) {
+        if (mob.level().isClientSide) return false;
+        Host h = ACTIVE.get(mob);
+        return h != null && h.locomotion;
+    }
+
     public static boolean walkingOnStairs(Mob mob) {
         Host h = ACTIVE.get(mob);
         return h != null && h.body.usingStepSupport();
@@ -387,7 +394,7 @@ public final class BodyManager {
         Host h = ACTIVE.get(mob);
         if (h != null) return h;
         HostTypes.Profile profile=HostTypes.profile(mob);
-        if (profile == null || locomotion && (!profile.autoWalkingTakeover() || HostTypes.usesVanillaSwimming(mob))) return null;
+        if (profile == null || locomotion && (!profile.autoWalkingTakeover() || HostTypes.usesNativePose(mob))) return null;
         NmSystem nm = nm();
         if (nm == null) return null;
         double[] feet = {mob.getX(), mob.getY(), mob.getZ()};
@@ -398,7 +405,7 @@ public final class BodyManager {
                 locomotion ? 0 : mob.walkAnimation.speed(), armPitch, new double[]{v.x * 20, vy * 20, v.z * 20},
                 BodyIO.collectTerrain(level, feet), HostTypes.size(mob));
         body.health = nmHealth(mob);
-        if (animatedLocomotion() && !HostTypes.usesVanillaSwimming(mob)
+        if (animatedLocomotion() && !HostTypes.usesNativePose(mob)
                 && mob.getPersistentData().getInt(Dismemberment.KEY) == 0) {
             try {
                 Vec3 displacement = mob.position().subtract(mob.xo, mob.yo, mob.zo);
@@ -619,7 +626,7 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
-        if (h.locomotion && b.severedMask() == 0 && HostTypes.usesVanillaSwimming(mob)) return false;
+        if (h.locomotion && b.severedMask() == 0 && HostTypes.usesNativePose(mob)) return false;
         Bleeding.tick(mob,b);
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
@@ -697,7 +704,7 @@ public final class BodyManager {
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
         if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
-        b.tick(idle);
+        b.tick(idle, free && h.walking && step == StepWalk.NONE && vehicle == null);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
 
         if (vehicle != null && b.phase == NmBody.Phase.ACTIVE) {
@@ -760,7 +767,7 @@ public final class BodyManager {
         if (floating) {
             b.resetGetUpWait();
             // A swimmer resumes vanilla navigation once the physical hit reaction has settled.
-            if (HostTypes.usesVanillaSwimming(mob) && b.severedMask() == 0 && !h.burning
+            if (HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
                     && b.ticks - h.reactionTick >= 12 && b.movingSlowly(1.25)) return false;
         } else {
             updateRecovery(level, h, hips);
@@ -964,7 +971,10 @@ public final class BodyManager {
                 if (!h.walking) b.resumeWalking();
                 h.walking = true;
                 h.guided = false;
-                b.walkForward(direction.x, direction.z, Mth.clamp(movement.horizontalDistance() * 20, 0.75 * h.stepPace, 2.4),
+                // Navigation supplies intent even while the recovering or turning pelvis hardly advances.
+                // Using last tick's displacement alone feeds a stalled step back into its own speed target.
+                double requested = Math.max(movement.horizontalDistance() * 20, h.mob.getSpeed() * 20);
+                b.walkForward(direction.x, direction.z, Mth.clamp(requested, 0.75 * h.stepPace, 2.4),
                         AnimationOptions.physicalTurning());
                 return direction;
             }
@@ -1008,6 +1018,19 @@ public final class BodyManager {
         }
         if (h.walking) {
             double progress = next.subtract(h.lastFeet).dot(walkingDirection);
+            // Sweep the host box along the extra stride before advancing a grounded rig.
+            // The previous host position already follows the pelvis and can understate intended travel.
+            double stride = h.body.runningPace() / 20;
+            if (!balanceStep && !h.body.fallen() && stride > 0 && progress < stride && h.mob.onGround()) {
+                Vec3 offset = walkingDirection.scale(Math.min(stride - progress, stride));
+                Vec3 advanced = next.add(offset);
+                if (HostEnvironment.safeWalk(level, h.mob, advanced)
+                        && level.noCollision(h.mob, h.mob.getBoundingBox().move(next.subtract(feet)).expandTowards(offset).deflate(.001))) {
+                    h.body.followNavigation(HostEnvironment.xyz(hips.add(offset)), h.body.motionMc());
+                    next = advanced;
+                    progress += offset.dot(walkingDirection);
+                }
+            }
             Vec3 root = next;
             if (balanceStep) {
                 // Put the host hitbox on the terrain under the physical root as the feet cross the edge.

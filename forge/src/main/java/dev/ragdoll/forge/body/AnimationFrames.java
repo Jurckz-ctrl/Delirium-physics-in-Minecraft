@@ -9,14 +9,36 @@ import net.minecraft.world.entity.LivingEntity;
 public final class AnimationFrames {
     private AnimationFrames() {}
 
-    public record Gait(float previousPhase, float phase, float amount, float previousYaw, float yaw) {}
+    public record Gait(float previousPhase, float phase, float amount, float previousYaw, float yaw, float previousAmount) {
+        public Gait(float previousPhase, float phase, float amount, float previousYaw, float yaw) {
+            this(previousPhase, phase, amount, previousYaw, yaw, amount);
+        }
+    }
+
+    private record Stride(int tick, float start, float end) {}
+    private static final java.util.Map<LivingEntity, Stride> STRIDES = new java.util.WeakHashMap<>();
+
+    private static synchronized Stride stride(LivingEntity entity, float target, boolean reset) {
+        Stride last = STRIDES.get(entity);
+        int tick = entity.tickCount;
+        float start = target;
+        if (!reset && last != null) {
+            if (last.tick == tick) start = last.start;
+            else if (tick - last.tick == 1) start = last.end;
+        }
+        float end = start + Mth.clamp(target - start, -.25f, .34f);
+        Stride next = new Stride(tick, start, end);
+        STRIDES.put(entity, next);
+        return next;
+    }
 
     public static Gait gait(LivingEntity entity) {
         double scale = HostTypes.size(entity).body;
         double distance = Math.hypot(entity.getX() - entity.xo, entity.getZ() - entity.zo);
         float amount = distance > 1 || !entity.onGround() ? 0 : (float) Math.min(1, distance / (.22 * scale));
-        return new Gait(phase(entity.walkDistO, scale), phase(entity.walkDist, scale), amount,
-                entity.yBodyRotO, entity.yBodyRot);
+        Stride stride = stride(entity, amount, distance > 1 || !entity.onGround());
+        return new Gait(phase(entity.walkDistO, scale), phase(entity.walkDist, scale), stride.end,
+                entity.yBodyRotO, entity.yBodyRot, stride.start);
     }
 
     // Vanilla walkDist already includes a 0.6 distance factor. A cycle is TWO
@@ -38,7 +60,7 @@ public final class AnimationFrames {
         double yaw = Mth.rotLerp(delta, gait.previousYaw(), gait.yaw());
         double phase = Mth.lerp(delta, gait.previousPhase(), gait.phase());
         double[] hips={(x-origin[0])/size.body,-(z-origin[2])/size.body,(y-origin[1])/size.body+.75};
-        double[][] frame=McRig.walkingPose(hips,yaw,phase,gait.amount());
+        double[][] frame=McRig.walkingPose(hips,yaw,phase,Mth.lerp(delta, gait.previousAmount(), gait.amount()));
         double headYaw=entity.yHeadRotO+net.minecraft.util.Mth.wrapDegrees(entity.yHeadRot-entity.yHeadRotO)*delta;
         double pitch=entity.xRotO+(entity.getXRot()-entity.xRotO)*delta;
         double[] turn=dev.ragdoll.pose.M.qAxisAngle(new double[]{0,0,1},Math.toRadians(-net.minecraft.util.Mth.wrapDegrees((float)(headYaw-yaw))));

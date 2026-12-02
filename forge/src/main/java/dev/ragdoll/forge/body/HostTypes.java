@@ -58,6 +58,10 @@ public final class HostTypes {
       return type == EntityType.PILLAGER || type == EntityType.VINDICATOR || type == EntityType.EVOKER;
    }
 
+   public static boolean usesNativePose(LivingEntity entity) {
+      return entity.isSleeping() || usesVanillaSwimming(entity);
+   }
+
    public static boolean usesVanillaSwimming(Entity entity) {
       return entity.getType() == EntityType.DROWNED && entity.isSwimming();
    }
