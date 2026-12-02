@@ -75,7 +75,6 @@ public final class BodyBlood {
         boolean leggings = armorBlood && wearsArmor(entity, EquipmentSlot.LEGS);
         boolean boots = armorBlood && wearsArmor(entity, EquipmentSlot.FEET);
         int severed = ClientBodies.severed(entity.getId());
-        boolean fades = entity instanceof LivingEntity && entity.isAlive();
         long now = entity.level().getGameTime();
         Vec3 origin = new Vec3(Mth.lerp(delta, entity.xOld, entity.getX()), Mth.lerp(delta, entity.yOld, entity.getY()),
                 Mth.lerp(delta, entity.zOld, entity.getZ()));
@@ -87,8 +86,7 @@ public final class BodyBlood {
             String kind = mark.getString("Kind");
             boolean wound = kind.equals("gun") || kind.equals("arrow") || kind.equals("slash");
             long age = Math.max(0, now - mark.getLong("Born"));
-            float woundOpacity = wound && showWounds && !mark.getBoolean("Dried")
-                    ? (fades ? Mth.clamp((BloodMarks.WOUND_LIFETIME - age) / 400f, 0, 1) : 1) : 0;
+            float woundOpacity = wound && showWounds ? (mark.getBoolean("Dried") ? .65f : 1) : 0;
             Surface surface = Surface.at(sampled, origin, matrices.last(), light, mark, part, skeleton, piglin, illager);
             if (surface == null) continue;
             Waist waist = part == Skeleton.BODY && surface.axis != 1 && !skeleton && !illager && !mark.getBoolean("Armor")

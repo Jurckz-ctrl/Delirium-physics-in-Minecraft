@@ -18,6 +18,33 @@ class BleedingTest {
             assertTrue(Bleeding.interval(left,600)>=Bleeding.interval(left+1,600));
         }
     }
+    @Test void manyWoundsCoexistWithoutReplacingTheFirstTwelve() {
+        var wounds=new net.minecraft.nbt.ListTag();
+        for(int i=0;i<64;i++) {
+            var wound=new net.minecraft.nbt.CompoundTag();wound.putInt("Ticks",200+i);
+            Bleeding.appendSource(wounds,wound);
+        }
+        assertEquals(64,wounds.size());
+        assertEquals(200,wounds.getCompound(0).getInt("Ticks"));
+        for(int i=64;i<150;i++) {
+            var wound=new net.minecraft.nbt.CompoundTag();wound.putInt("Ticks",200+i);
+            Bleeding.appendSource(wounds,wound);
+        }
+        assertEquals(Bleeding.MAX_SOURCES,wounds.size());
+        assertEquals(254,wounds.getCompound(0).getInt("Ticks"));
+        var weak=new net.minecraft.nbt.CompoundTag();weak.putInt("Ticks",1);
+        Bleeding.appendSource(wounds,weak);
+        assertEquals(254,wounds.getCompound(0).getInt("Ticks"));
+    }
+    @Test void circulationFallsWithBloodLossAndStopsAfterDeath() {
+        assertEquals(1,Bleeding.circulation(1,-1));
+        assertEquals(0,Bleeding.circulation(0,-1));
+        assertTrue(Bleeding.circulation(.25,-1)<Bleeding.circulation(1,-1));
+        assertTrue(Bleeding.circulation(1,0)<Bleeding.circulation(1,-1));
+        assertTrue(Bleeding.circulation(1,300)<Bleeding.circulation(1,0));
+        assertEquals(0,Bleeding.circulation(1,600));
+        assertEquals(0,Bleeding.circulation(1,1200));
+    }
     @Test void woundFollowsDetachedPartTranslationAndRotation() {
         double[] pose=new double[70];
         for(int part=0;part<10;part++)pose[part*7+6]=1;

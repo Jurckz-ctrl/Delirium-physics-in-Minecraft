@@ -14,7 +14,27 @@ import dev.ragdoll.forge.net.Net;
 /** Bounded, persistent wounds anchored to the physical part rather than the vanilla hitbox. */
 public final class Bleeding {
     public static final String KEY="RagdollBleeding";
+    private static final String RESERVE="RagdollBloodReserve", DEATH="RagdollBleedingDeath";
+    static final int MAX_SOURCES=96;
     private Bleeding() {}
+
+    /** Cosmetic circulation only; this never changes health or damage. */
+    static float circulation(double reserve, long deadTicks) {
+        return (float)Math.sqrt(Math.max(0,Math.min(1,reserve)))
+                * (deadTicks<0?1f:.65f*Math.max(0,1-deadTicks/600f));
+    }
+
+    static void appendSource(ListTag wounds, CompoundTag wound) {
+        if(wounds.size()>=MAX_SOURCES) {
+            // Preserve stronger, fresher wounds rather than evicting by insertion order.
+            int weakest=0;
+            for(int i=1;i<wounds.size();i++)
+                if(wounds.getCompound(i).getInt("Ticks")<wounds.getCompound(weakest).getInt("Ticks"))weakest=i;
+            if(wounds.getCompound(weakest).getInt("Ticks")>=wound.getInt("Ticks"))return;
+            wounds.remove(weakest);
+        }
+        wounds.add(wound);
+    }
 
     /** Add a persistent wound at the already confirmed impact. Initial spray belongs to the hit caller. */
     public static void impact(Entity owner,NmBody body,Wounds.Entry entry,float damage,String kind) {
@@ -48,11 +68,11 @@ public final class Bleeding {
         if (!Double.isFinite(local[0] + local[1] + local[2])) return;
         boolean continuous = BloodOptions.CONTINUOUS_BLEEDING.get();
         ListTag wounds=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
-        while(wounds.size()>=12) wounds.remove(0);
         CompoundTag wound=new CompoundTag();
         wound.putInt("Part",part);wound.putInt("Ticks",ticks);wound.putBoolean("Cut",cut);
         wound.putDouble("X",local[0]);wound.putDouble("Y",local[1]);wound.putDouble("Z",local[2]);
-        wounds.add(wound);owner.getPersistentData().put(KEY,wounds);
+        appendSource(wounds,wound);owner.getPersistentData().put(KEY,wounds);
+        if(!owner.getPersistentData().contains(RESERVE))owner.getPersistentData().putDouble(RESERVE,1);
         long seed=BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,continuous ? ticks : 0);
         if (!continuous) return;
         wound.putInt("Total", ticks);
@@ -86,31 +106,44 @@ public final class Bleeding {
         double[] pose=null;int drops=0,stains=0;
         long now=level.getGameTime();
         boolean continuous = BloodOptions.CONTINUOUS_BLEEDING.get();
-        for(int i=wounds.size()-1;i>=0;i--) {
-            var w=wounds.getCompound(i);int part=w.getInt("Part");
+        boolean dead=owner instanceof dev.ragdoll.forge.entity.RagdollEntity
+                || owner instanceof net.minecraft.world.entity.LivingEntity living && !living.isAlive();
+        if(dead && !data.contains(DEATH))data.putLong(DEATH,now);
+        double reserve=data.contains(RESERVE)?data.getDouble(RESERVE):1;
+        float pressure=circulation(reserve,dead?Math.max(0,now-data.getLong(DEATH)):-1);
+        double loss=0;
+        // Rotate service order so old wounds get the same limited rendering budget as new ones.
+        var active=new java.util.ArrayList<CompoundTag>();
+        for(int i=0;i<wounds.size();i++)active.add(wounds.getCompound(i));
+        java.util.Collections.rotate(active,(int)(now%Math.max(1,active.size())));
+        for(int i=0;i<active.size();i++) {
+            var w=active.get(i);int part=w.getInt("Part");
             boolean runoff = w.contains("Until");
             int left = w.getInt("Ticks") - 1;
             if (runoff) left = continuous ? (int) Math.max(0, Math.min(left, w.getLong("Until") - now)) : 0;
-            if(left<=0 || part<0 || part>=Skeleton.PARTS){wounds.remove(i);continue;}
+            if(pressure<=.01f || left<=0 || part<0 || part>=Skeleton.PARTS){wounds.remove(w);continue;}
             w.putInt("Ticks",left);
+            float flow=intensity(left,w.contains("Total")?w.getInt("Total"):200)*pressure*(w.getBoolean("Cut")?1.5f:part<=1?1.15f:.8f);
+            loss+=flow*.00012;
             if (!runoff) {
-                if ((owner.tickCount + i) % 6 != 0) continue;
+                if ((owner.tickCount + part) % Math.max(6,(int)(6/Math.max(.05f,flow))) != 0 || drops>=4) continue;
+                drops++;
                 if (pose == null) pose = body.renderState();
                 double[] at = world(pose, part, new double[]{w.getDouble("X"), w.getDouble("Y"), w.getDouble("Z")});
                 Net.blood(level, at, new double[]{0, -.025, 0}, w.getBoolean("Cut") ? 2 : 1);
                 continue;
             }
-            float flow=intensity(left,w.getInt("Total"));
-            if((owner.tickCount+i)%4!=0 && w.getInt("NextDrop")>1){w.putInt("NextDrop",w.getInt("NextDrop")-1);continue;}
+            int phase=(int)Math.floorMod(w.getLong("Source"),4);
+            if((owner.tickCount+phase)%4!=0 && w.getInt("NextDrop")>1){w.putInt("NextDrop",w.getInt("NextDrop")-1);continue;}
             if(pose==null)pose=body.renderState();
             var tip=BloodRunoff.load(w.getCompound("Flow"));
             if(tip==null) {
                 double scale=16/body.size().part(part);
                 double[] local={w.getDouble("X"),w.getDouble("Y"),w.getDouble("Z")};
-                if(!Double.isFinite(local[0]+local[1]+local[2])){wounds.remove(i);continue;}
+                if(!Double.isFinite(local[0]+local[1]+local[2])){wounds.remove(w);continue;}
                 tip=BloodRunoff.start(part,new double[]{-local[0]*scale,-local[1]*scale,local[2]*scale});
             }
-            if((owner.tickCount+i)%4==0 && stains<4 && w.getInt("Steps")<BloodRunoff.MAX_STEPS) {
+            if((owner.tickCount+phase)%4==0 && stains<4 && w.getInt("Steps")<BloodRunoff.MAX_STEPS) {
                 var next=BloodRunoff.next(tip,pose,body.size(),body.severedMask());
                 if (next != null) {
                     double distance = w.getDouble("Distance") + M.len(M.sub(
@@ -127,16 +160,17 @@ public final class Bleeding {
             }
             w.put("Flow",tip.save());
             int nextDrop=w.getInt("NextDrop")-1;w.putInt("NextDrop",nextDrop);
-            if(nextDrop>0 || drops>=2)continue;
+            if(nextDrop>0 || drops>=4)continue;
             // Blood pools/soaks on upward-facing clothing; never drip through the torso.
             if(BloodRunoff.normal(tip,pose)[1]>-.15) {w.putInt("NextDrop",4);continue;}
             boolean armor=BloodMarks.equipment(owner,BloodMarks.slot(tip.part())).getItem() instanceof net.minecraft.world.item.ArmorItem;
             double pad=armor?1.12:tip.part()==0?.62:.37;
             var at=BloodRunoff.world(tip,pose,body.size(),pad);
-            if(!Double.isFinite(at[0]+at[1]+at[2])){wounds.remove(i);continue;}
+            if(!Double.isFinite(at[0]+at[1]+at[2])){wounds.remove(w);continue;}
             Net.runoffDrop(level, at, flow > .22 ? 2 : 1);
-            w.putInt("NextDrop",interval(left,w.getInt("Total")));drops++;
+            w.putInt("NextDrop",Math.min(100,Math.round(interval(left,w.getInt("Total"))/Math.max(.15f,pressure))));drops++;
         }
+        data.putDouble(RESERVE,Math.max(0,reserve-loss));
         if(data.getBoolean("RagdollBloodDirty") && (owner.tickCount%20==0 || wounds.isEmpty())) {
             BloodMarks.send(owner);data.remove("RagdollBloodDirty");
         }
@@ -145,6 +179,9 @@ public final class Bleeding {
 
     public static void transfer(Entity from,Entity to) {
         BloodMarks.transfer(from,to);
+        if(from.getPersistentData().contains(RESERVE))to.getPersistentData().putDouble(RESERVE,from.getPersistentData().getDouble(RESERVE));
+        to.getPersistentData().putLong(DEATH,from.getPersistentData().contains(DEATH)
+                ?from.getPersistentData().getLong(DEATH):to.level().getGameTime());
         if(from.getPersistentData().contains(KEY)) {
             to.getPersistentData().put(KEY,from.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());
             from.getPersistentData().remove(KEY);

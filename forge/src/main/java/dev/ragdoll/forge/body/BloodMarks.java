@@ -18,7 +18,8 @@ public final class BloodMarks {
         return "blood";
     }
     public static final String KEY="RagdollBloodMarks";
-    public static final int MAX=48;
+    public static final int MAX_WOUNDS=96, MAX_RUNOFF=96;
+    public static final int MAX=MAX_WOUNDS+MAX_RUNOFF;
     private BloodMarks() {}
     public static void add(Entity owner,int part,double[] local,double scale,boolean cut) {
         add(owner,part,local,scale,cut,"blood");
@@ -47,12 +48,17 @@ public final class BloodMarks {
         mark.putLong("Seed",source ^ (long)point.part()<<32 ^ point.hashCode());
         mark.putLong("Born",owner.level().getGameTime());mark.putLong("WetUntil",until);
         mark.putFloat("Radius",.50f+.35f*volume);
-        // Coalesce visits to the same texel instead of adding a mark every drop.
+        // Merge neighbouring surface deposits, including blood from different wounds.
         for(int i=0;i<marks.size();i++) {
             var old=marks.getCompound(i);
-            if(old.getBoolean("Runoff") && old.getLong("Source")==source && old.getInt("Part")==point.part()
-                    && old.getInt("Face")==point.face() && Math.abs(old.getDouble("X")-point.x())<.6
-                    && Math.abs(old.getDouble("Y")-point.y())<.6 && Math.abs(old.getDouble("Z")-point.z())<.6)return false;
+            if(old.getBoolean("Runoff") && old.getInt("Part")==point.part()
+                    && old.getInt("Face")==point.face() && Math.abs(old.getDouble("X")-point.x())<.8
+                    && Math.abs(old.getDouble("Y")-point.y())<.8 && Math.abs(old.getDouble("Z")-point.z())<.8) {
+                old.putFloat("Radius",Math.min(1.5f,old.getFloat("Radius")+.06f*volume));
+                old.putLong("WetUntil",Math.max(old.getLong("WetUntil"),until));
+                stainArmor(owner,old);
+                return true;
+            }
         }
         if (!append(marks, mark)) return false;
         owner.getPersistentData().put(KEY,marks);stainArmor(owner,mark);
@@ -80,25 +86,23 @@ public final class BloodMarks {
     public static CompoundTag data(Entity owner) {var tag=new CompoundTag();tag.put("Marks",owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());return tag;}
     public static void send(Entity owner) {Net.toTracking(owner,new Net.Marks(owner.getId(),data(owner)));}
     static boolean append(ListTag marks, CompoundTag mark) {
-        while (marks.size() >= MAX) {
-            int redundant = -1;
-            for (int i = 0; i < marks.size(); i++) {
-                CompoundTag old = marks.getCompound(i);
-                if (old.getBoolean("Runoff") == mark.getBoolean("Runoff")
-                        && old.getInt("Part") == mark.getInt("Part") && old.getString("Kind").equals(mark.getString("Kind"))
-                        && Math.abs(old.getDouble("X") - mark.getDouble("X")) < .5
-                        && Math.abs(old.getDouble("Y") - mark.getDouble("Y")) < .5
-                        && Math.abs(old.getDouble("Z") - mark.getDouble("Z")) < .5) {
-                    redundant = i;
-                    break;
-                }
-            }
-            if(redundant<0) {
-                for(int i=0;i<marks.size();i++)if(marks.getCompound(i).getBoolean("Runoff")){redundant=i;break;}
-                if (redundant < 0 && mark.getBoolean("Runoff")) return false;
-            }
-            marks.remove(redundant < 0 ? 0 : redundant);
+        boolean runoff=mark.getBoolean("Runoff");
+        int count=0, oldest=-1, redundant=-1;
+        for(int i=0;i<marks.size();i++) {
+            var old=marks.getCompound(i);
+            if(old.getBoolean("Runoff")!=runoff)continue;
+            count++;
+            if(oldest<0)oldest=i;
+            if(old.getInt("Part")==mark.getInt("Part")
+                    && old.getInt("Face")==mark.getInt("Face")
+                    && old.getString("Kind").equals(mark.getString("Kind"))
+                    && Math.abs(old.getDouble("X")-mark.getDouble("X"))<.5
+                    && Math.abs(old.getDouble("Y")-mark.getDouble("Y"))<.5
+                    && Math.abs(old.getDouble("Z")-mark.getDouble("Z"))<.5)redundant=i;
         }
+        // Armour receives refreshed copies of the same growing deposit.
+        if(runoff && redundant>=0)marks.remove(redundant);
+        else if(count >= (runoff?MAX_RUNOFF:MAX_WOUNDS))marks.remove(redundant>=0?redundant:oldest);
         marks.add(mark);
         return true;
     }
