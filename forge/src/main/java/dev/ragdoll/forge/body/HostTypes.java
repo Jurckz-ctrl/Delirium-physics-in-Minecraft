@@ -120,7 +120,9 @@ public final class HostTypes {
    }
 
    public static synchronized Profile profile(Entity entity) {
-      return PROFILES.get(entity.getType());
+      Profile registered = PROFILES.get(entity.getType());
+      if (registered != null || !(entity instanceof Mob mob)) return registered;
+      return dev.ragdoll.forge.compat.HundredYearsWar.profile(mob);
    }
 
    public static boolean eligible(Entity entity) {

@@ -260,6 +260,70 @@ public final class McRig {
         return target;
     }
 
+    /** Shoulder-height two-handed item pose. All inputs use rig coordinates. */
+    public static double[][] raisedGunArms(double[][] pose, double[] aim, boolean leftMain) {
+        double[][] result = pose.clone();
+        int main = leftMain ? L_ARM : R_ARM;
+        int support = leftMain ? R_ARM : L_ARM;
+        double[] chest = rotation(pose[SPINE2]);
+        double[] up = M.rot(chest, new double[]{0, 0, 1});
+        double[] forward = M.rot(chest, new double[]{0, -1, 0});
+        double[] dir = M.norm(aim);
+        double ahead = M.dot(dir, forward);
+        if (ahead < .35) dir = M.norm(M.add(dir, M.mul(forward, .35 - ahead)));
+        double[] across = M.norm(M.sub(position(pose[support]), position(pose[main])));
+        // Turn the support shoulder forward around the waist, then incline the upper body.
+        double twist = Math.copySign(.52, M.dot(M.cross(across, forward), up));
+        double[] tilt = M.qMul(M.qAxisAngle(up, twist), M.qAxisAngle(M.norm(M.cross(up, forward)), .12));
+        double[] waist = position(pose[SPINE]);
+        for (int bone = SPINE; bone <= R_HAND; bone++) {
+            double[] moved = M.add(waist, M.rot(tilt, M.sub(position(pose[bone]), waist)));
+            // Keep the head's gaze independent of the turned shoulders.
+            double[] q = bone == HEAD_B ? rotation(pose[bone]) : M.qMul(tilt, rotation(pose[bone]));
+            result[bone] = frame(moved, q);
+        }
+        chest = rotation(result[SPINE2]);
+        double[] shoulder = position(result[main]);
+        across = M.norm(M.sub(position(result[support]), shoulder));
+        double armLength = M.len(M.sub(BIND[main+1], BIND[main])) + M.len(M.sub(BIND[main+2], BIND[main+1]));
+        double[] grip = M.add(shoulder, M.add(M.mul(across, .045), M.add(M.mul(up, .045), M.mul(dir, .94 * armLength))));
+        double[] front = M.add(grip, M.add(M.mul(dir, .15), M.mul(across, .05)));
+        aimArm(result, main, grip, chest, M.add(M.mul(across, -.7), M.mul(up, -.8)));
+        aimArm(result, support, front, chest, M.add(M.mul(across, .35), M.mul(up, -.85)));
+        return result;
+    }
+
+    static double[][] injuredPose(double[][] pose, double[] severity, boolean walking) {
+        double[][] result = pose;
+        for (int i = 0; i < severity.length; i++) {
+            double weight = severity[i];
+            if (weight <= 0) continue;
+            if (result == pose) result = pose.clone();
+            double[] chest = rotation(pose[SPINE2]);
+            if (i < 2) {
+                int arm = i == 0 ? R_ARM : L_ARM;
+                double[] wrist = position(pose[arm + 2]);
+                double[] hanging = M.add(position(pose[arm]), M.rot(chest,
+                        new double[]{i == 0 ? -.07 : .07, -.07, 0}));
+                hanging[2] -= .50;
+                aimArm(result, arm, M.add(wrist, M.mul(M.sub(hanging, wrist), weight)), chest,
+                        M.rot(chest, new double[]{i == 0 ? -.5 : .5, 1, -.4}));
+            } else if (walking) {
+                int thigh = i == 2 ? R_UPLEG : L_UPLEG;
+                double[] hip = position(pose[thigh]);
+                double[] ankle = position(pose[thigh + 2]);
+                // Shorten the injured stride and flex its knee as the foot leaves the ground.
+                double lift = M.clamp(ankle[2] - hip[2] + .66, 0, .18);
+                for (int axis = 0; axis < 2; axis++)
+                    ankle[axis] += (hip[axis] - ankle[axis]) * .45 * weight;
+                ankle[2] += (.025 + .48 * lift) * weight;
+                double[] yaw = rotation(pose[HIPS]);
+                aimLeg(result, thigh, thigh + 1, thigh + 2, ankle, yaw, M.rot(yaw, new double[]{0,-1,0}));
+            }
+        }
+        return result;
+    }
+
     private static void aimArm(double[][] pose, int shoulder, double[] wristTarget, double[] chest, double[] bendHint) {
         int forearm = shoulder + 1, hand = shoulder + 2;
         double[] socket = position(pose[shoulder]);

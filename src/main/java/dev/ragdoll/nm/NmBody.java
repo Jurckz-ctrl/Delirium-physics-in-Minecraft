@@ -46,6 +46,7 @@ public final class NmBody {
     private int idleArmTicks;
     /** Where the arms aim (MC world), or null; and whether the aiming hold is on. */
     private double[] aimMc, faceMc;
+    private boolean gunPose, gunLeftMain;
     private boolean aimHeld, reaching;
     private int reachStrikeUntil;
     private final float[] gripParts = new float[21 * 7];
@@ -504,8 +505,9 @@ public final class NmBody {
             nm.check(L.nm_agent_hold(agent, "ua", stiffness, 1, 1), "hold the arms up to aim");
             nm.check(L.nm_agent_follow(agent, "ua", 1), "aim the arms");
             double[] aim = dirToNm(M.sub(aimMc, chestMc()));
-            double[][] pose = reaching ? McRig.reachingArms(bones, aim) : McRig.aimingArms(bones, aim);
-            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "set the aiming arm pose");
+            double[][] pose = reaching ? McRig.reachingArms(bones, aim)
+                    : gunPose ? McRig.raisedGunArms(bones, aim, gunLeftMain) : McRig.aimingArms(bones, aim);
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(injuredPose(pose))), "set the aiming arm pose");
             aimHeld = true;
         } else if (allowRunning && walkStick && !bodyContact && !fallen() && walkingPace > 1.5) {
             nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support running arms");
@@ -568,7 +570,14 @@ public final class NmBody {
      * Raise both arms toward `targetMc` (MC world), hands together in front (a drawn bow), from the next tick on;
      * null lowers them. Only while standing or walking on its own: falls, stairs, landings and grabs come first.
      */
+    public void aimGunAt(double[] targetMc, boolean leftMain) {
+        aimAt(targetMc);
+        gunPose = true;
+        gunLeftMain = leftMain;
+    }
+
     public void aimAt(double[] targetMc) {
+        gunPose = false;
         reaching = false;
         aimMc = targetMc == null ? null : targetMc.clone();
     }
@@ -611,6 +620,16 @@ public final class NmBody {
     private boolean walkStick, turnStick, navigationTurning;
     private boolean coordinatedTurnActive;
     private double walkingPace;
+    private final double[] limbInjury = new double[4];
+
+    public void setLimbInjury(int limb, double severity) {
+        limbInjury[limb] = severity;
+    }
+
+    private double[][] injuredPose(double[][] pose) {
+        if (phase != Phase.ACTIVE || bodyContact || fallen() || severedMask() != 0) return pose;
+        return McRig.injuredPose(pose, limbInjury, walkStick);
+    }
     private double turnExitSpeed = Double.POSITIVE_INFINITY;
     private double turnDirection;
     private double closestTurnAngle;
@@ -717,9 +736,15 @@ public final class NmBody {
 
     /** Blend the airborne rig into a planted stance at the position resolved by navigation. */
     public void guideNavigationLanding(double[] feet, float yaw) {
+        guideNavigationLanding(feet, yaw, false);
+    }
+
+    public void guideNavigationLanding(double[] feet, float yaw, boolean ascendingBlock) {
         double[] root = toRig(new double[]{feet[0], feet[1] + standingHipHeight(), feet[2]});
         double[][] target = McRig.bipedPose(root, yaw, 0, 0, 0);
-        double progress = M.smoothstep(0, 1, ++landingTick / (double) NAVIGATION_LANDING_TICKS);
+        // Hold the rig over the vanilla jump arc until its feet actually reach the upper tread.
+        if (!ascendingBlock) landingTick++;
+        double progress = ascendingBlock ? .5 : M.smoothstep(0, 1, landingTick / (double) NAVIGATION_LANDING_TICKS);
         double[][] frame = McRig.blend(landingFrom, target, progress);
         double[] shift = M.sub(root, frame[McRig.HIPS]);
         for (double[] bone : frame) {
@@ -904,7 +929,26 @@ public final class NmBody {
     private double[] hipsOffset = {0, 0, 0};
 
     public double[] renderState() {
-        if (!ledgeCaught) return detachedState(McRig.renderState(bones, origin, size));
+        if (!ledgeCaught) {
+            double[][] visible = bones;
+            if (aimingNow() && !reaching && !bodyContact) {
+                double[] direction = dirToNm(M.sub(aimMc, headMc()));
+                visible = gunPose && (severedMask() & 0x3c) == 0
+                        ? McRig.raisedGunArms(bones, direction, gunLeftMain) : bones.clone();
+                // The balance controller can look along a backwards step. Use the shot target
+                // for the head in the shared render and projectile-hit pose.
+                double[] head = bones[McRig.HEAD_B].clone();
+                double horizontal = Math.hypot(direction[0], direction[1]);
+                if (horizontal > 1e-5) {
+                    double yaw = Math.atan2(direction[0], -direction[1]);
+                    double pitch = -Math.atan2(direction[2], horizontal);
+                    double[] rotation = M.qMul(McRig.qz(yaw), M.qAxisAngle(new double[]{1,0,0}, pitch));
+                    System.arraycopy(rotation, 0, head, 3, 4);
+                    visible[McRig.HEAD_B] = head;
+                }
+            }
+            return detachedState(McRig.renderState(injuredPose(visible), origin, size));
+        }
         double[][] visible = bones.clone();
         // Rig FK keeps limb lengths fixed. The physical wrist can lie past it while a hand bears weight.
         // Keep shoulders attached to the torso and let the mesh bridge the elbow to the actual wrist.
@@ -1157,6 +1201,18 @@ public final class NmBody {
         double angle = Math.atan2(M.cross(forward, goal)[2], M.dot(forward, goal));
         if (Math.abs(angle) < 0.22) return;
         rotatePoseAboutHips(M.clamp(angle, -0.76, 0.76), null);
+    }
+
+    /** Let a supported shooter turn independently of vanilla's movement heading. */
+    public void alignStandingAim(double[] targetMc) {
+        if (!aimingNow() || navigationTurning) return;
+        double[] hips = hipsMc();
+        double dx = targetMc[0] - hips[0], dz = targetMc[2] - hips[2];
+        if (Math.hypot(dx, dz) < .3) return;
+        double[] forward = facingMc();
+        double angle = Math.atan2(forward[1] * dx - forward[0] * dz,
+                forward[0] * dx + forward[1] * dz);
+        if (Math.abs(angle) > .025) rotatePoseAboutHips(M.clamp(angle, -.24, .24), null);
     }
 
     /** Rotate the joint frames together. A supplied COM velocity keeps the net momentum in world space. */
@@ -1452,7 +1508,7 @@ public final class NmBody {
         double effort = 0.42 + 0.58 * M.clamp((alignment + 0.15) / 1.10, 0, 1);
         // Allow the support foot to load before asking the pelvis to accelerate.
         walkingPace += M.clamp(speed * effort - walkingPace, -.28, .12);
-        speed = walkingPace;
+        speed = walkingPace * (1 - .4 * Math.max(limbInjury[2], limbInjury[3]));
         walkStick = true;
         turnStick = false;
         nm.check(L.nm_agent_set_stick(agent, 1, 0, (float) effort, heading), "walking input");

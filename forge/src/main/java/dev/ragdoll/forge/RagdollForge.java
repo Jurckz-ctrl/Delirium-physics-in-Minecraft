@@ -116,7 +116,7 @@ public class RagdollForge {
     /** Confirmed death, before equipment drops, with an idempotent die-tail fallback. */
     public static void onDeath(LivingEntity entity, DamageSource source) {
         if (entity.getPersistentData().getBoolean("RagdollCorpseCreated")) return;
-        if (!BodyManager.HOST_TYPES.contains(entity.getType())) return;
+        if (dev.ragdoll.forge.body.HostTypes.profile(entity) == null) return;
         if (!(entity.level() instanceof ServerLevel level)) return;
 
         // the body keeps falling from exactly where it was, as a corpse
@@ -124,6 +124,7 @@ public class RagdollForge {
         entity.getPersistentData().putBoolean("RagdollCorpseCreated", true);
 
         // Hide the vanilla corpse (it still runs its 20 tick death timer for XP/particles).
+        dev.ragdoll.forge.net.Net.toTracking(entity, new dev.ragdoll.forge.net.Net.CorpseCreated(entity.getId()));
         entity.setInvisible(true);
         for (EquipmentSlot slot : EquipmentSlot.values()) entity.setItemSlot(slot, ItemStack.EMPTY);
     }
@@ -162,7 +163,6 @@ public class RagdollForge {
                     int n = 0;
                     for (ServerLevel w : ctx.getSource().getServer().getAllLevels()) {
                         for (RagdollEntity r : w.getEntities(RAGDOLL.get(), e -> true)) {
-                            if (!r.dropRemainingEquipment()) continue;
                             r.discard();
                             n++;
                         }

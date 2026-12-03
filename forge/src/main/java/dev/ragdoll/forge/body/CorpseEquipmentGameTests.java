@@ -98,7 +98,7 @@ public final class CorpseEquipmentGameTests {
     }
 
     @GameTest(template="empty5x5",timeoutTicks=40)
-    public static void zeroChanceEquipmentPersistsAndUnclaimedItemsDropAtExpiry(GameTestHelper h) {
+    public static void unclaimedHandsAndArmorExpireWithCorpse(GameTestHelper h) {
         var corpse=killEquipped(h,0);
         var saved=new CompoundTag();corpse.saveWithoutId(saved);corpse.discard();
         saved.putInt("CorpseAge",RagdollEntity.CORPSE_LIFETIME);
@@ -106,26 +106,11 @@ public final class CorpseEquipmentGameTests {
         restored.load(saved);h.getLevel().addFreshEntity(restored);
         for(var slot:SLOTS)h.assertTrue(!restored.equipment(slot).isEmpty(),"saved equipment lost");
         var area=restored.getBoundingBox().inflate(4);
-        java.util.function.Consumer<net.minecraftforge.event.entity.EntityJoinLevelEvent> cancelDrop = event -> {
-            if (event.getLevel() == h.getLevel() && event.getEntity() instanceof ItemEntity drop
-                    && drop.getItem().hasCustomHoverName() && area.contains(drop.position())) event.setCanceled(true);
-        };
-        net.minecraftforge.common.MinecraftForge.EVENT_BUS.addListener(cancelDrop);
-        try {
-            restored.tick();
-            h.assertTrue(!restored.isRemoved(), "a corpse with rejected equipment drops expired");
-            for (var slot : SLOTS) h.assertTrue(!restored.equipment(slot).isEmpty(), "a rejected drop lost one slot");
-        } finally {
-            net.minecraftforge.common.MinecraftForge.EVENT_BUS.unregister(cancelDrop);
-        }
         restored.tick();
         h.assertTrue(restored.isRemoved(),"corpse did not expire");
         var drops=h.getLevel().getEntitiesOfClass(ItemEntity.class,area,item -> item.getItem().hasCustomHoverName());
-        h.assertTrue(drops.size()==6,"expiry lost or duplicated equipment");
-        restored.dropRemainingEquipment();
-        h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,area,item -> item.getItem().hasCustomHoverName()).size()==6,
-                "repeated cleanup duplicated equipment");
-        drops.forEach(ItemEntity::discard);h.succeed();
+        h.assertTrue(drops.isEmpty(),"corpse expiry released unclaimed equipment");
+        h.succeed();
     }
 
     @GameTest(template="empty5x5",timeoutTicks=40)
@@ -165,8 +150,11 @@ public final class CorpseEquipmentGameTests {
         try {
             dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(1d);
             corpse.getPersistentData().remove("RagdollHandsRolled");
-            var motion=new Vec3(.1,0,.05);
-            CorpseEquipment.releaseOnDeath(corpse,motion);
+            h.assertTrue(CorpseEquipment.releaseVelocity(new Vec3(1,-7,1)).equals(new Vec3(0,-.025,0)),
+                    "ordinary collapse threw the weapon");
+            h.assertTrue(CorpseEquipment.releaseVelocity(new Vec3(10,2,0)).x > .4,
+                    "launched body lost its carry");
+            CorpseEquipment.releaseOnDeath(corpse);
             h.assertTrue(corpse.equipment(EquipmentSlot.MAINHAND).isEmpty()
                     && corpse.equipment(EquipmentSlot.OFFHAND).isEmpty(),"hands did not release");
             for(var slot:new EquipmentSlot[]{EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET})
@@ -196,9 +184,9 @@ public final class CorpseEquipmentGameTests {
                 var grip=Bleeding.world(corpse.physicsBody().renderState(),part,
                         new double[]{(left?-6:6)*scale/16,-12*scale/16,-2*scale/16});
                 h.assertTrue(drop.position().distanceToSqr(new Vec3(grip[0],grip[1],grip[2]))<1e-10,"drop did not start at hand");
-                h.assertTrue(drop.getDeltaMovement().x>.05 && drop.getDeltaMovement().y<0,"release lost motion");
+                h.assertTrue(drop.getDeltaMovement().equals(CorpseEquipment.releaseVelocity(HostEnvironment.vector(corpse.physicsBody().motionMc()))),"release lost motion");
             }
-            CorpseEquipment.releaseOnDeath(corpse,motion);
+            CorpseEquipment.releaseOnDeath(corpse);
             h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,corpse.getBoundingBox().inflate(3),
                     item -> item.getItem().hasCustomHoverName()).size()==2,"repeat release duplicated weapons");
             drops.forEach(ItemEntity::discard);h.succeed();

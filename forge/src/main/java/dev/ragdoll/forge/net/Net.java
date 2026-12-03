@@ -26,7 +26,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "9";
+    private static final String VERSION = "10";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -47,6 +47,7 @@ public final class Net {
         CHANNEL.registerMessage(id++, Shot.class, Shot::write, Shot::read, Shot::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, AnimationGait.class, AnimationGait::write, AnimationGait::read,
                 AnimationGait::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, CorpseCreated.class, CorpseCreated::write, CorpseCreated::read, CorpseCreated::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, GravityAction.class, GravityAction::write, GravityAction::read,
                 GravityAction::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
@@ -135,6 +136,17 @@ public final class Net {
         static void handle(Shot msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> dev.ragdoll.forge.client.ClientNet.shot(msg.id)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    /** Sent after the server has inserted the replacement entity, including to late trackers. */
+    public record CorpseCreated(int id) {
+        void write(FriendlyByteBuf buf) { buf.writeVarInt(id); }
+        static CorpseCreated read(FriendlyByteBuf buf) { return new CorpseCreated(buf.readVarInt()); }
+        static void handle(CorpseCreated msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.corpseCreated(msg.id)));
             ctx.get().setPacketHandled(true);
         }
     }

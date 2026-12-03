@@ -28,7 +28,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
@@ -162,21 +161,6 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public ItemStack equipment(EquipmentSlot slot) { return entityData.get(EQUIPMENT.get(slot)); }
 
-    /** Keep a slot on the corpse until its drop actually joins the world. */
-    public boolean dropRemainingEquipment() {
-        if (level().isClientSide || !dead) return true;
-        boolean complete = true;
-        for (var entry : EQUIPMENT.entrySet()) {
-            ItemStack stack = entityData.get(entry.getValue());
-            if (stack.isEmpty()) continue;
-            var drop = new ItemEntity(level(), getX(), getY(), getZ(), stack.copy());
-            drop.setDefaultPickUpDelay();
-            if (level().addFreshEntity(drop)) entityData.set(entry.getValue(), ItemStack.EMPTY);
-            else complete = false;
-        }
-        return complete;
-    }
-
     public HumanoidArm mainArm() { return entityData.get(LEFT_HANDED) ? HumanoidArm.LEFT : HumanoidArm.RIGHT; }
 
     public boolean skeletonSkin() { return entityData.get(SKELETON_SKIN); }
@@ -203,7 +187,18 @@ public class RagdollEntity extends Entity implements PoseSource {
       entityData.set(LEFT_HANDED, tag.getBoolean("LeftHanded"));
       entityData.set(SKELETON_SKIN, tag.getBoolean("SkeletonSkin"));
       entityData.set(PIGLIN_SKIN, tag.getBoolean("PiglinSkin"));
-      entityData.set(SKIN_TEXTURE, tag.getString("SkinTexture"));
+      String skin = tag.getString("SkinTexture");
+      // Earlier soldier corpses stored the logical skin name without its built-in pack folder.
+      for (String family : new String[]{"tacz", "mercenary", "bandits"}) {
+          String prefix = "hundred_years_war:textures/entity/" + family + "/";
+          if (skin.startsWith(prefix) && !skin.substring(prefix.length()).contains("_default/")) {
+              String candidate = prefix + family + "_default/" + skin.substring(prefix.length());
+              String asset = "/assets/" + candidate.replace(':', '/');
+              if (getClass().getResource(asset) != null) skin = candidate;
+              break;
+          }
+      }
+      entityData.set(SKIN_TEXTURE, skin);
       getPersistentData().putInt(Dismemberment.KEY, tag.getInt("Severed"));
       if (tag.hasUUID("Source")) getPersistentData().putUUID("RagdollSource", tag.getUUID("Source"));
       for (var entry : EQUIPMENT.entrySet())
@@ -297,8 +292,7 @@ public class RagdollEntity extends Entity implements PoseSource {
         }
         if(dead && leadData().isEmpty() && !GravityGun.isHeld(this))corpseAge++;
         if (dead && corpseAge > CORPSE_LIFETIME) {
-            // Unclaimed equipment must not disappear with the cosmetic corpse timer.
-            if (dropRemainingEquipment()) discard();
+            discard();
         }
     }
 
