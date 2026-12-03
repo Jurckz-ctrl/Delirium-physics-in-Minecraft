@@ -79,9 +79,9 @@
 
 ## 当前进度
 
-[Forge v0.3.4 更新记录](CHANGELOG.md#forge-v034-更新)
+[Forge v0.3.5 更新记录](CHANGELOG.md#forge-v035-更新)
 
-早期实验版本。支持 Minecraft 1.20.1 的 Forge（已发布 0.3.4）和 Fabric（已发布 0.3.1），仅限 Windows x64。
+早期实验版本。支持 Minecraft 1.20.1 的 Forge（已发布 0.3.5）和 Fabric（已发布 0.3.1），仅限 Windows x64。
 
 已经能用的（通过了无头测试，游戏内的实际手感还在试）：
 
@@ -118,9 +118,11 @@
 
 ## 游玩
 
-从 [Releases](../../releases) 下载发布的压缩包，按 [docs/install.md](docs/install.md) 操作（英文）：安装、从 GTA IV 导出文件、之后脱离游戏本体运行、常见问题。
+Windows x64 的 Forge 版本支持在单人世界内导出。把发布的 JAR 放入 `mods`，进入世界后按 T 打开聊天栏，点击 `/ragdoll-export`，粘贴**直接包含 `GTAIV.exe` 的文件夹**的完整路径，再按回车。导出和启用状态会显示在聊天栏。
 
-用你自己的 GTA IV 导出文件（delirium-room 导出 3 个文件，再让模组读取一次游戏生成 `numbers.kv`，步骤见 [install.md](docs/install.md)）之后，就可以卸载游戏，模组只靠这些文件运行。这些文件是你那份 GTA IV 的数据，只能你自己使用：不要分享给别人，也不要使用别人分享的文件。本项目不提供，也不会提供这些文件。
+从 [Releases](../../releases) 下载模组。独立服务器、Fabric 和旧版 Forge 请按 [安装文档](docs/install.md) 手动配置。
+
+成功导出后，模组可以直接使用本机的导出文件运行。请把从自己的 GTA IV 导出的文件留在本机。
 
 游戏内命令：`/ragdoll` 在面前生成一个测试假人，`/ragdoll shove [力度]` 推开附近的身体，`/ragdoll clear` 清除它们。
 

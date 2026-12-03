@@ -85,9 +85,9 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-[Forge v0.3.4 changelog](CHANGELOG.md#forge-v034)
+[Forge v0.3.5 changelog](CHANGELOG.md#forge-v035)
 
-Early and experimental. Minecraft 1.20.1 on Forge (0.3.4) or Fabric (0.3.1), Windows x64 only.
+Early and experimental. Minecraft 1.20.1 on Forge (0.3.5) or Fabric (0.3.1), Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -129,13 +129,13 @@ Not yet / known issues:
 
 ## Playing
 
-Download the release zip from [Releases](../../releases) and follow [docs/install.md](docs/install.md): installing,
-exporting your files from GTA IV, running without the game afterwards, FAQ.
+For Forge singleplayer, download the Windows x64 JAR from [Releases](../../releases), place it in `mods`, and enter
+a world. If physics is off, open chat and click `/ragdoll-export`. Paste the path to the folder that directly contains
+`GTAIV.exe` and press Enter. See the [installation guide](docs/install.md) for manual setup on Fabric, older Forge
+releases, and dedicated servers.
 
-Once you've exported the files from your own GTA IV (three with delirium-room, then `numbers.kv`, which the mod
-writes when it reads the game once; see [install.md](docs/install.md)), you can uninstall the game: the mod runs from
-those files alone. They are your copy's data and for your use only. Don't share them, and don't use files someone else
-shared. This project doesn't and won't provide them.
+After a successful export, the mod runs from the files on your computer. Keep the data exported from your own GTA IV
+installation for local use.
 
 In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength]` shoves the bodies near you,
 `/ragdoll clear` removes them.

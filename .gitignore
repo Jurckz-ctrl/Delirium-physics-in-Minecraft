@@ -17,6 +17,7 @@ out/
 **/nm/build.txt
 **/nm/taskparams.txt
 **/nm/getup.txt
+nm-export-*/
 tune.txt
 activeragdoll.properties
 

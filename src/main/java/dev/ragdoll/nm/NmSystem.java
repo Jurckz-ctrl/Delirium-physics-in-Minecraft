@@ -35,8 +35,8 @@ public final class NmSystem {
     record PartShape(double radius, double halfLength, double inverseMass, double inverseInertia) {}
     record FittedBody(Pointer build, float scale, PartShape[] contactShapes, double inverseBodyMass) {}
 
-    private static NmSystem instance;
-    private static String failure;
+    private static volatile NmSystem instance;
+    private static volatile String failure;
 
     private static final org.slf4j.Logger LOG = org.slf4j.LoggerFactory.getLogger("activeragdoll");
     /** Delirium's numbers, exported once from the player's own GTAIV.exe: local use only, never shared. */
@@ -67,8 +67,18 @@ public final class NmSystem {
 
     public static synchronized NmSystem get(Path configDir) {
         if (instance != null || failure != null) return instance;
+        return initialize(configDir);
+    }
+
+    /** Try again after Forge has successfully exported and configured the local files. */
+    public static synchronized NmSystem retryAfterSetup(Path configDir) {
+        return instance == null ? initialize(configDir) : instance;
+    }
+
+    private static NmSystem initialize(Path configDir) {
         try {
             instance = new NmSystem(configDir);
+            failure = null;
         } catch (Throwable t) {
             failure = t.toString();
             throw t instanceof RuntimeException re ? re : new IllegalStateException(t);
@@ -77,6 +87,8 @@ public final class NmSystem {
     }
 
     public static String failure() { return failure; }
+
+    public static boolean ready() { return instance != null; }
 
     private NmSystem(Path configDir) throws IOException {
         this.dir = configDir;

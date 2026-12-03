@@ -5,6 +5,7 @@ import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.forge.entity.RagdollEntity;
 import dev.ragdoll.forge.net.Net;
+import dev.ragdoll.nm.NmSystem;
 import net.minecraft.commands.Commands;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
@@ -32,6 +33,8 @@ import net.minecraftforge.registries.ForgeRegistries;
 import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+
+import java.io.IOException;
 
 @Mod(RagdollForge.MOD_ID)
 public class RagdollForge {
@@ -81,13 +84,33 @@ public class RagdollForge {
 
     /** Starts Delirium once so a missing game / file / library shows up in the log at once. */
     private static void selfTest() {
+        try {
+            GtaExport.installLibrary(BodyManager.configDir());
+        } catch (IOException error) {
+            LOG.warn("Could not install the bundled Delirium library", error);
+        }
         long t0 = System.nanoTime();
-        dev.ragdoll.nm.NmSystem nm = BodyManager.nm();
-        if (nm != null) LOG.info("Delirium Physics {} ready (GTA IV unlocked, body fitted, scale {}, {} ms). Rig check: {}",
+        NmSystem nm = BodyManager.nm();
+        if (nm != null) logPhysicsReady(nm, t0);
+    }
+
+    private static void logPhysicsReady(NmSystem nm, long t0) {
+        LOG.info("Delirium Physics {} ready (GTA IV unlocked, body fitted, scale {}, {} ms). Rig check: {}",
                 nm.lib.nm_version(), nm.scale, (System.nanoTime() - t0) / 1_000_000, nm.rigReport());
-        if (nm != null) LOG.info("Get-up: {}", nm.clips != null
+        LOG.info("Get-up: {}", nm.clips != null
                 ? "GTA IV clips (get_up / get_up_back) from nm/getup.txt"
                 : "own keyframes (nm/getup.txt missing: run tools/getup-export on your GTA IV folder)");
+    }
+
+    public static boolean enablePhysicsAfterExport() {
+        long t0 = System.nanoTime();
+        try {
+            logPhysicsReady(NmSystem.retryAfterSetup(BodyManager.configDir()), t0);
+            return true;
+        } catch (RuntimeException | LinkageError error) {
+            LOG.error("Delirium Physics could not start after GTA IV export", error);
+            return false;
+        }
     }
 
     /** Confirmed death, before equipment drops, with an idempotent die-tail fallback. */

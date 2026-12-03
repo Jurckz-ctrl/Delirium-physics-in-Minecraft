@@ -4,6 +4,7 @@ Build the patched SDK from [SpringBridgee/delirium-physics at c110e0e](https://g
 
 - `detached-contact-routing.patch` routes state writes and impulses to the detached articulation. It exports `nm_detached_contacts_supported`, which Forge checks before allowing new cuts.
 - `static-terrain-impact.patch` reports the strongest fast contact with the static terrain mesh or fallback wall boxes from the last native step. It applies Delirium's building-impact damage formula and returns the struck part, approach speed, normal impulse, point and surface normal. Forge owns the health change and reconciles ground impacts with vanilla fall damage. Older SDKs continue to work with their existing damage behavior.
+- `gta-export.rs` uses Delirium's data readers to reproduce the playroom's PC export for the in-game setup command. Run `build-sdk.ps1 -SdkRoot <patched SDK checkout>` to build both the SDK and the exporter. Pass `-PnativeSetup=<Cargo output directory>` to the Forge build, or set `ACTIVERAGDOLL_NATIVE_SETUP`. The directory must contain `delirium_physics.dll` and `gta-export.exe`. Only those two binaries enter the public JAR.
 
 On Windows, the result is `target/debug/delirium_physics.dll`. Use it with your local Active Ragdoll configuration.
 The same GTA IV exports and numbers file used by the Forge 0.3.2 SDK are compatible.

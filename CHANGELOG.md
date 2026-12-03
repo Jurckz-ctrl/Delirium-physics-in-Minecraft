@@ -1,5 +1,23 @@
 # Changelog / 更新记录
 
+## Forge v0.3.5
+
+For Minecraft 1.20.1 Forge on Windows x64. Put the release JAR in `mods` and enter a singleplayer world.
+
+- If ragdoll physics is inactive, open chat and click `/ragdoll-export`. Paste the full path of the folder that directly contains `GTAIV.exe` and press Enter. Use GTA IV 1.2.0.59 (Steam) or 1.0.8.0.
+- The JAR includes the exporter and Delirium DLL. Export runs locally in the background and reports errors or activates physics in the current session. GTA IV files come from the player's installation and stay on their computer.
+- Dedicated servers can follow the manual setup in the installation guide. Existing working installations can update the JAR directly.
+
+## Forge v0.3.5 更新
+
+适用于 Windows x64 的 Minecraft 1.20.1 Forge。把发布的 JAR 放进 `mods`，再进入单人世界。
+
+- 物理尚未启用时，按 T 打开聊天，点击 `/ragdoll-export`，粘贴**直接包含 `GTAIV.exe` 的文件夹**的完整路径并回车。支持 Steam 版 GTA IV 1.2.0.59 和 GTA IV 1.0.8.0。
+- JAR 自带导出器和 Delirium DLL。导出在后台执行，成功后可在当前游戏进程启用物理，出错时聊天栏会提示原因。GTA IV 数据从玩家自己的安装中导出，留在本机。
+- 独立服务器可按文档手动配置。已正常启用物理的玩家可直接更新 JAR。
+
+[Installation guide / 安装说明](docs/install.md) · [Full comparison / 完整提交对比](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/compare/v0.3.4...v0.3.5)
+
 ## Forge v0.3.4
 
 For Minecraft 1.20.1 Forge on Windows x64. Update both the mod JAR and the Delirium DLL from the ZIP. Use matching builds on the server and its modded clients.

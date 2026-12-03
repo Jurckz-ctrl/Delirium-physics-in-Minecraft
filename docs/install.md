@@ -1,5 +1,21 @@
 # Installing
 
+## Forge singleplayer on Windows
+
+1. Put the Windows x64 Forge release JAR in your Minecraft instance's `mods` folder and open a singleplayer world.
+2. In Steam, use **Manage → Browse local files** for GTA IV. Open the subfolder that directly contains `GTAIV.exe` and copy its address from File Explorer.
+3. Click `/ragdoll-export` in Minecraft chat, paste the folder path, and press Enter. You can also type the command yourself. Spaces and pasted quotation marks are accepted.
+
+```text
+/ragdoll-export C:\SteamLibrary\steamapps\common\Grand Theft Auto IV\GTAIV
+```
+
+The mod exports the required files from your own GTA IV installation on your computer. It saves them in a new `config/activeragdoll/nm-export-…` folder and reports when the physics has started. Use Steam GTA IV: The Complete Edition 1.2.0.59 or GTA IV 1.0.8.0. The optional GTA IV get-up clips can be added separately by putting `getup.txt` in the export folder configured by `nm=`.
+
+## Manual installation
+
+Use this procedure for a dedicated server, Fabric, an older Forge release, or a Forge build without the bundled exporter.
+
 ## What you need
 
 - **Windows x64**, **Minecraft 1.20.1** with **Forge** 47.2+ (recommended: new features land here first; TACZ

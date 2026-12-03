@@ -76,8 +76,21 @@ dependencies {
 
 processResources {
     inputs.property 'version', project.version
+    from([file('../LICENSE'), file('../THIRD_PARTY.md')]) { into 'META-INF' }
     filesMatching('META-INF/mods.toml') {
         expand 'version': project.version
+    }
+}
+
+// Only include the build outputs required for local setup. GTA IV exports never enter the public jar.
+def nativeSetup = project.findProperty('nativeSetup') ?: System.getenv('ACTIVERAGDOLL_NATIVE_SETUP')
+if (nativeSetup) {
+    def files = ['delirium_physics.dll', 'gta-export.exe'].collect { new File(file(nativeSetup), it) }
+    files.each { binary ->
+        if (!binary.isFile()) throw new GradleException("Missing native setup binary: ${binary}")
+    }
+    processResources {
+        from(files) { into 'activeragdoll-native/windows-x64' }
     }
 }
 
