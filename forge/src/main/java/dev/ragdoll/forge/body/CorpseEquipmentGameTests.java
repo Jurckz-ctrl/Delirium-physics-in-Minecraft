@@ -165,8 +165,11 @@ public final class CorpseEquipmentGameTests {
         try {
             dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(1d);
             corpse.getPersistentData().remove("RagdollHandsRolled");
-            var motion=new Vec3(.1,0,.05);
-            CorpseEquipment.releaseOnDeath(corpse,motion);
+            h.assertTrue(CorpseEquipment.releaseVelocity(new Vec3(1,-7,1)).equals(new Vec3(0,-.025,0)),
+                    "ordinary collapse threw the weapon");
+            h.assertTrue(CorpseEquipment.releaseVelocity(new Vec3(10,2,0)).x > .4,
+                    "launched body lost its carry");
+            CorpseEquipment.releaseOnDeath(corpse);
             h.assertTrue(corpse.equipment(EquipmentSlot.MAINHAND).isEmpty()
                     && corpse.equipment(EquipmentSlot.OFFHAND).isEmpty(),"hands did not release");
             for(var slot:new EquipmentSlot[]{EquipmentSlot.HEAD,EquipmentSlot.CHEST,EquipmentSlot.LEGS,EquipmentSlot.FEET})
@@ -196,9 +199,9 @@ public final class CorpseEquipmentGameTests {
                 var grip=Bleeding.world(corpse.physicsBody().renderState(),part,
                         new double[]{(left?-6:6)*scale/16,-12*scale/16,-2*scale/16});
                 h.assertTrue(drop.position().distanceToSqr(new Vec3(grip[0],grip[1],grip[2]))<1e-10,"drop did not start at hand");
-                h.assertTrue(drop.getDeltaMovement().x>.05 && drop.getDeltaMovement().y<0,"release lost motion");
+                h.assertTrue(drop.getDeltaMovement().equals(CorpseEquipment.releaseVelocity(HostEnvironment.vector(corpse.physicsBody().motionMc()))),"release lost motion");
             }
-            CorpseEquipment.releaseOnDeath(corpse,motion);
+            CorpseEquipment.releaseOnDeath(corpse);
             h.assertTrue(h.getLevel().getEntitiesOfClass(ItemEntity.class,corpse.getBoundingBox().inflate(3),
                     item -> item.getItem().hasCustomHoverName()).size()==2,"repeat release duplicated weapons");
             drops.forEach(ItemEntity::discard);h.succeed();

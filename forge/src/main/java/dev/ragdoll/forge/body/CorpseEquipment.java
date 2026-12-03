@@ -55,36 +55,48 @@ public final class CorpseEquipment {
     }
 
     /** Called once after successful corpse insertion, before the host's slots are cleared. */
-    public static void releaseOnDeath(RagdollEntity corpse, net.minecraft.world.phys.Vec3 motion) {
+    public static void releaseOnDeath(RagdollEntity corpse) {
         if (corpse.level().isClientSide || !corpse.isCorpse() || corpse.physicsBody() == null
                 || corpse.getPersistentData().getBoolean("RagdollHandsRolled")) return;
         corpse.getPersistentData().putBoolean("RagdollHandsRolled", true);
         double chance = dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.get();
         for (var slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
             if (!corpse.equipment(slot).isEmpty() && corpse.level().random.nextDouble() < chance)
-                release(corpse, slot, motion);
+                release(corpse, slot);
         }
     }
 
-    private static void release(RagdollEntity corpse, EquipmentSlot slot, net.minecraft.world.phys.Vec3 motion) {
+    private static void release(RagdollEntity corpse, EquipmentSlot slot) {
         boolean left = (slot == EquipmentSlot.MAINHAND) == (corpse.mainArm() == HumanoidArm.LEFT);
         int part = left ? Skeleton.L_LARM : Skeleton.R_LARM;
-        double scale = corpse.size().part(part);
+        if (releaseHeld(corpse, corpse.physicsBody(), part, left, corpse.equipment(slot)))
+            corpse.setBloodEquipment(slot, ItemStack.EMPTY);
+    }
+
+    static boolean releaseHeld(net.minecraft.world.entity.Entity owner, dev.ragdoll.nm.NmBody body, int part,
+                               boolean left, ItemStack held) {
+        double scale = body.size().part(part);
         // Same absolute model-space grip as EquipmentRenderer, converted to renderer L coordinates.
-        var point = Bleeding.world(corpse.physicsBody().renderState(), part,
+        var point = Bleeding.world(body.renderState(), part,
                 new double[]{(left ? -6 : 6) * scale / 16, -12 * scale / 16, -2 * scale / 16});
-        var stack = corpse.equipment(slot).copy();
-        var drop = dev.ragdoll.forge.RagdollForge.DROPPED_WEAPON.get().create(corpse.level());
-        if (drop == null) return;
+        var stack = held.copy();
+        var drop = dev.ragdoll.forge.RagdollForge.DROPPED_WEAPON.get().create(owner.level());
+        if (drop == null) return false;
         drop.setPos(point[0],point[1],point[2]);drop.setItem(stack);
-        drop.lifespan=stack.getEntityLifespan(corpse.level());
-        var velocity = Double.isFinite(motion.lengthSqr()) ? motion : net.minecraft.world.phys.Vec3.ZERO;
-        if (velocity.lengthSqr() > .64) velocity = velocity.normalize().scale(.8);
-        var random = corpse.level().random;
-        drop.setDeltaMovement(velocity.add((random.nextDouble()-.5)*.08, -.025, (random.nextDouble()-.5)*.08));
+        drop.lifespan=stack.getEntityLifespan(owner.level());
+        drop.setDeltaMovement(releaseVelocity(HostEnvironment.vector(body.motionMc())));
         drop.setDefaultPickUpDelay();
         // Clear only after insertion succeeds; a cancelled spawn retains the original held stack.
-        if (corpse.level().addFreshEntity(drop)) corpse.setBloodEquipment(slot, ItemStack.EMPTY);
+        return owner.level().addFreshEntity(drop);
+    }
+
+    /** Pelvis velocity is in blocks per second. Ignore ordinary gait and downward collapse. */
+    static net.minecraft.world.phys.Vec3 releaseVelocity(net.minecraft.world.phys.Vec3 pelvis) {
+        var down = new net.minecraft.world.phys.Vec3(0, -.025, 0);
+        double speed = Math.max(pelvis.horizontalDistance(), pelvis.y);
+        if (!Double.isFinite(pelvis.lengthSqr()) || speed <= 4) return down;
+        double carry = Math.min(1, (speed - 4) / 4);
+        return down.add(pelvis.scale(carry * Math.min(.05, .55 / pelvis.length())));
     }
 
     static EquipmentSlot slot(int part, HumanoidArm mainArm) {

@@ -59,7 +59,13 @@ public final class AnimationCombat {
         else if(!weapon.isEmpty())idle=CombatMotion.Action.CARRY;
         float progress=0,weight=1;
         float swing=entity.getAttackAnim(delta);
-        if (!ranged(weapon) && swing > 0 && (weapon.isEmpty()
+        if (dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)) {
+            var look = mob.getViewVector(delta);
+            double[][] raised = McRig.raisedGunArms(pose, new double[]{look.x, -look.z, look.y},
+                    mob.getMainArm() == HumanoidArm.LEFT);
+            System.arraycopy(raised, McRig.SPINE, pose, McRig.SPINE, McRig.R_HAND - McRig.SPINE + 1);
+            return;
+        } else if (!ranged(weapon) && swing > 0 && (weapon.isEmpty()
                 || weapon.getItem() instanceof AxeItem || weapon.getItem() instanceof SwordItem)) {
             action=weapon.isEmpty()?CombatMotion.Action.UNARMED:
                 weapon.getItem() instanceof AxeItem?CombatMotion.Action.AXE:CombatMotion.Action.SWORD;

@@ -75,7 +75,11 @@ public final class EquipmentRenderer {
         if (stack.isEmpty()) return;
         poseStack.pushPose();
         try {
-            placeHeldItem(pose, left, tickDelta, x, y, z, poseStack);
+            if (living instanceof net.minecraft.world.entity.Mob mob && (mob.getMainArm() == HumanoidArm.LEFT) == left
+                    && mob.isAlive() && mob.hurtTime == 0 && ClientBodies.severed(mob.getId()) == 0
+                    && dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)) {
+                placeRaisedGun(pose, left, tickDelta, x, y, z, poseStack);
+            } else placeHeldItem(pose, left, tickDelta, x, y, z, poseStack);
             ItemDisplayContext mode = left ? ItemDisplayContext.THIRD_PERSON_LEFT_HAND
                     : ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
             Minecraft.getInstance().getItemRenderer().renderStatic(living, stack, mode, left, poseStack,
@@ -83,6 +87,33 @@ public final class EquipmentRenderer {
         } finally {
             poseStack.popPose();
         }
+    }
+
+    private static void placeRaisedGun(PoseSource pose, boolean left, float delta, double x, double y, double z,
+                                       PoseStack matrices) {
+        // Anchor the item at the rear grip. Sideways wrist separation must not steer the barrel.
+        org.joml.Vector3f rear = gripRelativeTo(pose, left, delta, x, y, z);
+        org.joml.Vector3f front = gripRelativeTo(pose, !left, delta, x, y, z);
+        var direction = front.sub(rear);
+        matrices.translate(rear.x, rear.y, rear.z);
+        Quaternionf head = new Quaternionf();
+        pose.lerpPart(Skeleton.HEAD, delta, new double[3], head);
+        var forward = new org.joml.Vector3f(0, 0, -1).rotate(head);
+        matrices.mulPose(Axis.YP.rotation((float)Math.atan2(-forward.x, -forward.z)));
+        matrices.mulPose(Axis.XP.rotation((float)Math.atan2(direction.y, Math.hypot(direction.x, direction.z))));
+        float size = (float)pose.size().body;
+        matrices.scale(size, size, size);
+        matrices.translate(0, 0, -.10);
+    }
+
+    private static org.joml.Vector3f gripRelativeTo(PoseSource pose, boolean left, float delta, double x, double y, double z) {
+        int part = left ? Skeleton.L_LARM : Skeleton.R_LARM;
+        double[] pos = new double[3];
+        Quaternionf rotation = new Quaternionf();
+        pose.lerpPart(part, delta, pos, rotation);
+        float scale = (float)pose.size().part(part) / 16;
+        return new org.joml.Vector3f(left ? -6 : 6, -12, -2).mul(scale).rotate(rotation)
+                .add((float)(pos[0]-x), (float)(pos[1]-y), (float)(pos[2]-z));
     }
 
     static void placeHeldItem(PoseSource pose, boolean left, float tickDelta,

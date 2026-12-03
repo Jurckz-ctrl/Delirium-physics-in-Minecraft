@@ -100,7 +100,7 @@ final class HostEnvironment {
     }
 
     static double lowStepHeight(Mob mob) {
-        return Math.min(mob.getStepHeight(), 0.6) + 1e-5;
+        return Math.min(mob.getStepHeight(), 1.0) + 1e-5;
     }
 
     enum Step {

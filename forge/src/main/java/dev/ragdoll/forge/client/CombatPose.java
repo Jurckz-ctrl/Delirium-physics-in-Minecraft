@@ -34,6 +34,8 @@ public final class CombatPose implements PoseSource {
             return physics;
         }
 
+        if (tracked != null && dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)) return physics;
+
         int shotTicks=tracked==null?-1:tracked.shotAge;
         int swingStart=tracked==null?(entity.swinging?entity.tickCount-entity.swingTime:-1):tracked.swingStarted;
         InteractionHand hand = entity.isUsingItem() ? entity.getUsedItemHand() : InteractionHand.MAIN_HAND;
@@ -50,7 +52,11 @@ public final class CombatPose implements PoseSource {
         float progress;
         float weight;
         float shotAge = shotTicks + tickDelta;
-        if (isRanged(weapon) && shotTicks >= 0 && shotAge < CombatMotion.SHOT_TICKS) {
+        if (dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)) {
+            hand = InteractionHand.MAIN_HAND;
+            action = Action.CROSSBOW_HOLD;
+            progress = weight = 1;
+        } else if (isRanged(weapon) && shotTicks >= 0 && shotAge < CombatMotion.SHOT_TICKS) {
             action = weapon.getItem() instanceof BowItem ? Action.BOW_RELEASE : Action.RELEASE;
             progress = shotAge / CombatMotion.SHOT_TICKS;
             weight = Mth.clamp((CombatMotion.SHOT_TICKS - shotAge) / 4, 0, 1);

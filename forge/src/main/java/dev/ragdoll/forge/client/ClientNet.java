@@ -20,6 +20,14 @@ public final class ClientNet {
         else ClientBodies.receive(id, state, combatAllowed, shotAge);  // living body, possibly before spawn
     }
 
+    public static void corpseCreated(int id) {
+        var level = Minecraft.getInstance().level;
+        if (level != null && level.getEntity(id) instanceof net.minecraft.world.entity.LivingEntity host) {
+            host.getPersistentData().putBoolean("RagdollCorpseCreated", true);
+            ClientBodies.remove(id);
+        }
+    }
+
     public static void drop(int id) {
         ClientBodies.remove(id);
         var level = Minecraft.getInstance().level;

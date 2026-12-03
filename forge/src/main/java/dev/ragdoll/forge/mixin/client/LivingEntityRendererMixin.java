@@ -27,6 +27,10 @@ public abstract class LivingEntityRendererMixin {
             at = @At("HEAD"), cancellable = true)
     private void activeragdoll$renderBody(LivingEntity entity, float yaw, float partialTick, PoseStack poseStack,
                                           MultiBufferSource buffers, int light, CallbackInfo ci) {
+        if (entity.getPersistentData().getBoolean("RagdollCorpseCreated")) {
+            ci.cancel();
+            return;
+        }
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
         boolean experimental = BodyManager.animatedLocomotion();
         boolean animated = tracked == null && BodyManager.isAnimatedHost(entity);

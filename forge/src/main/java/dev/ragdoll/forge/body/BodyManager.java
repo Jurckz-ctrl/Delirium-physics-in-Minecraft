@@ -103,7 +103,7 @@ public final class BodyManager {
         final Mob mob;
         final NmBody body;
         int terrainTimer, reactionTick, stableTicks, slowWalkTicks, airTick, braceTick, vehicleHitTick = -20;
-        int walkResumeAt, playerContactUntil, lowStepUntil;
+        int walkResumeAt, playerContactUntil, lowStepUntil, jumpAssistUntil;
         int handSupportUntil, handSupportReadyAt;
         int attackSwingUntil, attackBalanceUntil;
         int lastTerrainImpact = -IMPACT_COOLDOWN;
@@ -173,9 +173,11 @@ public final class BodyManager {
                 body.stopWalking();
                 walking = false;
             }
+            setStepAssist(mob, false);
             locomotion = false;
             guided = false;
             airborneGuidance = false;
+            jumpAssistUntil = 0;
             reactionTick = body.ticks;
             body.refreshWaterAfterReaction();
         }
@@ -309,6 +311,7 @@ public final class BodyManager {
                 GOLEM_CORPSES.remove(m);
                 Host h = ACTIVE.remove(m);
                 if (h != null) {
+                    setStepAssist(m, false);
                     GravityGun.releaseTarget(m);
                     if (m.isAlive() && m.getRemovalReason() != null && !m.getRemovalReason().shouldDestroy()) {
                         saveSuspendedPose(h);
@@ -331,6 +334,8 @@ public final class BodyManager {
         bus.addListener((PlayerEvent.StartTracking event) -> {
             Entity entity = event.getTarget();
             if (!(event.getEntity() instanceof ServerPlayer player)) return;
+            if (entity.getPersistentData().getBoolean("RagdollCorpseCreated"))
+                Net.toPlayer(player, new Net.CorpseCreated(entity.getId()));
             if (Wounds.has(entity)) Wounds.send(entity, player);
             if(entity.getPersistentData().contains(BloodMarks.KEY))dev.ragdoll.forge.net.Net.toPlayer(player,new dev.ragdoll.forge.net.Net.Marks(entity.getId(),BloodMarks.data(entity)));
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
@@ -408,9 +413,26 @@ public final class BodyManager {
                 || mob.isInWater() || mob.isInLava() || mob.onClimbable()) return false;
         HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, x, z);
         // MoveControl also tests the highest part of the current block, even on an open lower tread.
+        double rise = y - mob.getY();
+        if (step == HostEnvironment.Step.BLOCKED && mob.onGround() && !mob.getNavigation().isDone()
+                && rise > HostEnvironment.lowStepHeight(mob) && rise <= 1.001
+                && HostEnvironment.canStandAt(level, mob, new Vec3(x, y, z))) {
+            h.jumpAssistUntil = mob.tickCount + 14;
+        }
         return step.rises()
                 || (step != HostEnvironment.Step.BLOCKED && y - mob.getY() <= HostEnvironment.lowStepHeight(mob)
                     && HostEnvironment.onStairTread(level, mob));
+    }
+
+    private static final java.util.UUID STEP_ASSIST = java.util.UUID.fromString("87de458c-7b69-401a-8d32-d990ea721d6e");
+
+    private static void setStepAssist(Mob mob, boolean active) {
+        var attribute = mob.getAttribute(net.minecraftforge.common.ForgeMod.STEP_HEIGHT_ADDITION.get());
+        if (attribute == null) return;
+        attribute.removeModifier(STEP_ASSIST);
+        double extra = 1 - mob.getStepHeight();
+        if (active && extra > 0) attribute.addTransientModifier(new net.minecraft.world.entity.ai.attributes.AttributeModifier(
+                STEP_ASSIST, "Physical walking step height", extra, net.minecraft.world.entity.ai.attributes.AttributeModifier.Operation.ADDITION));
     }
 
     private static void stopMovementInput(Mob mob) {
@@ -522,6 +544,7 @@ public final class BodyManager {
         }
         h.terrainTimer = TERRAIN_INTERVAL;
         ACTIVE.put(mob, h);
+        setStepAssist(mob, h.locomotion);
         LAST_GAIT.remove(mob);
         return h;
     }
@@ -651,12 +674,12 @@ public final class BodyManager {
                         && !ACTIVE.containsKey(e) && inSimulationRange(level, e))) {
             try {
                 HostEnvironment.Vehicle threat = HostEnvironment.threat(level, mob);
-                if (mob.getPersistentData().contains(SUSPENDED_POSE) || mob.getPersistentData().getInt(Dismemberment.KEY)!=0 || mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
+                if (LimbInjuries.active(mob) || mob.getPersistentData().contains(SUSPENDED_POSE) || mob.getPersistentData().getInt(Dismemberment.KEY)!=0 || mob.isOnFire() || longFall(level, mob, mob.getDeltaMovement().y) || threat != null) {
                     Host h = ensure(mob, level);
                     if (h != null && threat != null) h.vehicle = threat.entity();
                 } else if (mob.tickCount >= WALK_RETRY.getOrDefault(mob, 0)
                         && (animated ? mob.onGround() && wantsPhysicalReach(mob)
-                        : HostEnvironment.walking(mob) || mob.onGround() && bowTarget(mob) != null)) {
+                        : HostEnvironment.walking(mob) || mob.onGround() && rangedTarget(mob) != null)) {
                     ensure(mob, level, true);
                 }
                 if (isAnimatedHost(mob) && !ACTIVE.containsKey(mob)) publishAnimationGait(mob);
@@ -730,7 +753,8 @@ public final class BodyManager {
     private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
-        if (h.locomotion && b.severedMask() == 0 && HostTypes.usesNativePose(mob)) return false;
+        boolean injured = LimbInjuries.update(mob, b);
+        if (!injured && h.locomotion && b.severedMask() == 0 && HostTypes.usesNativePose(mob)) return false;
         Bleeding.tick(mob,b);
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
@@ -784,6 +808,17 @@ public final class BodyManager {
         boolean yieldMovement = playerContact || b.hasPendingBodyImpact()
                 && (!steadyFootwork || b.pendingBodyClosingSpeed() > 3.25);
         if (yieldMovement) step = StepWalk.NONE;
+        // Vanilla resolves a full step in one movement. Lift the whole rig by the same
+        // displacement before the next collision solve so its legs cannot remain inside the riser.
+        boolean fullRise = h.locomotion && !yieldMovement && vehicle == null && h.air == Air.NONE
+                && mob.onGround() && movement.y > .6 && movement.y <= 1.001;
+        if (fullRise) {
+            b.finishStepSupport();
+            beginGuidance(h);
+            b.followNavigation(HostEnvironment.xyz(vanillaFeet.add(0, b.standingHipHeight(), 0)), new double[3]);
+            b.startNavigationLanding();
+            step = StepWalk.NONE;
+        }
         boolean lowStep = !yieldMovement && (step == StepWalk.GUIDED || steppingOver || b.clearingStepObstacle());
         boolean followBalance = yieldMovement || (attackBalance && !lowStep);
         if (!lowStep && b.finishStepSupport()) {
@@ -792,7 +827,14 @@ public final class BodyManager {
             else b.resumeFromStairs(HostEnvironment.v3(movement));
         }
         Vec3 walkingDirection = Vec3.ZERO;
-        if (lowStep) {
+        boolean assistJump = !mob.onGround() && mob.tickCount < h.jumpAssistUntil && h.locomotion
+                && h.air == Air.NONE && !yieldMovement && vehicle == null && !lowStep && mob.fallDistance < .6f;
+        if (yieldMovement || vehicle != null || h.air != Air.NONE) h.jumpAssistUntil = 0;
+        if (assistJump) {
+            beginGuidance(h);
+            h.airborneGuidance = true;
+            if (!b.navigationLanding()) b.startNavigationLanding();
+        } else if (lowStep) {
             guideLowStep(level, h, vanillaFeet, movement, route, steppingOver ? obstacle : null);
         } else if (h.locomotion) {
             if (followBalance && mob.onGround() && !h.airborneGuidance && !b.navigationLanding()) {
@@ -804,10 +846,12 @@ public final class BodyManager {
             }
         }
         boolean landing = b.navigationLanding();
-        if (landing) b.guideNavigationLanding(HostEnvironment.xyz(vanillaFeet), mob.yBodyRot);
+        if (landing) b.guideNavigationLanding(HostEnvironment.xyz(vanillaFeet), mob.yBodyRot, assistJump);
         Vec3 aim = h.locomotion && h.air == Air.NONE && h.attackSwingUntil == 0 && h.handSupport == null
-                && !h.burning && !h.bracing && !lowStep && !landing ? bowTarget(mob) : null;
-        b.aimAt(aim == null ? null : HostEnvironment.xyz(aim));
+                && !h.burning && !h.bracing && !lowStep && !landing ? rangedTarget(mob) : null;
+        boolean soldierAim = aim != null && dev.ragdoll.forge.compat.HundredYearsWar.holdingGun(mob);
+        if (soldierAim) b.aimGunAt(HostEnvironment.xyz(aim), mob.getMainArm() == net.minecraft.world.entity.HumanoidArm.LEFT);
+        else b.aimAt(aim == null ? null : HostEnvironment.xyz(aim));
         if (aim == null && h.attackSwingUntil == 0 && h.combatPoseAllowed() && !yieldMovement && !bodyContact && !lowStep
                 && (b.severedMask() & 0x3c) == 0 && wantsPhysicalReach(mob)) {
             b.reachAt(HostEnvironment.xyz(meleeTargetPoint(mob, mob.getTarget())));
@@ -815,6 +859,8 @@ public final class BodyManager {
         boolean free = h.locomotion && h.air == Air.NONE && h.attackSwingUntil == 0 && h.handSupport == null
                 && !h.burning && !h.bracing && !lowStep && !landing && !followBalance && mob.onGround();
         Vec3 face = free ? facingTarget(h, aim, movement) : null;
+        // While the rig supports the host, vanilla onGround can be false even on flat terrain.
+        if (aim != null && !bodyContact && vehicle == null) face = aim;
         b.faceToward(face == null ? null : HostEnvironment.xyz(face));
         boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
@@ -887,12 +933,17 @@ public final class BodyManager {
         if (floating) {
             b.resetGetUpWait();
             // A swimmer resumes vanilla navigation once the physical hit reaction has settled.
-            if (HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
+            if (!injured && HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
                     && b.ticks - h.reactionTick >= 12 && b.movingSlowly(1.25)) return false;
         } else {
             updateRecovery(level, h, hips);
         }
-        if(canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
+        if(!injured && canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
+        if (soldierAim && !AnimationOptions.physicalTurning() && !bodyContact && vehicle == null && !b.fallen()) {
+            b.alignStandingAim(HostEnvironment.xyz(aim));
+            double[] forward = b.facingMc();
+            mob.setYBodyRot((float) Math.toDegrees(Math.atan2(-forward[0], forward[1])));
+        }
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
         return true;
@@ -956,6 +1007,7 @@ public final class BodyManager {
             mob.setPos(feet.x, feet.y, feet.z);
             mob.setOnGround(true);
             h.locomotion = true;
+            setStepAssist(mob, true);
             if (h.interruptedDestination != null) {
                 if (mob.getNavigation().isDone() && mob.getTarget() == h.interruptedTarget
                         && (h.interruptedTarget == null || h.interruptedTarget.isAlive())) {
@@ -982,9 +1034,14 @@ public final class BodyManager {
      * Where an archer holding a bow at a live target aims (the target's upper chest), else null. Vanilla's skeleton
      * raises its arms whenever it's aggressive with a bow in hand; the physical body does the same, between shots too.
      */
-    static Vec3 bowTarget(Mob mob) {
-        if (!mob.isAggressive() || !mob.isHolding(stack -> stack.getItem() instanceof BowItem)) return null;
-        LivingEntity target = mob.getTarget();
+    static Vec3 rangedTarget(Mob mob) {
+        boolean gun = dev.ragdoll.forge.compat.HundredYearsWar.holdingGun(mob);
+        LivingEntity target = gun ? dev.ragdoll.forge.compat.HundredYearsWar.aimTarget(mob) : mob.getTarget();
+        if (gun && (target == null || !target.isAlive())) {
+            return dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)
+                    ? mob.getEyePosition().add(mob.getViewVector(1).scale(12)) : null;
+        }
+        if (!gun && !(mob.isAggressive() && mob.isHolding(stack -> stack.getItem() instanceof BowItem || stack.getItem() instanceof net.minecraft.world.item.CrossbowItem))) return null;
         if (target == null || !target.isAlive()) return null;
         return target.position().add(0, target.getBbHeight() * 0.7, 0);
     }
@@ -1002,12 +1059,14 @@ public final class BodyManager {
     static Vec3 facingTarget(Host h, Vec3 aim, Vec3 movement) {
         Mob mob = h.mob;
         if (aim != null) return aim;
+        LivingEntity target = dev.ragdoll.forge.compat.HundredYearsWar.target(mob);
+        if (!h.walking && target != null && target.isAlive() && dev.ragdoll.forge.compat.HundredYearsWar.profile(mob) != null
+                && target.distanceToSqr(mob) < FACE_TARGET_RANGE * FACE_TARGET_RANGE) return target.getEyePosition();
         if (h.walking) return null;
         Vec3 flat = movement.multiply(1, 0, 1);
         if (h.guided && flat.lengthSqr() > 0.02 * 0.02) {
             return mob.getEyePosition().add(flat.normalize().scale(3));
         }
-        LivingEntity target = mob.getTarget();
         if (target != null && target.isAlive() && target.distanceToSqr(mob) < FACE_TARGET_RANGE * FACE_TARGET_RANGE) {
             return target.getEyePosition();
         }
@@ -1083,6 +1142,7 @@ public final class BodyManager {
             h.guidedHipHeight = b.standingHipHeight();
         }
         if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
+                && (balanceStep || rangedTarget(h.mob) == null)
                 && (balanceStep || HostEnvironment.walking(h.mob) || b.navigationTurning() && HostEnvironment.walkablePath(h.mob))) {
             Vec3 direction = h.mob.getNavigation().getPath().getNextEntityPos(h.mob)
                     .subtract(h.lastFeet).multiply(1, 0, 1).normalize();
@@ -1101,7 +1161,7 @@ public final class BodyManager {
         }
         Vec3 flat = movement.multiply(1, 0, 1);
         if (!h.airborneGuidance && !b.navigationLanding() && b.ticks >= h.walkResumeAt
-                && flat.lengthSqr() > STRAFE_MIN_STEP * STRAFE_MIN_STEP && bowTarget(h.mob) != null) {
+                && flat.lengthSqr() > STRAFE_MIN_STEP * STRAFE_MIN_STEP && rangedTarget(h.mob) != null) {
             // An archer strafing round its target (no path): the balancer steps after its centre of mass while the
             // body keeps facing the target. Pulling the whole body to vanilla's position instead slides its feet
             // and tips it over its pelvis when the strafe turns about.
@@ -1316,6 +1376,7 @@ public final class BodyManager {
 
     private static void release(Host h) {
         if (!ACTIVE.remove(h.mob, h)) return;
+        setStepAssist(h.mob, false);
         GravityGun.releaseTarget(h.mob);
         BodyIO.sendDrop(h.mob);
         h.body.destroy();
@@ -1903,6 +1964,7 @@ public final class BodyManager {
         ArrowImpact impact = arrow == null ? null : h.lethalArrow != null && h.lethalArrow.arrow() == arrow
                 ? h.lethalArrow : arrowImpact(mob, h.body, arrow);
         ACTIVE.remove(mob);
+        setStepAssist(mob, false);
         GravityGun.releaseTarget(mob);
         h.body.die();
         RagdollEntity r = new RagdollEntity(RagdollForge.RAGDOLL.get(), level);
@@ -1914,13 +1976,13 @@ public final class BodyManager {
             BodyIO.sendDrop(mob);
             return false;
         }
-        CorpseEquipment.releaseOnDeath(r, mob.getDeltaMovement());
         Wounds.transfer(mob, r);
         Bleeding.transfer(mob,r);
         if (impact != null) {
             applyArrowImpact(r, h.body, impact, 0);
             h.body.carryArrowImpact(HostEnvironment.xyz(impact.velocity()));
         }
+        CorpseEquipment.releaseOnDeath(r);
         GUN_HITS.transfer(mob, r, source.getDirectEntity());
         if (source.getDirectEntity() instanceof IronGolem) GOLEM_CORPSES.put(mob, r);
         return true;

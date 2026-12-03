@@ -38,10 +38,12 @@ public final class Bleeding {
 
     /** Add a persistent wound at the already confirmed impact. Initial spray belongs to the hit caller. */
     public static void impact(Entity owner,NmBody body,Wounds.Entry entry,float damage,String kind) {
+        if (entry != null) LimbInjuries.hit(owner, entry.part(), damage);
         if (entry != null) add(owner, body, entry.part(), entry.world(), hitDuration(damage), false, kind);
     }
 
     static void gunHit(Entity owner, NmBody body, int part, double[] point, float damage) {
+        LimbInjuries.hit(owner, part, damage);
         add(owner, body, part, point, hitDuration(damage), false, "gun");
     }
 
