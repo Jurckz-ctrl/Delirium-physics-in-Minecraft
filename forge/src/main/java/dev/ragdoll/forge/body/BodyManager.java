@@ -11,6 +11,7 @@ import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.nm.NmSystem;
 import dev.ragdoll.nm.McRig;
 import dev.ragdoll.physics.BipedSize;
+import dev.ragdoll.physics.Skeleton;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceKey;
@@ -237,6 +238,16 @@ public final class BodyManager {
 
     public static boolean hasPhysicalBody(Entity target) {
         return projectileBody(target) != null;
+    }
+
+    /** Null leaves the vanilla eye-position check in charge of upright or untracked mobs. */
+    public static Boolean physicalSuffocation(Mob mob, ServerLevel level) {
+        Host host = ACTIVE.get(mob);
+        if (host == null || host.locomotion) return null;
+        Vec3 head = HostEnvironment.vector(host.body.headCenterMc());
+        // Only the inner part of the head counts. Brushing a wall or floor is normal contact.
+        double width = .22 * host.body.size().part(Skeleton.HEAD);
+        return level.collidesWithSuffocatingBlock(mob, AABB.ofSize(head, width, width, width));
     }
 
     public static boolean hasProjectileBody(Entity target) {
@@ -770,10 +781,11 @@ public final class BodyManager {
         b.updateLivingHealth(nmHealth(mob));
         if (GravityGun.update(mob, b)) {
             b.setHostMovers(playerBoxes(level, BodyIO.bounds(b.renderState(), b.size(), b.severedMask()).inflate(1.5)), null, false);
+            Vec3 before = HostEnvironment.vector(b.hipsMc());
             b.tick(false);
             if (!b.finite()) throw new IllegalStateException("non-finite held physics pose");
-            double[] hips = b.hipsMc();
-            mob.setPos(hips[0], hips[1] - b.standingHipHeight(), hips[2]);
+            Vec3 hips = resolveTerrainMotion(level, h, before);
+            moveReactionHost(level, h, hips, hips.y - b.standingHipHeight());
             mob.setDeltaMovement(Vec3.ZERO);
             mob.setOnGround(false);
             mob.fallDistance = 0;
@@ -810,7 +822,7 @@ public final class BodyManager {
         boolean yieldMovement = playerContact || b.hasPendingBodyImpact()
                 && (!steadyFootwork || b.pendingBodyClosingSpeed() > 3.25);
         if (yieldMovement) step = StepWalk.NONE;
-        // Vanilla resolves a full step in one movement. Lift the whole rig by the same
+        // Vanilla resolves a half- or full-block rise in one movement. Lift the whole rig by the same
         // displacement before the next collision solve so its legs cannot remain inside the riser.
         boolean steppedUp = h.locomotion && !yieldMovement && vehicle == null && h.air == Air.NONE
                 && mob.onGround() && movement.y >= .499 && movement.y <= 1.001;
@@ -831,6 +843,7 @@ public final class BodyManager {
             h.lowStepUntil = 0;
             if (settle) {
                 beginGuidance(h);
+                h.guidedHipHeight = b.standingHipHeight();
                 b.startNavigationLanding();
             } else if (yieldMovement) b.startWalking();
             else b.resumeFromStairs(HostEnvironment.v3(movement));
@@ -876,6 +889,7 @@ public final class BodyManager {
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
         if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
+        Vec3 before = HostEnvironment.vector(b.hipsMc());
         b.tick(idle, free && h.walking && step == StepWalk.NONE && vehicle == null);
         if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
 
@@ -895,7 +909,8 @@ public final class BodyManager {
         }
 
         if (h.followingLaunch()) b.followLaunchHeight(vanillaFeet.y + h.launchHipHeight, mob.getDeltaMovement().y * 20);
-        Vec3 hips = HostEnvironment.vector(b.hipsMc());
+        Vec3 hips = b.phase == NmBody.Phase.ACTIVE && h.ledge == null
+                ? resolveTerrainMotion(level, h, before) : HostEnvironment.vector(b.hipsMc());
         if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.onGround()
                 && (b.fallen() || b.headMc()[1] - hips.y < 0.40 * b.size().body)) {
             // Navigation is paused while recovering. Preserve the route that was interrupted by losing balance.
@@ -915,7 +930,7 @@ public final class BodyManager {
             mob.getNavigation().stop();
             mob.setDeltaMovement(Vec3.ZERO);
             mob.setOnGround(false);
-            mob.setPos(hips.x, hips.y - 0.4 * b.size().body, hips.z);
+            moveReactionHost(level, h, hips, hips.y - 0.4 * b.size().body);
         } else {
             mob.getNavigation().stop();
             double y = h.riseFeet != null ? h.riseFeet.y : mob.getY();
@@ -936,7 +951,8 @@ public final class BodyManager {
                 vy = Math.min(-0.08, b.verticalSpeed() / 20);
             }
             mob.setDeltaMovement(0, vy, 0);
-            mob.setPos(feet.x, feet.y, feet.z);
+            if (h.ledge != null) mob.setPos(feet.x, feet.y, feet.z);
+            else moveReactionHost(level, h, hips, feet.y);
             if (h.riseFeet != null) mob.setOnGround(true);
         }
         if (floating) {
@@ -956,6 +972,26 @@ public final class BodyManager {
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
         return true;
+    }
+
+    private static Vec3 resolveTerrainMotion(ServerLevel level, Host h, Vec3 before) {
+        Vec3 hips = HostEnvironment.vector(h.body.hipsMc());
+        double scale = h.body.size().body;
+        Vec3 resolved = HostEnvironment.resolveBodyMovement(level, h.mob, before, hips, .34 * scale, .18 * scale);
+        Vec3 correction = resolved.subtract(hips);
+        if (correction.lengthSqr() > 1e-8) h.body.correctTerrainOverlap(HostEnvironment.xyz(correction));
+        return resolved;
+    }
+
+    private static void moveReactionHost(ServerLevel level, Host h, Vec3 hips, double feetY) {
+        Mob mob = h.mob;
+        // Keep the lower part of the vanilla entity on the same side of the wall as the physical body.
+        // Checking the full standing box here would catch the entity on low ceilings.
+        double anchorY = Math.max(hips.y, feetY + .10);
+        Vec3 from = new Vec3(mob.getX(), anchorY, mob.getZ());
+        Vec3 to = new Vec3(hips.x, anchorY, hips.z);
+        Vec3 resolved = HostEnvironment.resolveBodyMovement(level, mob, from, to, mob.getBbWidth(), .18);
+        mob.setPos(resolved.x, feetY, resolved.z);
     }
 
     private static void updateRecovery(ServerLevel level, Host h, Vec3 hips) {
@@ -1202,7 +1238,7 @@ public final class BodyManager {
         Vec3 next = new Vec3(hips.x, feet.y, hips.z);
         if (followBalance && h.mob.onGround()) {
             h.slowWalkTicks = 0;
-            Vec3 root = HostEnvironment.safeWalk(level, h.mob, next) ? next : h.lastFeet;
+            Vec3 root = HostEnvironment.safeWalk(level, h.mob, next) ? next : feet;
             h.mob.setPos(root.x, feet.y, root.z);
             return;
         }
@@ -1242,7 +1278,10 @@ public final class BodyManager {
                         h.mob.fallDistance = 0;
                     }
                 } else if (turning) {
-                    h.mob.setPos(h.lastFeet.x, feet.y, h.lastFeet.z);
+                    Vec3 previous = new Vec3(h.lastFeet.x, feet.y, h.lastFeet.z);
+                    if (HostEnvironment.safeWalk(level, h.mob, previous)) {
+                        h.mob.setPos(previous.x, previous.y, previous.z);
+                    }
                 }
                 return;
             }

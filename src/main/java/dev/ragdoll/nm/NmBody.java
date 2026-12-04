@@ -892,6 +892,16 @@ public final class NmBody {
         shiftBody(dirToNm(offset), dirToNm(change), false);
     }
 
+    /** Apply the block solver's correction, preserving motion along the surface. */
+    public void correctTerrainOverlap(double[] offset) {
+        double[] motion = motionMc();
+        double[] change = new double[3];
+        for (int axis = 0; axis < 3; axis++) {
+            if (offset[axis] * motion[axis] < 0) change[axis] = -motion[axis];
+        }
+        shiftBody(dirToNm(offset), dirToNm(change), false);
+    }
+
     private void shiftBody(double[] offset, double[] motionChange, boolean stopDescent) {
         int parts = 21;
         float[] transforms = new float[parts * 7];
@@ -973,6 +983,10 @@ public final class NmBody {
 
     public double[] headMc() {
         return boneMc(McRig.HEAD_B);
+    }
+
+    public double[] headCenterMc() {
+        return toMc(McRig.headCenter(bones[McRig.HEAD_B], size));
     }
 
     public boolean finite() {

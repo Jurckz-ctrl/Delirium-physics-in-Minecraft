@@ -17,6 +17,7 @@ import net.minecraft.world.level.pathfinder.Path;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.Shapes;
 
 import java.util.List;
 
@@ -186,6 +187,18 @@ final class HostEnvironment {
                 && solidBetween(level, mob, feet.add(0, 0.05, 0), feet.add(0, -0.30, 0));
     }
 
+    static Vec3 resolveBodyMovement(ServerLevel level, Mob mob, Vec3 from, Vec3 to, double width, double height) {
+        AABB core = AABB.ofSize(from, width, height, width);
+        Vec3 movement = to.subtract(from);
+        if (!level.getBlockCollisions(mob, core.expandTowards(movement)).iterator().hasNext()) return to;
+        if (level.getBlockCollisions(mob, core.deflate(1e-5)).iterator().hasNext()) {
+            // A loaded pose or a newly placed block can already overlap the core before the sweep.
+            return level.findFreePosition(mob, Shapes.create(AABB.ofSize(from, 2, 1.5, 2)), from,
+                    width + .002, height + .002, width + .002).orElse(to);
+        }
+        return from.add(Entity.collideBoundingBox(mob, movement, core, level, List.of()));
+    }
+
     static Vec3 standingSpot(ServerLevel level, Mob mob, Vec3 hips) {
         double scale = HostTypes.size(mob).body;
         AABB area = new AABB(hips.add(-0.45, -0.95 * scale, -0.45), hips.add(0.45, 0.22 * scale, 0.45));
@@ -199,10 +212,19 @@ final class HostEnvironment {
                 Vec3 spot = new Vec3(Mth.clamp(hips.x, block.minX + marginX, block.maxX - marginX), block.maxY,
                         Mth.clamp(hips.z, block.minZ + marginZ, block.maxZ - marginZ));
                 double distance = hips.distanceToSqr(spot);
-                if (distance < nearestDistance && canStandAt(level, mob, spot)) {
-                    nearest = spot;
-                    nearestDistance = distance;
+                if (distance >= nearestDistance) continue;
+                if (!canStandAt(level, mob, spot)) {
+                    // A lying pelvis can settle closer to the wall than an upright hitbox can fit.
+                    double halfWidth = mob.getBbWidth() / 2 + .02;
+                    marginX = Math.min(halfWidth, block.getXsize() / 2);
+                    marginZ = Math.min(halfWidth, block.getZsize() / 2);
+                    spot = new Vec3(Mth.clamp(hips.x, block.minX + marginX, block.maxX - marginX), block.maxY,
+                            Mth.clamp(hips.z, block.minZ + marginZ, block.maxZ - marginZ));
+                    distance = hips.distanceToSqr(spot);
+                    if (distance >= nearestDistance || !canStandAt(level, mob, spot)) continue;
                 }
+                nearest = spot;
+                nearestDistance = distance;
             }
         }
         return nearest;

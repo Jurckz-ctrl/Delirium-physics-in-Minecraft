@@ -482,17 +482,11 @@ public final class McRig {
     public static double[] renderState(double[][] bones, double[] origin, BipedSize size) {
         double[] st = new double[PARTS * 7];
         for (int p = 0; p < PARTS; p++) {
-            int b = PART_BONE[p];
-            double[] bq = {bones[b][3], bones[b][4], bones[b][5], bones[b][6]};
-            double[] bp = {bones[b][0], bones[b][1], bones[b][2]};
+            double[] bone = bones[PART_BONE[p]];
+            double[] bq = rotation(bone);
             double[] qNm = M.qMul(bq, PART_ROT[p]);
             double partScale = size.part(p);
-            double[] offset = M.mul(M.sub(PART_CENTER[p], BIND[b]), partScale);
-            if (p == HEAD) {
-                // The bigger baby head grows from the neck, where the vanilla model pivots.
-                offset = M.add(offset, M.mul(M.sub(BIND[b], BIND[NECK]), partScale - size.body));
-            }
-            double[] cNm = M.add(M.mul(bp, size.body), M.rot(bq, offset));
+            double[] cNm = partCenter(p, bone, bq, size);
             double[] cMc = {cNm[0] + origin[0], cNm[2] + origin[1], -cNm[1] + origin[2]};
             double[] qMc = nmToMcRot(qNm);
             double[] t = M.sub(cMc, M.rot(qMc, M.mul(BIND_CENTER[p], partScale)));
@@ -501,5 +495,20 @@ public final class McRig {
             st[o + 3] = qMc[0]; st[o + 4] = qMc[1]; st[o + 5] = qMc[2]; st[o + 6] = qMc[3];
         }
         return st;
+    }
+
+    static double[] headCenter(double[] headBone, BipedSize size) {
+        return partCenter(HEAD, headBone, rotation(headBone), size);
+    }
+
+    private static double[] partCenter(int part, double[] bone, double[] rotation, BipedSize size) {
+        int joint = PART_BONE[part];
+        double partScale = size.part(part);
+        double[] offset = M.mul(M.sub(PART_CENTER[part], BIND[joint]), partScale);
+        if (part == HEAD) {
+            // The bigger baby head grows from the neck, where the vanilla model pivots.
+            offset = M.add(offset, M.mul(M.sub(BIND[joint], BIND[NECK]), partScale - size.body));
+        }
+        return M.add(M.mul(new double[]{bone[0], bone[1], bone[2]}, size.body), M.rot(rotation, offset));
     }
 }

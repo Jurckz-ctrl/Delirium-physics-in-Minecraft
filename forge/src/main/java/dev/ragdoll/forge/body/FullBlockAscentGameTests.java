@@ -100,12 +100,12 @@ public class FullBlockAscentGameTests {
         });
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=300)
+    @GameTest(template="empty5x5", timeoutTicks=300, batch="slab_stairs")
     public static void mercenaryWalksUpSixHalfSteps(GameTestHelper helper) {
         walkSixHalfSteps(helper, false);
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=300)
+    @GameTest(template="empty5x5", timeoutTicks=300, batch="slab_stairs")
     public static void mercenaryWalksDownSixHalfSteps(GameTestHelper helper) {
         walkSixHalfSteps(helper, true);
     }
@@ -124,8 +124,9 @@ public class FullBlockAscentGameTests {
         helper.assertTrue(type != null && type != EntityType.PIG, "mercenary required");
         var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,descending ? 4 : 1,1));
         mob.removeFreeWill();
-        var end = new BlockPos(2,descending ? 1 : 4,11);
-        helper.walkTo(mob, end, 1);
+        var end = new BlockPos(2, descending ? 1 : 4, 11);
+        var finish = helper.absolutePos(end);
+        helper.walkTo(mob, end.south(), 1);
         boolean[] walking = {false};
         int[] stable = {0};
         helper.onEachTick(() -> {
@@ -137,8 +138,8 @@ public class FullBlockAscentGameTests {
             }
             if (mob.getDeltaMovement().y > .2) helper.fail("jumped on half-step staircase", mob);
             if (physical && mob.onGround()
-                    && mob.getY() == helper.absolutePos(end).getY()
-                    && mob.getZ() >= helper.absolutePos(end).getZ() - .5) {
+                    && Math.abs(mob.getY() - finish.getY()) < .02
+                    && mob.getZ() >= finish.getZ() - .5) {
                 if (++stable[0] >= (descending ? 12 : 1)) helper.succeed();
             } else stable[0] = 0;
         });

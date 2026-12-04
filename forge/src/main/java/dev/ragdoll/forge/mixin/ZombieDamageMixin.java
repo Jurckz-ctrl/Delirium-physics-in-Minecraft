@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.mixin;
 
 import dev.ragdoll.forge.body.BodyManager;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
@@ -12,6 +13,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LivingEntity.class)
 abstract class ZombieDamageMixin {
+    @Inject(method = "isInWall", at = @At("HEAD"), cancellable = true)
+    private void activeragdoll$checkPhysicalHead(CallbackInfoReturnable<Boolean> cir) {
+        if ((Object) this instanceof Mob mob && mob.level() instanceof ServerLevel level
+                && !mob.noPhysics && !mob.isSleeping()) {
+            Boolean suffocating = BodyManager.physicalSuffocation(mob, level);
+            if (suffocating != null) cir.setReturnValue(suffocating);
+        }
+    }
+
     @Inject(method = "actuallyHurt", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/LivingEntity;setHealth(F)V", shift = At.Shift.AFTER))
     private void activeragdoll$reactToHealthDamage(DamageSource source, float amount, CallbackInfo ci) {
