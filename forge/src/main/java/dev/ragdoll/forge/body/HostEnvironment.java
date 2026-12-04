@@ -199,6 +199,11 @@ final class HostEnvironment {
         return from.add(Entity.collideBoundingBox(mob, movement, core, level, List.of()));
     }
 
+    static boolean overlapsBlock(ServerLevel level, Entity entity, Vec3 center, double width, double height) {
+        AABB core = AABB.ofSize(center, width, height, width).deflate(1e-5);
+        return level.getBlockCollisions(entity, core).iterator().hasNext();
+    }
+
     static Vec3 standingSpot(ServerLevel level, Mob mob, Vec3 hips) {
         double scale = HostTypes.size(mob).body;
         AABB area = new AABB(hips.add(-0.45, -0.95 * scale, -0.45), hips.add(0.45, 0.22 * scale, 0.45));

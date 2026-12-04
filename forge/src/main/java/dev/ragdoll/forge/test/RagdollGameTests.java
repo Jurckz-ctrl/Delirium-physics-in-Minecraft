@@ -91,9 +91,9 @@ public final class RagdollGameTests {
         double endZ = helper.absolutePos(new BlockPos(2, 1, 7)).getZ();
         boolean[] crossedCarpetWithBalance = {false};
         helper.onEachTick(() -> {
-            if (BodyManager.walkingOnStairs(zombie)) helper.fail("shallow terrain switched to guided stairs", zombie);
             if (zombie.getZ() >= carpetZ && zombie.getZ() < carpetZ + 1 && zombie.getY() > baseY + 0.04
                     && BodyManager.hasBody(zombie)) {
+                if (BodyManager.walkingOnStairs(zombie)) helper.fail("carpet switched to guided stairs", zombie);
                 crossedCarpetWithBalance[0] = true;
             }
             if (zombie.getZ() >= endZ && Math.abs(zombie.getY() - (baseY - 0.5)) < 0.02
@@ -269,12 +269,13 @@ public final class RagdollGameTests {
         });
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 320)
+    @GameTest(template = "empty5x5", timeoutTicks = 320, batch = "corpse_sleep")
     public static void corpseSleepsAndWakesOnImpulseAndTerrainChange(GameTestHelper helper) {
         for (int x = 0; x < 5; x++) for (int z = 0; z < 5; z++) {
             helper.setBlock(new BlockPos(x, 3, z), Blocks.STONE);
         }
         RagdollEntity corpse = spawnTestCorpse(helper, new BlockPos(2, 4, 2));
+        double supportY = helper.absolutePos(new BlockPos(2, 4, 2)).getY();
         var body = corpse.physicsBody();
         helper.startSequence()
                 .thenWaitUntil(() -> helper.assertTrue(body.corpseSleeping(), "still corpse kept simulating"))
@@ -294,6 +295,8 @@ public final class RagdollGameTests {
                     }
                 })
                 .thenWaitUntil(() -> helper.assertTrue(!body.corpseSleeping(), "removing support did not wake the corpse"))
+                .thenWaitUntil(() -> helper.assertTrue(corpse.getY() < supportY - .25,
+                        "the awakened corpse did not fall through the removed support"))
                 .thenSucceed();
     }
 

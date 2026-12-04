@@ -244,9 +244,17 @@ public final class BodyManager {
     public static Boolean physicalSuffocation(Mob mob, ServerLevel level) {
         Host host = ACTIVE.get(mob);
         if (host == null || host.locomotion) return null;
-        Vec3 head = HostEnvironment.vector(host.body.headCenterMc());
-        // Only the inner part of the head counts. Brushing a wall or floor is normal contact.
-        double width = .22 * host.body.size().part(Skeleton.HEAD);
+        NmBody body = host.body;
+        Vec3 head = HostEnvironment.vector(body.headCenterMc());
+        if (!headInsideSolid(level, mob, body, head)) return false;
+        // A loose head can clip the wall as the body folds. Only an enclosed body can suffocate.
+        Vec3 hips = HostEnvironment.vector(body.hipsMc());
+        double core = .20 * body.size().body;
+        return level.collidesWithSuffocatingBlock(mob, AABB.ofSize(hips, core, core, core));
+    }
+
+    private static boolean headInsideSolid(ServerLevel level, Mob mob, NmBody body, Vec3 head) {
+        double width = .22 * body.size().part(Skeleton.HEAD);
         return level.collidesWithSuffocatingBlock(mob, AABB.ofSize(head, width, width, width));
     }
 
@@ -740,6 +748,45 @@ public final class BodyManager {
         h.body.startHighFall();
     }
 
+    private static Vec3 carryKnockbackOffEdge(ServerLevel level, Host h, Vec3 feet, Vec3 movement) {
+        Mob mob = h.mob;
+        NmBody body = h.body;
+        Vec3 horizontal = movement.multiply(1, 0, 1);
+        if (h.air != Air.NONE || body.phase != NmBody.Phase.ACTIVE || horizontal.lengthSqr() < .0025
+                || mob.isInWater() || mob.isInLava() || mob.onClimbable() || GravityGun.isHeld(mob)) return null;
+
+        // Vanilla moves first. If that move carried the mob off its footing, keep the resolved
+        // displacement before the physical pose (still beside the lip) takes over its position.
+        Vec3 hips = HostEnvironment.vector(body.hipsMc());
+        Vec3 direction = horizontal.normalize();
+        double lead = feet.subtract(hips).dot(direction);
+        AABB box = mob.getBoundingBox();
+        if (lead < .05 || HostEnvironment.floorDistance(level, mob, box, 1.5) < 1.5
+                || HostEnvironment.floorDistance(level, mob, box.move(h.lastFeet.subtract(feet)), .12) >= .12) return null;
+
+        Vec3 target = hips.add(direction.scale(lead)).add(0, Math.max(0, movement.y), 0);
+        double scale = body.size().body;
+        Vec3 resolved = HostEnvironment.resolveBodyMovement(level, mob, hips, target, .34 * scale, .18 * scale);
+        if (resolved.subtract(hips).dot(direction) < .05) return null;
+
+        Vec3 velocity = HostEnvironment.vector(body.motionMc());
+        // The native reaction may already carry the hit. Bring it up to the vanilla push only if needed.
+        Vec3 launch = velocity.add(direction.scale(Math.max(0, horizontal.length() * 20 - velocity.dot(direction))));
+        double upward = mob.getDeltaMovement().y;
+        if (upward > 0) launch = new Vec3(launch.x, Math.max(launch.y, upward * 20), launch.z);
+        body.followNavigation(HostEnvironment.xyz(resolved), HostEnvironment.xyz(launch));
+        mob.setOnGround(false);
+        if (upward > 0) {
+            h.react();
+            h.air(Air.LAUNCHED);
+            h.launchHipHeight = Mth.clamp(resolved.y - feet.y, .18, .82);
+            body.launch(HostEnvironment.xyz(launch));
+        } else {
+            beginFall(h);
+        }
+        return resolved;
+    }
+
     private static boolean tryLedge(ServerLevel level, Host h, double downwardSpeed) {
         Mob mob = h.mob;
         if (h.triedGrab || h.burning || downwardSpeed > -0.15 || mob.onGround()
@@ -772,6 +819,7 @@ public final class BodyManager {
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
         Vec3 movement = vanillaFeet.subtract(h.lastFeet);
+        Vec3 transferred = carryKnockbackOffEdge(level, h, vanillaFeet, movement);
         boolean refreshMesh = --h.terrainTimer <= 0 || h.air != Air.NONE || (h.guided && !mob.onGround());
         BodyIO.refreshTerrain(level, b, refreshMesh);
         if (refreshMesh) h.terrainTimer = TERRAIN_INTERVAL;
@@ -782,12 +830,12 @@ public final class BodyManager {
                 surface - b.standingHipHeight() * 1.5, surface + .01) : Double.NaN;
         boolean wading = Double.isFinite(floor) && surface - floor <= b.standingHipHeight() * 1.5;
         b.setWaterLevel(!wading && !h.locomotion && b.phase == NmBody.Phase.ACTIVE ? surface : Double.NaN);
-        BodyIO.applyWaterCurrent(level, b, surface);
+        boolean flowing = b.phase == NmBody.Phase.ACTIVE && BodyIO.applyWaterCurrent(level, b, surface);
         b.updateLivingHealth(nmHealth(mob));
         if (GravityGun.update(mob, b)) {
             b.setHostMovers(playerBoxes(level, BodyIO.bounds(b.renderState(), b.size(), b.severedMask()).inflate(1.5)), null, false);
             Vec3 headBefore = HostEnvironment.vector(b.headCenterMc());
-        Vec3 before = HostEnvironment.vector(b.hipsMc());
+            Vec3 before = HostEnvironment.vector(b.hipsMc());
             b.tick(false);
             if (!b.finite()) throw new IllegalStateException("non-finite held physics pose");
             Vec3 hips = BodyIO.resolveRigMotion(level, mob, b, before, headBefore);
@@ -921,8 +969,18 @@ public final class BodyManager {
             double[] forward = b.facingMc();
             mob.setYBodyRot((float) Math.toDegrees(Math.atan2(-forward[0], forward[1])));
         }
-        Vec3 hips = h.ledge == null
-                ? BodyIO.resolveRigMotion(level, mob, b, before, headBefore) : HostEnvironment.vector(b.hipsMc());
+        Vec3 hips = HostEnvironment.vector(b.hipsMc());
+        if (h.ledge == null && b.phase == NmBody.Phase.ACTIVE) {
+            hips = resolveTerrainMotion(level, h, before, headBefore, transferred, movement);
+        } else if (h.ledge == null && b.phase == NmBody.Phase.GETUP) {
+            // Keep the approved standing spot and constrain the in-between frames to the corridor.
+            hips = BodyIO.resolveRigMotion(level, mob, b, before, headBefore);
+            double scale = b.size().body;
+            // Native poses are float-backed. Treat contact at the sweep boundary as clear.
+            double headWidth = .22 * b.size().part(Skeleton.HEAD);
+            if (HostEnvironment.overlapsBlock(level, mob, HostEnvironment.vector(b.headCenterMc()), headWidth, headWidth)
+                    || HostEnvironment.overlapsBlock(level, mob, hips, .34 * scale, .18 * scale)) h.react();
+        }
         if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.onGround()
                 && (b.fallen() || b.headMc()[1] - hips.y < 0.40 * b.size().body)) {
             // Navigation is paused while recovering. Preserve the route that was interrupted by losing balance.
@@ -973,15 +1031,16 @@ public final class BodyManager {
             if (!injured && HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
                     && b.ticks - h.reactionTick >= 12 && b.movingSlowly(1.25)) return false;
         } else {
-            updateRecovery(level, h, hips, wading);
+            updateRecovery(level, h, hips, wading && flowing);
         }
         if(!injured && canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
         // Navigation and aiming can both move the rig after the native collision solve.
         // Sweep the standing host footprint at pelvis height to keep the body on its side
         // of a wall while preserving movement parallel to it.
-        if (aim != null && h.locomotion && mob.onGround() && !b.fallen()) {
+        if (aim != null && h.locomotion && !lowStep && !landing && mob.onGround() && !b.fallen()) {
             Vec3 pelvis = HostEnvironment.vector(b.hipsMc());
-            Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, before, pelvis, mob.getBbWidth(), .18);
+            Vec3 from = new Vec3(before.x, pelvis.y, before.z);
+            Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, pelvis, mob.getBbWidth(), .18);
             Vec3 offset = safe.subtract(pelvis).multiply(1, 0, 1);
             if (offset.lengthSqr() > 1e-8) {
                 b.correctTerrainOverlap(HostEnvironment.xyz(offset));
@@ -991,6 +1050,24 @@ public final class BodyManager {
         h.lastFeet = mob.position();
         BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
         return true;
+    }
+
+    private static Vec3 resolveTerrainMotion(ServerLevel level, Host h, Vec3 before, Vec3 headBefore,
+                                             Vec3 transferred, Vec3 movement) {
+        NmBody body = h.body;
+        Vec3 hips = BodyIO.resolvePelvisMotion(level, h.mob, body, before);
+        if (transferred != null) {
+            // Vanilla has already advanced the host this tick. Keep the native impulse for the next tick.
+            Vec3 direction = movement.multiply(1, 0, 1).normalize();
+            double extra = hips.subtract(transferred).dot(direction);
+            if (extra <= 1e-4) return hips;
+            Vec3 target = hips.subtract(direction.scale(extra));
+            double scale = body.size().body;
+            Vec3 resolved = HostEnvironment.resolveBodyMovement(level, h.mob, hips, target, .34 * scale, .18 * scale);
+            body.followNavigation(HostEnvironment.xyz(resolved), body.motionMc());
+            return resolved;
+        }
+        return BodyIO.resolveHeadMotion(level, h.mob, body, hips, headBefore);
     }
 
     private static void moveReactionHost(ServerLevel level, Host h, Vec3 hips, double feetY) {
@@ -1004,7 +1081,7 @@ public final class BodyManager {
         mob.setPos(resolved.x, feetY, resolved.z);
     }
 
-    private static void updateRecovery(ServerLevel level, Host h, Vec3 hips, boolean wading) {
+    private static void updateRecovery(ServerLevel level, Host h, Vec3 hips, boolean carriedByCurrent) {
       if(h.body.severedMask()!=0) {
          var target=h.mob.getTarget();
          boolean crawl=h.body.legsSevered() && target!=null && target.isAlive() && h.mob.hurtTime==0
@@ -1054,7 +1131,7 @@ public final class BodyManager {
         }
         int recovering = b.ticks - h.reactionTick;
         boolean upright = b.uprightAt(feet.y);
-        boolean readyToRise = b.readyToGetUp(feet.y, getUpWaitTicks(b.healthRatio()), wading);
+        boolean readyToRise = b.readyToGetUp(feet.y, getUpWaitTicks(b.healthRatio()), carriedByCurrent);
         boolean ready = upright && b.balancing()
                 && (b.settledStanding() || !b.taskRunning() && b.movingSlowly(1.0));
         h.stableTicks = ready ? h.stableTicks + 1 : 0;

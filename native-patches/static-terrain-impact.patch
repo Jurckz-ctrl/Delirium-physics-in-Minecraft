@@ -40,7 +40,7 @@ index 1a37cd5..e90cbaf 100644
 +#[unsafe(no_mangle)]
 +pub unsafe extern "C" fn nm_agent_take_static_impact(a: *mut NmAgent, health: f32, part: *mut i32, out: *mut f32) -> i32 {
 +    use delirium::bump::{self, Kind, Thing};
-+    let a = agent!(a);
++    let Some(a) = (unsafe { a.as_mut() }) else { return fail(NM_E_ARG, "null agent") };
 +    if part.is_null() || out.is_null() || !health.is_finite() {
 +        return fail(NM_E_ARG, "nm_agent_take_static_impact: bad arguments");
 +    }

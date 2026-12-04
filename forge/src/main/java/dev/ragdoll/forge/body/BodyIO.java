@@ -3,11 +3,10 @@ package dev.ragdoll.forge.body;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.BlockMesh;
 import dev.ragdoll.nm.NmBody;
-import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.phys.Vec3;
-import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.physics.BipedSize;
+import dev.ragdoll.physics.Skeleton;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.FluidTags;
@@ -16,6 +15,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
 
 import java.util.ArrayList;
@@ -89,40 +89,59 @@ public final class BodyIO {
     }
 
     public static Vec3 resolveRigMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before, Vec3 headBefore) {
+        Vec3 hips = resolvePelvisMotion(level, owner, body, before);
+        return resolveHeadMotion(level, owner, body, hips, headBefore);
+    }
+
+    static Vec3 resolvePelvisMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before) {
         Vec3 hips = HostEnvironment.vector(body.hipsMc());
         double scale = body.size().body;
         Vec3 resolved = HostEnvironment.resolveBodyMovement(level, owner, before, hips, .34 * scale, .18 * scale);
         Vec3 correction = resolved.subtract(hips);
         if (correction.lengthSqr() > 1e-8) body.correctTerrainOverlap(HostEnvironment.xyz(correction));
-        Vec3 head = HostEnvironment.vector(body.headCenterMc());
-        double width = .24 * body.size().part(dev.ragdoll.physics.Skeleton.HEAD);
-        Vec3 safeHead = HostEnvironment.resolveBodyMovement(level, owner, headBefore, head, width, width);
-        Vec3 headOffset = safeHead.subtract(head);
-        if (headOffset.lengthSqr() > 1e-8) {
-            Vec3 shifted = HostEnvironment.resolveBodyMovement(level, owner, resolved, resolved.add(headOffset),
-                    .34 * scale, .18 * scale);
-            body.correctTerrainOverlap(HostEnvironment.xyz(shifted.subtract(resolved)));
-            return shifted;
-        }
         return resolved;
     }
 
+    static Vec3 resolveHeadMotion(ServerLevel level, Entity owner, NmBody body, Vec3 hips, Vec3 before) {
+        if ((body.severedMask() & (1 << Skeleton.HEAD)) != 0) return hips;
+        Vec3 head = HostEnvironment.vector(body.headCenterMc());
+        double width = .22 * body.size().part(Skeleton.HEAD);
+        Vec3 safeHead = HostEnvironment.resolveBodyMovement(level, owner, before, head, width, width);
+        Vec3 shift = safeHead.subtract(head);
+        if (shift.lengthSqr() < 1e-8) return hips;
+
+        // An embedded pose can escape nearby. A clear starting pose can be swept across a longer move.
+        boolean embedded = HostEnvironment.overlapsBlock(level, owner, before, width, width);
+        if (embedded && shift.lengthSqr() > .35 * .35) return hips;
+        if (HostEnvironment.overlapsBlock(level, owner, safeHead, width, width)) return hips;
+
+        // Move the rig only if both ends can take the same displacement.
+        double scale = body.size().body;
+        Vec3 target = hips.add(shift);
+        Vec3 safeHips = HostEnvironment.resolveBodyMovement(level, owner, hips, target, .34 * scale, .18 * scale);
+        if (safeHips.distanceToSqr(target) > 1e-8
+                || HostEnvironment.overlapsBlock(level, owner, target, .34 * scale, .18 * scale)) return hips;
+        body.correctTerrainOverlap(HostEnvironment.xyz(shift));
+        return target;
+    }
+
     /** Couple Minecraft's local current to the velocity of the physical pelvis (blocks/second). */
-    public static void applyWaterCurrent(Level level, NmBody body, double surface) {
-        if (!Double.isFinite(surface)) return;
+    public static boolean applyWaterCurrent(Level level, NmBody body, double surface) {
+        if (!Double.isFinite(surface)) return false;
         double[] hips = body.hipsMc();
         double sampleY = Math.min(hips[1], surface - .02);
         BlockPos pos = BlockPos.containing(hips[0], sampleY, hips[2]);
         var fluid = level.getFluidState(pos);
-        if (!fluid.is(FluidTags.WATER)) return;
+        if (!fluid.is(FluidTags.WATER)) return false;
         var flow = fluid.getFlow(level, pos);
-        if (flow.lengthSqr() < 1e-6) return;
+        if (flow.lengthSqr() < 1e-6) return false;
         double immersed = Math.min(1, (surface - hips[1] + body.standingHipHeight()) / body.size().body);
-        if (immersed <= 0) return;
+        if (immersed <= 0) return false;
         double[] motion = body.motionMc();
         double along = flow.x * motion[0] + flow.y * motion[1] + flow.z * motion[2];
         double gain = Math.max(0, 1.8 - along) * .12 * immersed;
         if (gain > .001) body.kick(new double[]{flow.x * gain, flow.y * gain, flow.z * gain});
+        return flow.horizontalDistanceSqr() > 1e-6;
     }
 
     /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */

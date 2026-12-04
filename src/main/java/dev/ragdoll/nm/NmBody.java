@@ -472,7 +472,11 @@ public final class NmBody {
 
     private void wakeCorpse() {
         if (phase != Phase.DEAD) return;
-        corpseSleeping = false;
+        if (corpseSleeping) {
+            // Reset the SDK's resting clock before stepping on changed terrain.
+            nm.check(L.nm_agent_add_velocity(agent, new float[3]), "wake sleeping corpse");
+            corpseSleeping = false;
+        }
         // Native resting flags can still describe the previous frame while an impulse is queued.
         corpseAwakeUntil = ticks + 10;
     }
@@ -1074,14 +1078,14 @@ public final class NmBody {
     }
 
     /** A shallow current can carry a grounded pelvis throughout the recovery delay. */
-    public boolean readyToGetUp(double floorY, int waitTicks, boolean wading) {
+    public boolean readyToGetUp(double floorY, int waitTicks, boolean carriedByCurrent) {
         double[] hips = hipsMc();
         double height = hips[1] - floorY;
         if (phase != Phase.ACTIVE || !Double.isFinite(height) || height < -0.05 || height > 0.62 * size.body || uprightAt(floorY)) {
             resetGetUpWait();
             return false;
         }
-        if (downSince < 0 || !wading && Math.hypot(hips[0] - downX, hips[2] - downZ) > GETUP_DRIFT) {
+        if (downSince < 0 || !carriedByCurrent && Math.hypot(hips[0] - downX, hips[2] - downZ) > GETUP_DRIFT) {
             downSince = ticks;
             downX = hips[0];
             downZ = hips[2];
