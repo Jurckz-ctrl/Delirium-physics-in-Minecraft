@@ -35,6 +35,26 @@ public final class CorpseEquipmentGameTests {
         dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.set(previousChance);
     }
 
+    @GameTest(template="empty5x5", timeoutTicks=40)
+    public static void injuredGripUsesOnlyTheRemainingHand(GameTestHelper h) {
+        var mob = h.spawn(EntityType.ZOMBIE, new BlockPos(2,1,2));
+        mob.setNoAi(true);
+        mob.setLeftHanded(false);
+        mob.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.IRON_SWORD));
+        var body = BodyManager.ensure(mob,h.getLevel()).body;
+        LimbInjuries.hit(mob, dev.ragdoll.physics.Skeleton.R_UARM, mob.getMaxHealth());
+        LimbInjuries.update(mob, body);
+        h.assertTrue(mob.isLeftHanded() && mob.getMainHandItem().isEmpty(), "injured right hand retained weapon");
+        h.assertTrue(mob.equipItemIfPossible(new ItemStack(Items.BOW)).isEmpty(), "one arm picked up a bow");
+        h.assertTrue(!mob.equipItemIfPossible(new ItemStack(Items.IRON_SWORD)).isEmpty(), "healthy left hand could not equip sword");
+        h.assertTrue(mob.equipItemIfPossible(new ItemStack(Items.DIAMOND_SWORD)).isEmpty(), "occupied hand picked up another weapon");
+        LimbInjuries.hit(mob, dev.ragdoll.physics.Skeleton.L_UARM, mob.getMaxHealth());
+        LimbInjuries.update(mob, body);
+        h.assertTrue(mob.getMainHandItem().isEmpty() && mob.equipItemIfPossible(new ItemStack(Items.IRON_SWORD)).isEmpty(),
+                "two injured arms could still hold a sword");
+        h.succeed();
+    }
+
     private static final EquipmentSlot[] SLOTS = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
 

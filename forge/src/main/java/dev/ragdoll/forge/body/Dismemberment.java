@@ -143,7 +143,7 @@ public final class Dismemberment {
          // Bow/crossbow need both arms; drop them even when the string hand was lost.
          for(EquipmentSlot hand:new EquipmentSlot[]{EquipmentSlot.MAINHAND,EquipmentSlot.OFFHAND}) {
             var held=mob.getItemBySlot(hand);
-            if(held.getItem() instanceof net.minecraft.world.item.BowItem || held.getItem() instanceof net.minecraft.world.item.CrossbowItem) {
+            if(LimbInjuries.needsBothHands(held)) {
                mob.spawnAtLocation(held.copy());mob.setItemSlot(hand,net.minecraft.world.item.ItemStack.EMPTY);
             }
          }
