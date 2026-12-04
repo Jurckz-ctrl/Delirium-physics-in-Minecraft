@@ -1,5 +1,23 @@
 # Changelog / 更新记录
 
+## Forge v0.3.6
+
+- Improve foot placement on stairs, slabs and carpets. Physically walking mobs follow the lower tread when descending and route around glass panes.
+- Injured or severed arms affect grip. Mobs can use a one-handed weapon in the remaining usable hand, but bows, crossbows and tagged two-handed weapons require both hands.
+- Improve Hundred Years War soldier aiming and full-block ascent. Released weapons pick up momentum from strong impacts, and the living model is hidden once the server confirms corpse creation.
+- Restore blood runoff across the waist onto the legs. Gun hits can stain armor without repeatedly playing the equip sound.
+- Allow JYVR builds that report `tacz` as 0.3.1beta to pass Forge's dependency check.
+
+## Forge v0.3.6 更新
+
+- 改进楼梯、半砖和地毯上的落脚。物理行走时下楼梯会跟随较低的踏面，遇到玻璃板会绕行。
+- 重伤或断臂会影响武器握持。只剩一只手可用时，生物可以用它拿单手武器。弓、弩和标为双手武器的物品需要两只手。
+- 改善《百年战争》士兵的瞄准和跨整格方块。武器脱手时会带上强冲击的惯性，服务端确认尸体生成后会隐藏原生物模型。
+- 修复血迹从腰部流向腿部，以及枪伤染到护甲时反复播放穿衣音效的问题。
+- 放宽 Forge 对可选 `tacz` 依赖的版本限制，允许报为 `0.3.1beta` 的 JYVR 通过启动检查。
+
+感谢 @Jurckz-ctrl 提交 #38、#39 和 #40。实机测试主要集中在普通僵尸和骷髅，其他受支持生物的客户端验证仍较少。
+
 ## Forge v0.3.5
 
 For Minecraft 1.20.1 Forge on Windows x64. Put the release JAR in `mods` and enter a singleplayer world.

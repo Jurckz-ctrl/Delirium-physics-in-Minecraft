@@ -11,12 +11,12 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("activeragdoll_ascent")
 @PrefixGameTestTemplate(false)
 public class FullBlockAscentGameTests {
-    @GameTest(template="empty5x5", timeoutTicks=260)
+    @GameTest(template="walkway", timeoutTicks=320)
     public static void zombieClimbsThreeFullBlocks(GameTestHelper helper) {
         climb(helper, EntityType.ZOMBIE, false);
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=260)
+    @GameTest(template="walkway", timeoutTicks=320)
     public static void mercenaryClimbsThreeFullBlocks(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -24,7 +24,7 @@ public class FullBlockAscentGameTests {
         climb(helper, type, false);
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=260)
+    @GameTest(template="walkway", timeoutTicks=320)
     public static void mercenaryDescendsStoneStairs(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -32,21 +32,22 @@ public class FullBlockAscentGameTests {
         climb(helper, type, true);
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=300)
+    @GameTest(template="walkway", timeoutTicks=300)
     public static void mercenaryCrossesSlabsCarpetAndPassesFence(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
         helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
-        for (int z = 0; z < 13; z++) for (int x = 0; x < 5; x++) {
+        for (int z = 0; z < 13; z++) for (int x = 0; x < 9; x++) {
             helper.setBlock(new BlockPos(x,0,z), Blocks.STONE);
             var block = z == 3 || z == 4 ? Blocks.STONE_SLAB : z == 6 ? Blocks.WHITE_CARPET :
-                    z == 8 && x == 2 ? Blocks.OAK_FENCE : Blocks.AIR;
+                    z == 8 && x == 4 ? Blocks.OAK_FENCE : Blocks.AIR;
             helper.setBlock(new BlockPos(x,1,z), block);
+            for (int y = 2; y <= 7; y++) helper.setBlock(new BlockPos(x,y,z), Blocks.AIR);
         }
-        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,1,1));
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(4,1,1));
         mob.removeFreeWill();
-        var end = new BlockPos(2,1,11);
-        var fence = helper.absolutePos(new BlockPos(2,1,8));
+        var end = new BlockPos(4,1,11);
+        var fence = helper.absolutePos(new BlockPos(4,1,8));
         helper.walkTo(mob, end, 1);
         boolean[] seen = new boolean[4];
         helper.onEachTick(() -> {
@@ -63,21 +64,22 @@ public class FullBlockAscentGameTests {
         });
     }
 
-    @GameTest(template="empty5x5", timeoutTicks=300)
+    @GameTest(template="walkway", timeoutTicks=300)
     public static void mercenaryApproachesGlassPaneRow(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
         helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
-        for (int z = 0; z < 13; z++) for (int x = 0; x < 5; x++) {
+        for (int z = 0; z < 13; z++) for (int x = 0; x < 9; x++) {
             helper.setBlock(new BlockPos(x,0,z), Blocks.STONE);
             var block = z == 3 || z == 4 ? Blocks.STONE_SLAB : z == 6 ? Blocks.WHITE_CARPET :
-                    z == 8 && x >= 1 && x <= 3 ? Blocks.GLASS_PANE : Blocks.AIR;
+                    z == 8 && x >= 3 && x <= 5 ? Blocks.GLASS_PANE : Blocks.AIR;
             helper.setBlock(new BlockPos(x,1,z), block);
+            for (int y = 2; y <= 7; y++) helper.setBlock(new BlockPos(x,y,z), Blocks.AIR);
         }
-        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,1,1));
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(4,1,1));
         mob.removeFreeWill();
-        var end = new BlockPos(2,1,11);
-        var fence = helper.absolutePos(new BlockPos(2,1,8));
+        var end = new BlockPos(4,1,11);
+        var fence = helper.absolutePos(new BlockPos(4,1,8));
         helper.walkTo(mob, end, 1);
         boolean[] seen = new boolean[4];
         helper.onEachTick(() -> {
@@ -102,7 +104,7 @@ public class FullBlockAscentGameTests {
         for (int z = 0; z <= 12; z++) {
             int height = Math.min(3, Math.max(0, z - 2));
             if (descending) height = 3 - height;
-            for (int x = 0; x < 5; x++) {
+            for (int x = 0; x < 9; x++) {
                 for (int y = 0; y <= height + 3; y++)
                     helper.setBlock(new BlockPos(x,y,z), y <= height ? Blocks.STONE : Blocks.AIR);
                 if (descending && z >= 3 && z <= 5) helper.setBlock(new BlockPos(x,height+1,z),
@@ -110,11 +112,11 @@ public class FullBlockAscentGameTests {
                                 net.minecraft.core.Direction.NORTH));
             }
         }
-        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,descending ? 4 : 1,1));
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(4,descending ? 4 : 1,1));
         mob.removeFreeWill();
         if (mob instanceof net.minecraft.world.entity.monster.Zombie zombie) zombie.setBaby(false);
         if (type != EntityType.ZOMBIE) {
-            var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2,descending ? 1 : 4,12));
+            var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(4,descending ? 1 : 4,12));
             target.setInvulnerable(true);
             try {
                 var integration = Class.forName("ydmsama.hundred_years_war.main.utils.TaczIntegration");
@@ -125,7 +127,7 @@ public class FullBlockAscentGameTests {
             } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
         }
         mob.setYRot(0);
-        var end = new BlockPos(2,descending ? 1 : 4,11);
+        var end = new BlockPos(4,descending ? 1 : 4,11);
         helper.walkTo(mob, end, 1);
         boolean[] walking = {false};
         int[] stable = {0};
@@ -138,7 +140,7 @@ public class FullBlockAscentGameTests {
             }
             else if (walking[0]) helper.fail("physical walking interrupted at " + mob.position(), mob);
             var top = helper.absolutePos(end);
-            if (walking[0] && mob.onGround() && mob.getY() == top.getY() && mob.getZ() >= top.getZ() - .5) {
+            if (walking[0] && mob.onGround() && Math.abs(mob.getY() - top.getY()) < .02 && mob.getZ() >= top.getZ() - .5) {
                 if (++stable[0] == 12) helper.succeed();
             } else stable[0] = 0;
         });

@@ -1102,9 +1102,7 @@ public final class BodyManager {
         var move = mob.getMoveControl();
         HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, move.getWantedX(), move.getWantedZ());
         return switch (step) {
-            case BALANCE_DOWN -> canBalance
-                    ? StepWalk.BALANCE : StepWalk.GUIDED;
-            case BALANCE_UP -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
+            case BALANCE_UP, BALANCE_DOWN -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
             case UP, DOWN -> StepWalk.GUIDED;
             case LEVEL, BLOCKED -> StepWalk.NONE;
         };

@@ -85,9 +85,9 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-[Forge v0.3.5 changelog](CHANGELOG.md#forge-v035)
+[Forge v0.3.6 changelog](CHANGELOG.md#forge-v036)
 
-Early and experimental. Minecraft 1.20.1 on Forge (0.3.5) or Fabric (0.3.1), Windows x64 only.
+Early and experimental. Minecraft 1.20.1 on Forge (0.3.6) or Fabric (0.3.1), Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 

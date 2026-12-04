@@ -3,10 +3,17 @@ package dev.ragdoll.forge.body;
 import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.InteractionHand;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /** Each expiry encodes remaining injury, so recovery also advances while the host is unloaded. */
@@ -14,6 +21,9 @@ public final class LimbInjuries {
     private static final String[] KEYS = {"RagdollRightArmUntil", "RagdollLeftArmUntil",
             "RagdollRightLegUntil", "RagdollLeftLegUntil"};
     private static final int RECOVERY = 1200;
+    private static final String FAILED = "RagdollFailedGrip";
+    private static final TagKey<Item> TWO_HANDED = TagKey.create(Registries.ITEM,
+            new ResourceLocation("activeragdoll", "two_handed"));
 
     static void hit(Entity owner, int part, float damage) {
         if (!(owner instanceof Mob mob) || !mob.isAlive() || !AnimationOptions.LIMB_INJURIES.get()
@@ -32,8 +42,6 @@ public final class LimbInjuries {
         return false;
     }
 
-    private static final String FAILED = "RagdollFailedGrip";
-
     private static boolean unusable(Mob mob, boolean left) {
         int severed = mob.getPersistentData().getInt(Dismemberment.KEY);
         if ((severed & (left ? 0x30 : 0x0c)) != 0) return true;
@@ -43,21 +51,19 @@ public final class LimbInjuries {
     }
 
     static boolean needsBothHands(ItemStack stack) {
-        return stack.getItem() instanceof net.minecraft.world.item.BowItem
-                || stack.getItem() instanceof net.minecraft.world.item.CrossbowItem
-                || stack.is(net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ITEM,
-                        new net.minecraft.resources.ResourceLocation("activeragdoll", "two_handed")));
+        return stack.getItem() instanceof BowItem || stack.getItem() instanceof CrossbowItem || stack.is(TWO_HANDED);
     }
 
     public static boolean blocksPickup(Mob mob, ItemStack stack) {
-        var slot = Mob.getEquipmentSlotForItem(stack);
-        if (slot.getType() != net.minecraft.world.entity.EquipmentSlot.Type.HAND) return false;
+        if (mob.level().isClientSide || !BodyManager.isHost(mob)) return false;
         boolean mainLeft = mob.getMainArm() == HumanoidArm.LEFT;
         boolean mainFailed = unusable(mob, mainLeft);
         boolean offFailed = unusable(mob, !mainLeft);
         if (!mainFailed && !offFailed) return false;
-        if (needsBothHands(stack) || mainFailed) return true;
-        return slot == net.minecraft.world.entity.EquipmentSlot.OFFHAND || !mob.getMainHandItem().isEmpty();
+        EquipmentSlot slot = Mob.getEquipmentSlotForItem(stack);
+        if (slot.getType() != EquipmentSlot.Type.HAND) return false;
+        return mainFailed || needsBothHands(stack)
+                || slot == EquipmentSlot.OFFHAND || !mob.getMainHandItem().isEmpty();
     }
 
     static boolean update(Mob mob, NmBody body) {
