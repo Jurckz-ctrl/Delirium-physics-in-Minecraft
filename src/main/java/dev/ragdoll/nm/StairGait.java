@@ -42,7 +42,8 @@ final class StairGait {
             boolean up = swingTo.y > swingFrom.y;
             double rise = up ? M.smoothstep(0, 0.60, progress) : M.smoothstep(0.32, 1, progress);
             V3 foot = swingFrom.lerp(swingTo, xz);
-            double height = M.lerp(swingFrom.y, swingTo.y, rise) + 0.10 * scale * Math.sin(Math.PI * progress);
+            double clearance = swingTo.y < swingFrom.y - .06 * scale ? .025 : .10;
+            double height = M.lerp(swingFrom.y, swingTo.y, rise) + clearance * scale * Math.sin(Math.PI * progress);
             double surface = tread.applyAsDouble(foot.x, foot.z);
             if (Double.isFinite(surface)) height = Math.max(height, surface + ANKLE_HEIGHT * scale);
             if (Double.isFinite(swingClearance)) {

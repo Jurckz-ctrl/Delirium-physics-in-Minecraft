@@ -128,7 +128,7 @@ final class HostEnvironment {
         double drop = floorDistance(level, mob, centre, maxStep);
         if (drop >= maxStep) return Step.BLOCKED;
         if (drop <= 0.02) return Step.LEVEL;
-        return NmBody.canBalanceStep(-drop, bodyScale) ? Step.BALANCE_DOWN : Step.DOWN;
+        return drop <= .125 * bodyScale ? Step.BALANCE_DOWN : Step.DOWN;
     }
 
     static boolean onStairTread(ServerLevel level, Mob mob) {
@@ -170,7 +170,7 @@ final class HostEnvironment {
         double top = Double.NEGATIVE_INFINITY;
         for (var shape : level.getBlockCollisions(mob, column)) {
             for (AABB block : shape.toAabbs()) {
-                if (block.maxY <= height + reach && block.maxY >= height - reach - 0.08) {
+                if (block.intersects(column) && block.maxY <= height + reach && block.maxY >= height - reach - 0.08) {
                     top = Math.max(top, block.maxY);
                 }
             }
