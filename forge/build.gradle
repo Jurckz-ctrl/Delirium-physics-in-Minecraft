@@ -82,18 +82,6 @@ processResources {
     }
 }
 
-// Only include the build outputs required for local setup. GTA IV exports never enter the public jar.
-def nativeSetup = project.findProperty('nativeSetup') ?: System.getenv('ACTIVERAGDOLL_NATIVE_SETUP')
-if (nativeSetup) {
-    def files = ['delirium_physics.dll', 'gta-export.exe'].collect { new File(file(nativeSetup), it) }
-    files.each { binary ->
-        if (!binary.isFile()) throw new GradleException("Missing native setup binary: ${binary}")
-    }
-    processResources {
-        from(files) { into 'activeragdoll-native/windows-x64' }
-    }
-}
-
 jar {
     manifest {
         attributes([
@@ -141,6 +129,24 @@ if (privateConfig) {
     }
     jar { archiveClassifier = 'private' }
 }
+
+def verifyPublicJar = tasks.register('verifyPublicJar') {
+    dependsOn 'reobfJar'
+    onlyIf { !privateConfig }
+    doLast {
+        new java.util.zip.ZipFile(tasks.jar.archiveFile.get().asFile).withCloseable { jar ->
+            def unexpected = jar.entries().findAll { entry ->
+                def name = entry.name.toLowerCase(Locale.ROOT)
+                !entry.directory && (name.startsWith('private-config/') ||
+                        name ==~ /.*\.(exe|bat|cmd|com|scr|msi|ps1|dll|so|dylib|kv|xrt|rpf|art)/)
+            }
+            if (unexpected) {
+                throw new GradleException("Unexpected files in the public Forge JAR: ${unexpected*.name}")
+            }
+        }
+    }
+}
+tasks.named('check').configure { dependsOn verifyPublicJar }
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'

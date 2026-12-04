@@ -9,15 +9,16 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::atomic::Ordering;
 
-fn main() {
-    let args: Vec<_> = std::env::args_os().skip(1).collect();
-    let result = match args.as_slice() {
-        [game, out] => export(Path::new(game), Path::new(out)),
-        _ => Err("usage: gta-export <directory containing GTAIV.exe> <output directory>".into()),
+/// Called before simulation in a separate SDK instance because export loads the game's global data.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nm_export_gta_files(game: *const std::ffi::c_char, out: *const std::ffi::c_char) -> i32 {
+    let (Some(game), Some(out)) = (unsafe { super::text(game) }, unsafe { super::text(out) }) else {
+        return super::fail(super::NM_E_ARG, "Expected UTF-8 GTA IV and export directory paths");
     };
-    if let Err(error) = result {
-        eprintln!("{error}");
-        std::process::exit(1);
+    match std::panic::catch_unwind(|| export(Path::new(game), Path::new(out))) {
+        Ok(Ok(())) => 0,
+        Ok(Err(error)) => super::fail(super::NM_E_IO, error),
+        Err(_) => super::fail(super::NM_E_PARSE, "Could not parse this GTA IV installation"),
     }
 }
 

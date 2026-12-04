@@ -1,5 +1,6 @@
 package dev.ragdoll.forge;
 
+import com.sun.jna.NativeLibrary;
 import com.sun.jna.Platform;
 import dev.ragdoll.nm.NmSystem;
 
@@ -10,13 +11,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
 import java.util.Properties;
-import java.util.concurrent.TimeUnit;
 
-/** Prepares local data for the SDK using the exporter included in the Windows Forge build. */
+/** Prepares local data for the SDK using a locally installed Delirium SDK. */
 public final class GtaExport {
-    private static final String EXPORTER = "gta-export.exe";
     private static final String LIBRARY = "delirium_physics.dll";
-    private static final String RESOURCES = "/activeragdoll-native/windows-x64/";
     private static final List<String> DATA = List.of("character.xrt", "build.txt", "taskparams.txt", NmSystem.NUMBERS_FILE);
 
     private GtaExport() {}
@@ -25,8 +23,12 @@ public final class GtaExport {
         return Platform.isWindows() && Platform.is64Bit() && Platform.isIntel();
     }
 
-    public static boolean available() {
-        return GtaExport.class.getResource(RESOURCES + EXPORTER) != null;
+    public static boolean available(Path config) {
+        try {
+            return Files.isRegularFile(library(config, loadSettings(config)));
+        } catch (IOException | IllegalArgumentException error) {
+            return false;
+        }
     }
 
     public static Path gameDirectory(String input) {
@@ -41,24 +43,7 @@ public final class GtaExport {
         return directory;
     }
 
-    public static void installLibrary(Path config) throws IOException {
-        Path library = config.resolve(LIBRARY);
-        if (!supported() || Files.isRegularFile(library)) return;
-        try (InputStream source = GtaExport.class.getResourceAsStream(RESOURCES + LIBRARY)) {
-            if (source == null) return;
-            Files.createDirectories(config);
-            Path temporary = Files.createTempFile(config, "delirium-", ".part");
-            try {
-                Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-                Files.move(temporary, library, StandardCopyOption.ATOMIC_MOVE);
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
-        }
-    }
-
-    public static void export(Path game, Path config) throws IOException, InterruptedException {
-        installLibrary(config);
+    private static Properties loadSettings(Path config) throws IOException {
         Path properties = config.resolve("activeragdoll.properties");
         Properties settings = new Properties();
         if (Files.isRegularFile(properties)) {
@@ -66,25 +51,27 @@ public final class GtaExport {
                 settings.load(input);
             }
         }
-        Path library = config.resolve(settings.getProperty("library", LIBRARY));
+        return settings;
+    }
+
+    private static Path library(Path config, Properties settings) {
+        return config.resolve(settings.getProperty("library", LIBRARY));
+    }
+
+    public static void export(Path game, Path config) throws IOException {
+        Path properties = config.resolve("activeragdoll.properties");
+        Properties settings = loadSettings(config);
+        Path library = library(config, settings);
         if (!Files.isRegularFile(library)) throw new IOException("Delirium library is missing: " + library);
 
-        Files.createDirectories(config);
         Path data = Files.createTempDirectory(config, "nm-export-");
-        Path executable = data.resolve(EXPORTER);
-        Path log = data.resolve("export.log");
         boolean saved = false;
         try {
-            try (InputStream source = GtaExport.class.getResourceAsStream(RESOURCES + EXPORTER)) {
-                if (source == null) throw new IOException("The GTA IV exporter is missing from this mod build");
-                Files.copy(source, executable);
-            }
-            runExporter(game, data, executable, log);
+            exportData(game, data, library);
             for (String name : DATA) {
                 if (Files.size(data.resolve(name)) == 0) throw new IOException("Empty export: " + name);
             }
             settings.setProperty("nm", data.getFileName().toString());
-            // The next startup can use numbers.kv in the export directory without storing the GTA IV path.
             settings.setProperty("gta", "");
             Path temporary = Files.createTempFile(config, "activeragdoll-", ".part");
             try {
@@ -97,8 +84,6 @@ public final class GtaExport {
                 Files.deleteIfExists(temporary);
             }
         } finally {
-            remove(executable);
-            remove(log);
             if (!saved) {
                 for (String name : DATA) remove(data.resolve(name));
                 remove(data);
@@ -106,26 +91,26 @@ public final class GtaExport {
         }
     }
 
-    private static void runExporter(Path game, Path data, Path executable, Path log)
-            throws IOException, InterruptedException {
-        Process process = new ProcessBuilder(executable.toAbsolutePath().toString(), game.toString(),
-                data.toAbsolutePath().toString())
-                .directory(data.toFile())
-                .redirectErrorStream(true)
-                .redirectOutput(log.toFile())
-                .start();
+    private static void exportData(Path game, Path data, Path library) throws IOException {
+        // The SDK stores the loaded character and tuning in process-wide native state. Export
+        // with a second instance so failed exports cannot change the simulation's library state.
+        Path temporaryLibrary = Files.createTempFile(data, "delirium-export-", ".dll");
         try {
-            if (!process.waitFor(90, TimeUnit.SECONDS)) throw new IOException("GTA IV export timed out");
-            if (process.exitValue() == 0) return;
-            try (InputStream input = Files.newInputStream(log)) {
-                String detail = new String(input.readNBytes(512), java.nio.charset.StandardCharsets.UTF_8).strip();
-                throw new IOException(detail.isEmpty() ? "Exporter exited with code " + process.exitValue() : detail);
+            Files.copy(library, temporaryLibrary, StandardCopyOption.REPLACE_EXISTING);
+            try (var sdk = NativeLibrary.getInstance(temporaryLibrary.toAbsolutePath().toString())) {
+                var export = sdk.getFunction("nm_export_gta_files");
+                int result = export.invokeInt(new Object[]{
+                        NmSystem.utf8(game.toString()), NmSystem.utf8(data.toAbsolutePath().toString())
+                });
+                if (result == 0) return;
+                byte[] error = new byte[1024];
+                sdk.getFunction("nm_last_error").invokeInt(new Object[]{error, error.length});
+                throw new IOException(NmSystem.cstr(error));
+            } catch (UnsatisfiedLinkError error) {
+                throw new IOException("In-game export needs the Delirium SDK with GTA IV export support", error);
             }
         } finally {
-            if (process.isAlive()) {
-                process.destroyForcibly();
-                process.waitFor();
-            }
+            remove(temporaryLibrary);
         }
     }
 

@@ -48,7 +48,7 @@ public final class ClientGtaExport {
             return message("singleplayer", ChatFormatting.RED, 0);
         } else if (!GtaExport.supported()) {
             post(Component.translatable(KEY + "platform").withStyle(ChatFormatting.RED));
-        } else if (!GtaExport.available()) {
+        } else if (!GtaExport.available(BodyManager.configDir())) {
             post(Component.translatable(KEY + "missing").withStyle(ChatFormatting.RED));
         } else {
             Component command = Component.literal("/" + COMMAND + " ").withStyle(style -> style
@@ -66,7 +66,7 @@ public final class ClientGtaExport {
         if (client.getSingleplayerServer() == null) return message("singleplayer", ChatFormatting.RED, 0);
         if (NmSystem.ready()) return message("ready", ChatFormatting.GREEN, 1);
         if (exporting) return message("busy", ChatFormatting.YELLOW, 0);
-        if (!GtaExport.supported() || !GtaExport.available()) return showInstructions();
+        if (!GtaExport.supported() || !GtaExport.available(BodyManager.configDir())) return showInstructions();
 
         Path game;
         try {
@@ -87,21 +87,18 @@ public final class ClientGtaExport {
                     exporting = false;
                     message(ready ? "success" : "restart", ready ? ChatFormatting.GREEN : ChatFormatting.YELLOW, 1);
                 });
-            } catch (InterruptedException error) {
-                Thread.currentThread().interrupt();
-                client.execute(() -> failed(error, "interrupted"));
             } catch (IOException | RuntimeException error) {
-                client.execute(() -> failed(error, "failed"));
+                client.execute(() -> failed(error));
             }
         });
         return 1;
     }
 
-    private static void failed(Exception error, String key) {
+    private static void failed(Exception error) {
         exporting = false;
         RagdollForge.LOG.warn("GTA IV export failed", error);
         String detail = error.getMessage();
-        post(Component.translatable(KEY + key, detail == null ? "" : detail.lines().findFirst().orElse(""))
+        post(Component.translatable(KEY + "failed", detail == null ? "" : detail.lines().findFirst().orElse(""))
                 .withStyle(ChatFormatting.RED));
     }
 

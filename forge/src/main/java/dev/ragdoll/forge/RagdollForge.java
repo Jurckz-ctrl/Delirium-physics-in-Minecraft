@@ -34,7 +34,6 @@ import net.minecraftforge.registries.RegistryObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.IOException;
 
 @Mod(RagdollForge.MOD_ID)
 public class RagdollForge {
@@ -84,11 +83,7 @@ public class RagdollForge {
 
     /** Starts Delirium once so a missing game / file / library shows up in the log at once. */
     private static void selfTest() {
-        try {
-            GtaExport.installLibrary(BodyManager.configDir());
-        } catch (IOException error) {
-            LOG.warn("Could not install the bundled Delirium library", error);
-        }
+
         long t0 = System.nanoTime();
         NmSystem nm = BodyManager.nm();
         if (nm != null) logPhysicsReady(nm, t0);

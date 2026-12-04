@@ -11,13 +11,16 @@ if (!(Test-Path -LiteralPath (Join-Path $source '.cargo/config.toml'))) {
 }
 if ($CargoHome) { $env:CARGO_HOME = (Resolve-Path -LiteralPath $CargoHome).Path; $env:PATH = "$env:CARGO_HOME\bin;$env:PATH" }
 if ($RustupHome) { $env:RUSTUP_HOME = (Resolve-Path -LiteralPath $RustupHome).Path }
-$binSources = Join-Path $source 'crates/delirium-sdk/src/bin'
-New-Item -ItemType Directory -Force -Path $binSources | Out-Null
-Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gta-export.rs') -Destination (Join-Path $binSources 'gta-export.rs') -Force
+$sdkSources = Join-Path $source 'crates/delirium-sdk/src'
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gta-export.rs') -Destination (Join-Path $sdkSources 'gta_export.rs') -Force
+$libSource = Join-Path $sdkSources 'lib.rs'
+if (-not (Select-String -LiteralPath $libSource -SimpleMatch 'mod gta_export;' -Quiet)) {
+    Add-Content -LiteralPath $libSource -Value "`nmod gta_export;"
+}
 Push-Location -LiteralPath $source
 try {
     # Cargo discovers .cargo/config.toml from the current directory, NOT --manifest-path.
-    $cargoArgs = @('build', '--locked', '-p', 'delirium-sdk', '--lib', '--bin', 'gta-export')
+    $cargoArgs = @('build', '--locked', '-p', 'delirium-sdk', '--lib')
     if ($Release) { $cargoArgs += '--release' }
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) { throw "SDK build failed: $LASTEXITCODE" }

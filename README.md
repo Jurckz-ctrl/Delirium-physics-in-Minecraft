@@ -85,9 +85,9 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-[Forge v0.3.6 changelog](CHANGELOG.md#forge-v036)
+[Forge v0.3.7 changelog](CHANGELOG.md#forge-v037)
 
-Early and experimental. Minecraft 1.20.1 on Forge (0.3.6) or Fabric (0.3.1), Windows x64 only.
+Early and experimental. Minecraft 1.20.1 on Forge (0.3.7) or Fabric (0.3.1), Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -129,10 +129,10 @@ Not yet / known issues:
 
 ## Playing
 
-For Forge singleplayer, download the Windows x64 JAR from [Releases](../../releases), place it in `mods`, and enter
-a world. If physics is off, open chat and click `/ragdoll-export`. Paste the path to the folder that directly contains
-`GTAIV.exe` and press Enter. See the [installation guide](docs/install.md) for manual setup on Fabric, older Forge
-releases, and dedicated servers.
+For Forge singleplayer, put the release JAR in `mods` and the matching Windows x64 Delirium SDK
+(`delirium_physics.dll`) in `config/activeragdoll`. Enter a world and click `/ragdoll-export` in chat.
+Paste the path to the folder that directly contains `GTAIV.exe` and press Enter. See the
+[installation guide](docs/install.md) for the files and setup steps.
 
 After a successful export, the mod runs from the files on your computer. Keep the data exported from your own GTA IV
 installation for local use.

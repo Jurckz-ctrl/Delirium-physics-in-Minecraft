@@ -2,19 +2,20 @@
 
 ## Forge singleplayer on Windows
 
-1. Put the Windows x64 Forge release JAR in your Minecraft instance's `mods` folder and open a singleplayer world.
-2. In Steam, use **Manage → Browse local files** for GTA IV. Open the subfolder that directly contains `GTAIV.exe` and copy its address from File Explorer.
-3. Click `/ragdoll-export` in Minecraft chat, paste the folder path, and press Enter. You can also type the command yourself. Spaces and pasted quotation marks are accepted.
+1. Put the Forge release JAR in your Minecraft instance's `mods` folder.
+2. On a fresh setup, create `config/activeragdoll` in the same instance and place the matching Windows x64 `delirium_physics.dll` there. On GitHub it is a separate release asset. The [SDK build guide](../native-patches/README.md) covers building it from source. If an existing installation already runs the physics, keep its configuration and update the JAR.
+3. In Steam, use **Manage → Browse local files** for GTA IV. Open the subfolder that directly contains `GTAIV.exe` and copy its address from File Explorer.
+4. Open a singleplayer world. Click `/ragdoll-export` in Minecraft chat, paste the folder path, and press Enter. You can also type the command yourself. Spaces and pasted quotation marks are accepted.
 
 ```text
 /ragdoll-export C:\SteamLibrary\steamapps\common\Grand Theft Auto IV\GTAIV
 ```
 
-The mod exports the required files from your own GTA IV installation on your computer. It saves them in a new `config/activeragdoll/nm-export-…` folder and reports when the physics has started. Use Steam GTA IV: The Complete Edition 1.2.0.59 or GTA IV 1.0.8.0. The optional GTA IV get-up clips can be added separately by putting `getup.txt` in the export folder configured by `nm=`.
+The mod exports the required files from your own GTA IV installation on your computer. The locally installed SDK saves them in a new `config/activeragdoll/nm-export-…` folder and reports when the physics has started. Use Steam GTA IV: The Complete Edition 1.2.0.59 or GTA IV 1.0.8.0. The optional GTA IV get-up clips can be added separately by putting `getup.txt` in the export folder configured by `nm=`.
 
 ## Manual installation
 
-Use this procedure for a dedicated server, Fabric, an older Forge release, or a Forge build without the bundled exporter.
+Use this procedure for a dedicated server, Fabric, or an SDK without the in-game export function.
 
 ## What you need
 
@@ -113,6 +114,9 @@ its equipment. `continuousBleeding` defaults to enabled in new worlds and uses t
 Use matching Forge builds on the server and its modded clients for the pose, blood and wound packets.
 
 ## FAQ
+
+**`In-game export needs the Delirium SDK with GTA IV export support`.** When setting up physics for the first time,
+use the Windows x64 SDK matching Forge v0.3.7 or later. Close Minecraft before replacing an existing DLL.
 
 **`nm_unlock ... isn't a version the numbers are read from`.** Point `gta=` at the folder with `GTAIV.exe` in it
 (`...\Grand Theft Auto IV\GTAIV`), not the one above. Only the Steam 1.2.0.59 (or 1.0.8.0) `GTAIV.exe` is read.

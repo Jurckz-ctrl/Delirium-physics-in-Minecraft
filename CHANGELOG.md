@@ -1,5 +1,17 @@
 # Changelog / 更新记录
 
+## Forge v0.3.7
+
+- Publish the Forge mod as a JAR containing Java code and game resources. The Windows x64 Delirium SDK is a separate GitHub release asset. Fresh installations put it in `config/activeragdoll`.
+- `/ragdoll-export` now calls a function in the locally installed SDK. Existing working installations can continue to use their configuration and exported data.
+- The public build checks the JAR for executables, scripts, native libraries and GTA IV data before release.
+
+## Forge v0.3.7 更新
+
+- Forge JAR 只包含 Java 代码和游戏资源。Windows x64 的 Delirium SDK 在 GitHub Release 中单独提供，首次安装时放进 `config/activeragdoll`。
+- `/ragdoll-export` 现在调用本机安装的 SDK 导出数据。已有的可用安装可以继续使用原配置和本机导出文件。
+- 公开构建会检查 JAR 内的可执行文件、脚本、原生库和 GTA IV 数据。
+
 ## Forge v0.3.6
 
 - Improve foot placement on stairs, slabs and carpets. Physically walking mobs follow the lower tread when descending and route around glass panes.
