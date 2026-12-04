@@ -87,7 +87,7 @@ index 1a37cd5..4c32fea 100644
  const DOOR_LET_GO: f32 = 12.0;
  const DOOR_MOVING: f32 = 0.5;
 diff --git a/crates/delirium/src/ragdoll.rs b/crates/delirium/src/ragdoll.rs
-index c700cf8..283e3cd 100644
+index c700cf8..328a010 100644
 --- a/crates/delirium/src/ragdoll.rs
 +++ b/crates/delirium/src/ragdoll.rs
 @@ -2239,6 +2239,15 @@ fn GHOST() -> f32 { delirium_data::kv!(60) }
@@ -125,20 +125,21 @@ index c700cf8..283e3cd 100644
      }
 
      pub fn set_body(&mut self, k: usize, x: Vec3, q: Quat, v: Vec3, w: Vec3) {
-@@ -2855,6 +2867,12 @@ impl Ragdoll {
+@@ -2855,6 +2867,13 @@ impl Ragdoll {
          (self.mode, self.asleep) = (1, false);
      }
 
-+    /// A zero-velocity wake after external geometry changes must clear both sleep counters.
++    /// Wake without carrying static contacts from the old terrain mesh into the next step.
 +    pub fn wake_from_rest(&mut self) {
 +        self.still = [0, 0];
++        self.held.iter_mut().for_each(Vec::clear);
 +        self.wake();
 +    }
 +
      pub fn awake(&self) -> bool {
          self.mode == 1
      }
-@@ -4417,6 +4435,7 @@ impl Ragdoll {
+@@ -4417,6 +4436,7 @@ impl Ragdoll {
 
      fn middle(&mut self, st: &mut Stage) -> bool {
          let mass = self.mass();
@@ -146,7 +147,7 @@ index c700cf8..283e3cd 100644
          for b in &st.blocks {
              if let Some((id, at, n)) = b.joined {
                  let ts = frame(n);
-@@ -4437,6 +4456,17 @@ impl Ragdoll {
+@@ -4437,6 +4457,17 @@ impl Ragdoll {
              let l = b.lambda.as_vec3();
              let impulse = ts[0] * l.x + ts[1] * l.y + ts[2] * l.z;
              let a = (b.lambda * b.scale).as_vec3();
@@ -164,7 +165,7 @@ index c700cf8..283e3cd 100644
              if id > WORLD_ID {
                  self.ob_hits.push((id, -(ts[0] * a.x + ts[1] * a.y + ts[2] * a.z), at));
              }
-@@ -4444,6 +4474,11 @@ impl Ragdoll {
+@@ -4444,6 +4475,11 @@ impl Ragdoll {
                                             component: k as i32, extra: [0; 2] };
              self.contact.add(crate::bump::Gate { ragdoll: true, flagged: false, damages: false }, &c, mass, 0);
          }
