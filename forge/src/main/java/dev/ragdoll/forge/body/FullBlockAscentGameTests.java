@@ -145,6 +145,48 @@ public class FullBlockAscentGameTests {
         });
     }
 
+    @GameTest(template="empty5x5", timeoutTicks=220)
+    public static void skeletonMovesAlongWallWhileAiming(GameTestHelper helper) {
+        walkAlongWall(helper, EntityType.SKELETON);
+    }
+
+    @GameTest(template="empty5x5", timeoutTicks=220)
+    public static void mercenaryMovesAlongWallWhileAiming(GameTestHelper helper) {
+        var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
+                new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
+        helper.assertTrue(type != null && type != EntityType.PIG, "mercenary required");
+        walkAlongWall(helper, type);
+    }
+
+    private static void walkAlongWall(GameTestHelper helper, EntityType<?> type) {
+        for (int z=0; z<=12; z++) for (int x=1; x<=4; x++) {
+            helper.setBlock(new BlockPos(x,0,z), Blocks.STONE);
+            for (int y=1; y<=3; y++) helper.setBlock(new BlockPos(x,y,z), x == 1 ? Blocks.STONE : Blocks.AIR);
+        }
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,1,1));
+        mob.removeFreeWill();
+        mob.setPos(mob.getX()-.17, mob.getY(), mob.getZ());
+        var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(3,1,12));
+        target.setInvulnerable(true);
+        if (mob instanceof net.minecraft.world.entity.monster.Skeleton) {
+            mob.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.BOW));
+            mob.removeFreeWill(); // Equipping a skeleton bow reinstalls its ranged AI goal.
+            mob.setTarget(target);
+            mob.setAggressive(true);
+        } else equipGunner(mob,target);
+        helper.walkTo(mob, new BlockPos(2,1,10), 1);
+        int[] aimed = {0};
+        helper.onEachTick(() -> {
+            if (!BodyManager.usesPhysicalWalking(mob)) return;
+            var rig = BodyManager.ensure(mob,helper.getLevel()).body;
+            if (rig.aiming()) aimed[0]++;
+            helper.assertFalse(mob.isInWall(), "ranged host inside wall");
+            helper.assertFalse(helper.getLevel().getBlockCollisions(mob,mob.getBoundingBox().deflate(.01)).iterator().hasNext(), "host footprint embedded");
+            helper.assertTrue(rig.hipsMc()[0] >= helper.absolutePos(new BlockPos(2,1,1)).getX() + .13, "pelvis inside wall");
+            if (aimed[0] >= 5 && mob.getZ() >= helper.absolutePos(new BlockPos(2,1,7)).getZ()) helper.succeed();
+        });
+    }
+
     private static void climb(GameTestHelper helper, EntityType<?> type, boolean descending) {
         for (int z = 0; z <= 12; z++) {
             int height = Math.min(3, Math.max(0, z - 2));
@@ -163,13 +205,7 @@ public class FullBlockAscentGameTests {
         if (type != EntityType.ZOMBIE) {
             var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(4,descending ? 1 : 4,12));
             target.setInvulnerable(true);
-            try {
-                var integration = Class.forName("ydmsama.hundred_years_war.main.utils.TaczIntegration");
-                var gun = (net.minecraft.world.item.ItemStack) integration.getMethod("createGunItemStack",
-                        String.class, int.class, boolean.class).invoke(null, "tacz:g36k", 30, false);
-                mob.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, gun);
-                mob.getClass().getMethod("setHywTarget", net.minecraft.world.entity.LivingEntity.class).invoke(mob,target);
-            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+            equipGunner(mob,target);
         }
         mob.setYRot(0);
         var end = new BlockPos(4,descending ? 1 : 4,11);
@@ -189,5 +225,14 @@ public class FullBlockAscentGameTests {
                 if (++stable[0] == 12) helper.succeed();
             } else stable[0] = 0;
         });
+    }
+    private static void equipGunner(net.minecraft.world.entity.Mob mob, net.minecraft.world.entity.LivingEntity target) {
+            try {
+                var integration = Class.forName("ydmsama.hundred_years_war.main.utils.TaczIntegration");
+                var gun = (net.minecraft.world.item.ItemStack) integration.getMethod("createGunItemStack",
+                        String.class, int.class, boolean.class).invoke(null, "tacz:g36k", 30, false);
+                mob.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, gun);
+                mob.getClass().getMethod("setHywTarget", net.minecraft.world.entity.LivingEntity.class).invoke(mob,target);
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
     }
 }

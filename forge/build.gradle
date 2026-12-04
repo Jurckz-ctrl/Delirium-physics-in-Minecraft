@@ -99,6 +99,8 @@ jar.finalizedBy('reobfJar')
 // private-config/ (with index.txt), which BundledConfig writes back into a missing config folder on start, so the
 // game runs with no GTA IV install. It holds GTA IV data from the player's own copy: never share or publish it.
 // The jar is named *-private.jar.
+// Runtime assets enter the archive only through the explicit private build below.
+sourceSets.main.resources.exclude 'private-config/**'
 def privateConfig = project.findProperty('privateConfig')
 if (privateConfig) {
     def source = file(privateConfig)

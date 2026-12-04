@@ -1070,13 +1070,18 @@ public final class NmBody {
      * Travelling away from that patch, or leaving the ground, resets the wait.
      */
     public boolean readyToGetUp(double floorY, int waitTicks) {
+        return readyToGetUp(floorY, waitTicks, false);
+    }
+
+    /** A shallow current can carry a grounded pelvis throughout the recovery delay. */
+    public boolean readyToGetUp(double floorY, int waitTicks, boolean wading) {
         double[] hips = hipsMc();
         double height = hips[1] - floorY;
         if (phase != Phase.ACTIVE || !Double.isFinite(height) || height < -0.05 || height > 0.62 * size.body || uprightAt(floorY)) {
             resetGetUpWait();
             return false;
         }
-        if (downSince < 0 || Math.hypot(hips[0] - downX, hips[2] - downZ) > GETUP_DRIFT) {
+        if (downSince < 0 || !wading && Math.hypot(hips[0] - downX, hips[2] - downZ) > GETUP_DRIFT) {
             downSince = ticks;
             downX = hips[0];
             downZ = hips[2];
