@@ -51,8 +51,12 @@ public final class BloodRunoff {
         return M.rot(new double[]{pose[o+3],pose[o+4],pose[o+5],pose[o+6]},n);
     }
     public static Point next(Point from,double[] pose,BipedSize size,int severed) {
-        Point best=null;
         var origin=world(from,pose,size,0);
+        if (from.part == Skeleton.BODY && from.y >= Skeleton.BOX_MAX[Skeleton.BODY][1] - 1) {
+            Point thigh = acrossWaist(from, origin, pose, size, severed);
+            if (thigh != null) return thigh;
+        }
+        Point best=null;
         double lowest=origin[1]-.002*size.body;
         for(int axis=0;axis<3;axis++) if(axis!=from.face) for(int direction:new int[]{-1,1}) {
             var p=from.local();p[axis]+=direction;int face=from.face,side=from.side;
@@ -98,5 +102,41 @@ public final class BloodRunoff {
             }
         }
         return best;
+    }
+
+    private static Point acrossWaist(Point from, double[] origin, double[] pose, BipedSize size, int severed) {
+        int face = from.face;
+        int side = from.side;
+        if (face == 1) {
+            // A saved trail may already be on the lower cap. Resume on the nearest outer face.
+            face = Math.abs(from.x) - Math.abs(from.z) > 2 ? 0 : 2;
+            side = (face == 0 ? from.x : from.z) < 0 ? -1 : 1;
+        }
+        boolean left = face == 0 ? side > 0 : from.x >= 0;
+        int part = left ? Skeleton.L_THIGH : Skeleton.R_THIGH;
+        if ((severed & ((1 << Skeleton.BODY) | (1 << part))) != 0) return null;
+
+        double[] min = Skeleton.BOX_MIN[part], max = Skeleton.BOX_MAX[part];
+        int tangent = face == 0 ? 2 : 0;
+        int offset = part * 7;
+        double[] rotation = {pose[offset + 3], pose[offset + 4], pose[offset + 5], pose[offset + 6]};
+        double[] relative = M.sub(origin, new double[]{pose[offset], pose[offset + 1], pose[offset + 2]});
+        double[] local = M.rot(M.qConj(rotation), relative);
+        double coordinate = local[tangent] * (tangent == 0 ? -16 : 16) / size.part(part);
+        var model = new double[3];
+        model[tangent] = M.clamp(coordinate, min[tangent], max[tangent]);
+        model[face] = side < 0 ? min[face] : max[face];
+
+        // The upper edge of a flexed thigh can sit above the shirt hem. Find the first
+        // downhill point on the nearby exterior, instead of sending the trail under the torso.
+        for (double depth = 0; depth <= 2.5; depth += .5) {
+            model[1] = min[1] + depth;
+            var candidate = new Point(part, face, side, model[0], model[1], model[2]);
+            var at = world(candidate, pose, size, 0);
+            if (at[1] < origin[1] - .002 * size.body && M.len(M.sub(at, origin)) <= .125 * size.body) {
+                return candidate;
+            }
+        }
+        return null;
     }
 }

@@ -8,6 +8,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.Tag;
+import net.minecraft.sounds.SoundEvents;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.Level;
@@ -16,10 +17,54 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.gametest.GameTestHolder;
 import net.minecraftforge.gametest.PrefixGameTestTemplate;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.PlayLevelSoundEvent;
+
+import java.util.function.Consumer;
 
 @GameTestHolder("activeragdoll_bloodflow")
 @PrefixGameTestTemplate(false)
 public final class BloodFlowGameTests {
+    @GameTest(template = "empty5x5", timeoutTicks = 40)
+    public static void gunBloodStainsWornArmorWithoutEquippingItAgain(GameTestHelper helper) {
+        var level = helper.getLevel();
+        var zombie = helper.spawn(EntityType.ZOMBIE, new BlockPos(2, 1, 2));
+        zombie.setNoAi(true);
+        zombie.setSilent(false);
+        helper.runAfterDelay(3, () -> {
+            int[] equipSounds = {0};
+            Consumer<PlayLevelSoundEvent.AtPosition> sound = event -> {
+                if (event.getLevel() == level && event.getPosition().distanceToSqr(zombie.position()) < .01
+                        && event.getSound() != null && event.getSound().value() == SoundEvents.ARMOR_EQUIP_LEATHER) {
+                    equipSounds[0]++;
+                }
+            };
+            MinecraftForge.EVENT_BUS.addListener(sound);
+            try {
+                var armor = new ItemStack(Items.LEATHER_CHESTPLATE);
+                armor.setDamageValue(12);
+                zombie.setItemSlot(EquipmentSlot.CHEST, armor);
+                helper.assertTrue(equipSounds[0] == 1, "putting on fresh armor should make one sound");
+                var clean = armor.copy();
+                BloodMarks.addSource(zombie, Skeleton.BODY, new double[]{0, -.25, -.125}, 1, false, "gun", 200);
+                var point = BloodRunoff.start(Skeleton.BODY, new double[]{0, 5, -2});
+                long until = level.getGameTime() + 200;
+                for (int i = 0; i < 5; i++) BloodMarks.runoff(zombie, point, 1, until, 1);
+                var equipped = zombie.getItemBySlot(EquipmentSlot.CHEST);
+                helper.assertTrue(equipSounds[0] == 1, "updating blood stains replayed the armor equip sound");
+                helper.assertTrue(equipped == armor && equipped.getDamageValue() == 12, "staining replaced or changed the armor");
+                helper.assertTrue(zombie.equipmentHasChanged(clean, equipped), "vanilla equipment sync did not see the stain");
+                var stains = equipped.getOrCreateTag().getList(BloodMarks.KEY, Tag.TAG_COMPOUND);
+                helper.assertTrue(stains.size() == 2 && stains.getCompound(1).getFloat("Radius") > .85f,
+                        "gun wound and growing runoff did not stain the armor");
+                helper.succeed();
+            } finally {
+                MinecraftForge.EVENT_BUS.unregister(sound);
+                zombie.discard();
+            }
+        });
+    }
+
     @GameTest(template = "empty5x5")
     public static void distantDetachedLimbsDoNotExpandCorpseQueries(GameTestHelper helper) {
         var feet = helper.absoluteVec(new Vec3(2.5, 2, 2.5));
@@ -148,6 +193,7 @@ public final class BloodFlowGameTests {
         var body=corpse.physicsBody();
         body.die();corpse.initFromBody(body,true);
         corpse.setBloodEquipment(EquipmentSlot.CHEST,new ItemStack(Items.LEATHER_CHESTPLATE));
+        corpse.setBloodEquipment(EquipmentSlot.LEGS,new ItemStack(Items.LEATHER_LEGGINGS));
         level.addFreshEntity(corpse);
         var setting = dev.ragdoll.forge.BloodOptions.CONTINUOUS_BLEEDING;
         boolean previous = setting.get();
@@ -175,6 +221,9 @@ public final class BloodFlowGameTests {
             helper.assertTrue(marks.size()>4 && marks.size()<=BloodMarks.MAX,"missing or unbounded surface trail");
             var armor=corpse.equipment(EquipmentSlot.CHEST).getOrCreateTag().getList(BloodMarks.KEY,Tag.TAG_COMPOUND);
             helper.assertTrue(armor.size()>1,"runoff did not stain the worn chestplate");
+            var leggings = corpse.equipment(EquipmentSlot.LEGS).getOrCreateTag().getList(BloodMarks.KEY, Tag.TAG_COMPOUND);
+            helper.assertTrue(!leggings.isEmpty() && leggings.getCompound(0).getInt("Part") == Skeleton.R_THIGH,
+                    "torso runoff did not stain the leggings");
             String stopped=marks.toString();
             for(int tick=0;tick<100;tick++){corpse.tickCount++;Bleeding.tick(corpse,body);}
             helper.assertTrue(stopped.equals(corpse.getPersistentData().getList(BloodMarks.KEY,Tag.TAG_COMPOUND).toString()),

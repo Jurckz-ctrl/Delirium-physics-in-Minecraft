@@ -82,15 +82,21 @@ public final class BloodMarks {
             :owner instanceof dev.ragdoll.forge.entity.RagdollEntity corpse?corpse.equipment(slot):net.minecraft.world.item.ItemStack.EMPTY;
     }
     private static void stainArmor(Entity owner,CompoundTag mark) {
-        var slot=slot(mark.getInt("Part"));
-        var stack=equipment(owner,slot);
-        if(!(stack.getItem() instanceof net.minecraft.world.item.ArmorItem armor) || armor.getEquipmentSlot()!=slot)return;
-        var copy=stack.copy();var list=copy.getOrCreateTag().getList(KEY,Tag.TAG_COMPOUND);
-        var stain=mark.copy();stain.remove("Kind");stain.putBoolean("Armor",true);
-        if (!append(list, stain)) return;
-        copy.getOrCreateTag().put(KEY,list);
-        if(owner instanceof net.minecraft.world.entity.LivingEntity living)living.setItemSlot(slot,copy);
-        else if(owner instanceof dev.ragdoll.forge.entity.RagdollEntity corpse)corpse.setBloodEquipment(slot,copy);
+        var slot = slot(mark.getInt("Part"));
+        var stack = equipment(owner, slot);
+        if (!(stack.getItem() instanceof net.minecraft.world.item.ArmorItem armor) || armor.getEquipmentSlot() != slot) return;
+
+        var corpse = owner instanceof dev.ragdoll.forge.entity.RagdollEntity ragdoll ? ragdoll : null;
+        // Vanilla sync detects tag changes on worn items. Corpse entity data needs a replacement stack to sync.
+        var stainedStack = corpse == null ? stack : stack.copy();
+        var tag = stainedStack.getOrCreateTag();
+        var stains = tag.getList(KEY, Tag.TAG_COMPOUND);
+        var stain = mark.copy();
+        stain.remove("Kind");
+        stain.putBoolean("Armor", true);
+        if (!append(stains, stain)) return;
+        tag.put(KEY, stains);
+        if (corpse != null) corpse.setBloodEquipment(slot, stainedStack);
     }
     public static CompoundTag data(Entity owner) {var tag=new CompoundTag();tag.put("Marks",owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND).copy());return tag;}
     public static void send(Entity owner) {Net.toTracking(owner,new Net.Marks(owner.getId(),data(owner)));}

@@ -1,5 +1,6 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.nm.McRig;
 import dev.ragdoll.physics.BipedSize;
 import dev.ragdoll.physics.Skeleton;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,25 @@ class BloodRunoffTest {
             assertTrue(BloodRunoff.normal(point,state)[1]<-.9);
         }
     }
+    @Test void runoffReachesTheOuterThighWhenTheHipBends() {
+        for (var size : BipedSize.values()) {
+            var bones = McRig.bipedPose(new double[]{0, 0, .75}, 0, 0, .6, 0);
+            var state = McRig.renderState(bones, new double[3], size);
+            for (int leg : new int[]{-1, 1}) {
+                int thigh = leg < 0 ? Skeleton.R_THIGH : Skeleton.L_THIGH;
+                for (int side : new int[]{-1, 1}) {
+                    var point = new BloodRunoff.Point(Skeleton.BODY, 2, side, 2 * leg, 12, 2 * side);
+                    var next = BloodRunoff.next(point, state, size, 0);
+                    assertNotNull(next, () -> size + " " + point);
+                    assertEquals(thigh, next.part());
+                    assertEquals(2, next.face());
+                    assertEquals(side, next.side());
+                    assertTrue(BloodRunoff.world(next, state, size, 0)[1] < BloodRunoff.world(point, state, size, 0)[1]);
+                }
+            }
+        }
+    }
+
     @Test void severedOrDistantLegCannotReceiveRunoff() {
         var point=BloodRunoff.start(Skeleton.BODY,new double[]{-2,12,-2});
         var state=pose();

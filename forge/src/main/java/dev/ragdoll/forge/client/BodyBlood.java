@@ -156,8 +156,8 @@ public final class BodyBlood {
         double u=surface.point[surface.u],v=surface.point[surface.v];
         var random=RandomSource.create(seed);
         if(pixelStyle) {
-            u = surface.texelU(u) + .5;
-            v = surface.texelV(v) + .5;
+            u = PixelBlood.texel(u, surface.min[surface.u], surface.max[surface.u]);
+            v = PixelBlood.texel(v, surface.min[surface.v], surface.max[surface.v]);
             var vertices=buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
             int reach=(int)Math.ceil(radius);
             for(int x=-reach;x<=reach;x++)for(int y=-reach;y<=reach;y++) {

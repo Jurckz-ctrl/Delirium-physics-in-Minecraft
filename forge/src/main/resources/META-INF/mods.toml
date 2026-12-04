@@ -30,6 +30,7 @@ side = "BOTH"
 [[dependencies.activeragdoll]]
 modId = "tacz"
 mandatory = false
-versionRange = "[1.0,)"
+# TACZ forks such as JYVR have independent version numbers. The runtime adapter checks their API.
+versionRange = "[0,)"
 ordering = "AFTER"
 side = "BOTH"
