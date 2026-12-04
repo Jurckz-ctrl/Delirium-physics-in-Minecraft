@@ -132,7 +132,9 @@ final class HostEnvironment {
     }
 
     static boolean onStairTread(ServerLevel level, Mob mob) {
-        return level.getBlockState(mob.blockPosition()).is(BlockTags.STAIRS);
+        var tread = level.getBlockState(mob.blockPosition());
+        var support = level.getBlockState(BlockPos.containing(mob.getX(), mob.getY() - .02, mob.getZ()));
+        return tread.is(BlockTags.STAIRS) || support.is(BlockTags.STAIRS) || support.is(BlockTags.SLABS);
     }
 
     static float stairPace(ServerLevel level, Mob mob, double wantedX, double wantedZ, boolean guided) {

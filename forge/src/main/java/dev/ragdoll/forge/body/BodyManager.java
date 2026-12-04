@@ -103,6 +103,7 @@ public final class BodyManager {
         final Mob mob;
         final NmBody body;
         int terrainTimer, reactionTick, stableTicks, slowWalkTicks, airTick, braceTick, vehicleHitTick = -20;
+        boolean descendingSteps;
         int walkResumeAt, playerContactUntil, lowStepUntil, jumpAssistUntil;
         int handSupportUntil, handSupportReadyAt;
         int attackSwingUntil, attackBalanceUntil;
@@ -161,6 +162,7 @@ public final class BodyManager {
                 air(Air.HIGH_FALL);
             }
             body.finishStepSupport();
+            descendingSteps = false;
             lowStepUntil = 0;
             body.cancelNavigationLanding();
             body.cancelGetUp();
@@ -810,9 +812,10 @@ public final class BodyManager {
         if (yieldMovement) step = StepWalk.NONE;
         // Vanilla resolves a full step in one movement. Lift the whole rig by the same
         // displacement before the next collision solve so its legs cannot remain inside the riser.
-        boolean fullRise = h.locomotion && !yieldMovement && vehicle == null && h.air == Air.NONE
-                && mob.onGround() && movement.y > .6 && movement.y <= 1.001;
-        if (fullRise) {
+        boolean steppedUp = h.locomotion && !yieldMovement && vehicle == null && h.air == Air.NONE
+                && mob.onGround() && movement.y >= .499 && movement.y <= 1.001;
+        if (steppedUp) {
+            h.descendingSteps = false;
             b.finishStepSupport();
             beginGuidance(h);
             b.followNavigation(HostEnvironment.xyz(vanillaFeet.add(0, b.standingHipHeight(), 0)), new double[3]);
@@ -822,8 +825,14 @@ public final class BodyManager {
         boolean lowStep = !yieldMovement && (step == StepWalk.GUIDED || steppingOver || b.clearingStepObstacle());
         boolean followBalance = yieldMovement || (attackBalance && !lowStep);
         if (!lowStep && b.finishStepSupport()) {
+            boolean settle = !yieldMovement && mob.onGround() && h.air == Air.NONE && vehicle == null
+                    && h.descendingSteps;
+            h.descendingSteps = false;
             h.lowStepUntil = 0;
-            if (yieldMovement) b.startWalking();
+            if (settle) {
+                beginGuidance(h);
+                b.startNavigationLanding();
+            } else if (yieldMovement) b.startWalking();
             else b.resumeFromStairs(HostEnvironment.v3(movement));
         }
         Vec3 walkingDirection = Vec3.ZERO;
@@ -1122,6 +1131,7 @@ public final class BodyManager {
     private static void guideLowStep(ServerLevel level, Host h, Vec3 feet, Vec3 movement,
                                      Vec3 direction, CorpseSteps.Probe obstacle) {
         Mob mob = h.mob;
+        if (Math.abs(movement.y) > .02) h.descendingSteps = movement.y < 0;
         if (Math.abs(movement.y) > 0.02) h.lowStepUntil = mob.tickCount + 5;
         Vec3 forward = movement.multiply(1, 0, 1);
         h.body.stepSupport(HostEnvironment.v3(feet), HostEnvironment.v3(direction), forward.horizontalDistance(), mob.yBodyRot,

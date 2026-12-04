@@ -100,6 +100,50 @@ public class FullBlockAscentGameTests {
         });
     }
 
+    @GameTest(template="empty5x5", timeoutTicks=300)
+    public static void mercenaryWalksUpSixHalfSteps(GameTestHelper helper) {
+        walkSixHalfSteps(helper, false);
+    }
+
+    @GameTest(template="empty5x5", timeoutTicks=300)
+    public static void mercenaryWalksDownSixHalfSteps(GameTestHelper helper) {
+        walkSixHalfSteps(helper, true);
+    }
+
+    private static void walkSixHalfSteps(GameTestHelper helper, boolean descending) {
+        for (int z = 0; z <= 12; z++) {
+            int steps = Math.max(0, Math.min(6, z - 2));
+            if (descending) steps = 6 - steps;
+            for (int x = 0; x < 5; x++) {
+                for (int y = 0; y <= 6; y++) helper.setBlock(new BlockPos(x,y,z), y <= steps / 2 ? Blocks.STONE : Blocks.AIR);
+                if (steps % 2 == 1) helper.setBlock(new BlockPos(x,steps / 2 + 1,z), Blocks.STONE_SLAB);
+            }
+        }
+        var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
+                new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
+        helper.assertTrue(type != null && type != EntityType.PIG, "mercenary required");
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,descending ? 4 : 1,1));
+        mob.removeFreeWill();
+        var end = new BlockPos(2,descending ? 1 : 4,11);
+        helper.walkTo(mob, end, 1);
+        boolean[] walking = {false};
+        int[] stable = {0};
+        helper.onEachTick(() -> {
+            boolean physical = BodyManager.usesPhysicalWalking(mob);
+            if (descending && walking[0] && !physical) helper.fail("lost physical walking during descent", mob);
+            if (physical) {
+                walking[0] = true;
+                if (descending && BodyManager.ensure(mob, helper.getLevel()).body.fallen()) helper.fail("fell on descent", mob);
+            }
+            if (mob.getDeltaMovement().y > .2) helper.fail("jumped on half-step staircase", mob);
+            if (physical && mob.onGround()
+                    && mob.getY() == helper.absolutePos(end).getY()
+                    && mob.getZ() >= helper.absolutePos(end).getZ() - .5) {
+                if (++stable[0] >= (descending ? 12 : 1)) helper.succeed();
+            } else stable[0] = 0;
+        });
+    }
+
     private static void climb(GameTestHelper helper, EntityType<?> type, boolean descending) {
         for (int z = 0; z <= 12; z++) {
             int height = Math.min(3, Math.max(0, z - 2));
