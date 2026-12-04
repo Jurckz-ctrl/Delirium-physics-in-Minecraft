@@ -104,24 +104,35 @@ public final class BodyIO {
                 || HostEnvironment.overlapsBlock(level, owner, hips, .04, .04)
                 || (body.severedMask() & (1 << Skeleton.HEAD)) == 0
                 && HostEnvironment.overlapsBlock(level, owner, head, .04, .04)) {
-            resolveRigMotion(level, owner, body, before, headBefore);
+            Vec3 resolved = resolvePelvisMotion(level, owner, body, before, true);
+            resolveHeadMotion(level, owner, body, resolved, headBefore, true);
         }
     }
 
     static Vec3 resolvePelvisMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before) {
+        return resolvePelvisMotion(level, owner, body, before, false);
+    }
+
+    private static Vec3 resolvePelvisMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before,
+                                            boolean lateralOnly) {
         Vec3 hips = HostEnvironment.vector(body.hipsMc());
         double scale = body.size().body;
-        Vec3 resolved = HostEnvironment.resolveBodyMovement(level, owner, before, hips, .34 * scale, .18 * scale);
+        Vec3 resolved = sweepCore(level, owner, before, hips, .34 * scale, .18 * scale, lateralOnly);
         Vec3 correction = resolved.subtract(hips);
         if (correction.lengthSqr() > 1e-8) body.correctTerrainOverlap(HostEnvironment.xyz(correction));
         return resolved;
     }
 
     static Vec3 resolveHeadMotion(ServerLevel level, Entity owner, NmBody body, Vec3 hips, Vec3 before) {
+        return resolveHeadMotion(level, owner, body, hips, before, false);
+    }
+
+    private static Vec3 resolveHeadMotion(ServerLevel level, Entity owner, NmBody body, Vec3 hips, Vec3 before,
+                                          boolean lateralOnly) {
         if ((body.severedMask() & (1 << Skeleton.HEAD)) != 0) return hips;
         Vec3 head = HostEnvironment.vector(body.headCenterMc());
         double width = .22 * body.size().part(Skeleton.HEAD);
-        Vec3 safeHead = HostEnvironment.resolveBodyMovement(level, owner, before, head, width, width);
+        Vec3 safeHead = sweepCore(level, owner, before, head, width, width, lateralOnly);
         Vec3 shift = safeHead.subtract(head);
         if (shift.lengthSqr() < 1e-8) return hips;
 
@@ -138,6 +149,16 @@ public final class BodyIO {
                 || HostEnvironment.overlapsBlock(level, owner, target, .34 * scale, .18 * scale)) return hips;
         body.correctTerrainOverlap(HostEnvironment.xyz(shift));
         return target;
+    }
+
+    private static Vec3 sweepCore(ServerLevel level, Entity owner, Vec3 from, Vec3 to, double width, double height,
+                                  boolean lateralOnly) {
+        if (!lateralOnly) return HostEnvironment.resolveBodyMovement(level, owner, from, to, width, height);
+        // The native floor solver owns the vertical motion of a corpse.
+        Vec3 start = new Vec3(from.x, to.y, from.z);
+        Vec3 safe = HostEnvironment.resolveBodyMovement(level, owner, start, to, width, height);
+        Vec3 horizontal = new Vec3(safe.x, to.y, safe.z);
+        return HostEnvironment.overlapsBlock(level, owner, horizontal, width, height) ? to : horizontal;
     }
 
     /** Couple Minecraft's local current to the velocity of the physical pelvis (blocks/second). */

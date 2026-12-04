@@ -1036,7 +1036,8 @@ public final class BodyManager {
         if(!injured && canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
         // Navigation and aiming can both move the rig after the native collision solve.
         // Keep the standing footprint on the same side of the wall without blocking motion along it.
-        if (h.locomotion && !lowStep && !landing && mob.onGround() && !b.fallen()) {
+        if (h.locomotion && !lowStep && !landing && !h.airborneGuidance
+                && Math.abs(movement.y) < .02 && mob.onGround() && !b.fallen()) {
             Vec3 pelvis = HostEnvironment.vector(b.hipsMc());
             Vec3 from = new Vec3(before.x, pelvis.y, before.z);
             Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, pelvis, mob.getBbWidth(), .18);
