@@ -3,6 +3,8 @@ package dev.ragdoll.forge.body;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.BlockMesh;
 import dev.ragdoll.nm.NmBody;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.phys.Vec3;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.physics.BipedSize;
 import net.minecraft.core.BlockPos;
@@ -84,6 +86,43 @@ public final class BodyIO {
             surface = pos.getY() + fluid.getHeight(level, pos);
         }
         return surface;
+    }
+
+    public static Vec3 resolveRigMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before, Vec3 headBefore) {
+        Vec3 hips = HostEnvironment.vector(body.hipsMc());
+        double scale = body.size().body;
+        Vec3 resolved = HostEnvironment.resolveBodyMovement(level, owner, before, hips, .34 * scale, .18 * scale);
+        Vec3 correction = resolved.subtract(hips);
+        if (correction.lengthSqr() > 1e-8) body.correctTerrainOverlap(HostEnvironment.xyz(correction));
+        Vec3 head = HostEnvironment.vector(body.headCenterMc());
+        double width = .24 * body.size().part(dev.ragdoll.physics.Skeleton.HEAD);
+        Vec3 safeHead = HostEnvironment.resolveBodyMovement(level, owner, headBefore, head, width, width);
+        Vec3 headOffset = safeHead.subtract(head);
+        if (headOffset.lengthSqr() > 1e-8) {
+            Vec3 shifted = HostEnvironment.resolveBodyMovement(level, owner, resolved, resolved.add(headOffset),
+                    .34 * scale, .18 * scale);
+            body.correctTerrainOverlap(HostEnvironment.xyz(shifted.subtract(resolved)));
+            return shifted;
+        }
+        return resolved;
+    }
+
+    /** Couple Minecraft's local current to the velocity of the physical pelvis (blocks/second). */
+    public static void applyWaterCurrent(Level level, NmBody body, double surface) {
+        if (!Double.isFinite(surface)) return;
+        double[] hips = body.hipsMc();
+        double sampleY = Math.min(hips[1], surface - .02);
+        BlockPos pos = BlockPos.containing(hips[0], sampleY, hips[2]);
+        var fluid = level.getFluidState(pos);
+        if (!fluid.is(FluidTags.WATER)) return;
+        var flow = fluid.getFlow(level, pos);
+        if (flow.lengthSqr() < 1e-6) return;
+        double immersed = Math.min(1, (surface - hips[1] + body.standingHipHeight()) / body.size().body);
+        if (immersed <= 0) return;
+        double[] motion = body.motionMc();
+        double along = flow.x * motion[0] + flow.y * motion[1] + flow.z * motion[2];
+        double gain = Math.max(0, 1.8 - along) * .12 * immersed;
+        if (gain > .001) body.kick(new double[]{flow.x * gain, flow.y * gain, flow.z * gain});
     }
 
     /** Render state (7 doubles per box) to everyone tracking the entity: they draw it from this. */

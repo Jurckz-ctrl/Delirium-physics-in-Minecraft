@@ -329,15 +329,22 @@ public class RagdollEntity extends Entity implements PoseSource {
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
             if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
-            body.setWaterLevel(BodyIO.waterSurface(level, body.hipsMc()));
+            double surface = BodyIO.waterSurface(level, body.hipsMc());
+            body.setWaterLevel(surface);
+            BodyIO.applyWaterCurrent(level, body, surface);
             var movers = BodyManager.corpseMovers(level, this);
             boolean movingBoxNearby = movers.stream().anyMatch(box -> box[6] * box[6] + box[7] * box[7] + box[8] * box[8] > 0.01);
             CorpseLead.tick(this);
             boolean held = GravityGun.update(this, body);
             if (body.sleepCorpse(movingBoxNearby)) return;
             body.setMovers(movers);
+            var head = body.headCenterMc();
+            Vec3 headBefore = new Vec3(head[0], head[1], head[2]);
+            var pelvis = body.hipsMc();
+            Vec3 before = new Vec3(pelvis[0], pelvis[1], pelvis[2]);
             body.tick();
             if (!body.finite()) { discard(); return; }
+            BodyIO.resolveRigMotion(level, this, body, before, headBefore);
             if (!held && tickCount - lastTerrainImpact >= 6 && BodyManager.corpseTerrainImpact(this, body)) {
                 lastTerrainImpact = tickCount;
             }

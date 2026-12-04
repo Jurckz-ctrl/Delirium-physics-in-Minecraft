@@ -187,7 +187,7 @@ final class HostEnvironment {
                 && solidBetween(level, mob, feet.add(0, 0.05, 0), feet.add(0, -0.30, 0));
     }
 
-    static Vec3 resolveBodyMovement(ServerLevel level, Mob mob, Vec3 from, Vec3 to, double width, double height) {
+    static Vec3 resolveBodyMovement(ServerLevel level, Entity mob, Vec3 from, Vec3 to, double width, double height) {
         AABB core = AABB.ofSize(from, width, height, width);
         Vec3 movement = to.subtract(from);
         if (!level.getBlockCollisions(mob, core.expandTowards(movement)).iterator().hasNext()) return to;
