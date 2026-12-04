@@ -10,7 +10,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.ItemStack;
 
 /** Each expiry encodes remaining injury, so recovery also advances while the host is unloaded. */
-final class LimbInjuries {
+public final class LimbInjuries {
     private static final String[] KEYS = {"RagdollRightArmUntil", "RagdollLeftArmUntil",
             "RagdollRightLegUntil", "RagdollLeftLegUntil"};
     private static final int RECOVERY = 1200;
@@ -32,6 +32,34 @@ final class LimbInjuries {
         return false;
     }
 
+    private static final String FAILED = "RagdollFailedGrip";
+
+    private static boolean unusable(Mob mob, boolean left) {
+        int severed = mob.getPersistentData().getInt(Dismemberment.KEY);
+        if ((severed & (left ? 0x30 : 0x0c)) != 0) return true;
+        long remaining = mob.getPersistentData().getLong(KEYS[left ? 1 : 0]) - mob.level().getGameTime();
+        return AnimationOptions.LIMB_INJURIES.get() && remaining > 0
+                && (remaining >= RECOVERY * .95 || (mob.getPersistentData().getInt(FAILED) & (left ? 2 : 1)) != 0);
+    }
+
+    static boolean needsBothHands(ItemStack stack) {
+        return stack.getItem() instanceof net.minecraft.world.item.BowItem
+                || stack.getItem() instanceof net.minecraft.world.item.CrossbowItem
+                || stack.is(net.minecraft.tags.TagKey.create(net.minecraft.core.registries.Registries.ITEM,
+                        new net.minecraft.resources.ResourceLocation("activeragdoll", "two_handed")));
+    }
+
+    public static boolean blocksPickup(Mob mob, ItemStack stack) {
+        var slot = Mob.getEquipmentSlotForItem(stack);
+        if (slot.getType() != net.minecraft.world.entity.EquipmentSlot.Type.HAND) return false;
+        boolean mainLeft = mob.getMainArm() == HumanoidArm.LEFT;
+        boolean mainFailed = unusable(mob, mainLeft);
+        boolean offFailed = unusable(mob, !mainLeft);
+        if (!mainFailed && !offFailed) return false;
+        if (needsBothHands(stack) || mainFailed) return true;
+        return slot == net.minecraft.world.entity.EquipmentSlot.OFFHAND || !mob.getMainHandItem().isEmpty();
+    }
+
     static boolean update(Mob mob, NmBody body) {
         long now = mob.level().getGameTime();
         boolean enabled = AnimationOptions.LIMB_INJURIES.get();
@@ -42,16 +70,27 @@ final class LimbInjuries {
             body.setLimbInjury(i, severity);
             active |= severity > 0;
             if (remaining <= 0) mob.getPersistentData().remove(KEYS[i]);
-            if (i >= 2 || severity < .95) continue;
+            if (i >= 2) continue;
+            int bit = 1 << i;
+            int failed = mob.getPersistentData().getInt(FAILED);
+            if (severity >= .95) mob.getPersistentData().putInt(FAILED, failed | bit);
+            else if (severity == 0 && (failed & bit) != 0) mob.getPersistentData().putInt(FAILED, failed & ~bit);
             boolean left = i == 1;
             var hand = left == (mob.getMainArm() == HumanoidArm.LEFT) ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
             ItemStack held = mob.getItemInHand(hand);
-            if (held.isEmpty()) continue;
+            if (held.isEmpty() || (!unusable(mob, left) && !(unusable(mob, !left) && needsBothHands(held)))) continue;
             if (CorpseEquipment.releaseHeld(mob, body, left ? Skeleton.L_LARM : Skeleton.R_LARM,
                     left, held)) {
                 if (mob.isUsingItem() && mob.getUsedItemHand() == hand) mob.stopUsingItem();
                 mob.setItemInHand(hand, ItemStack.EMPTY);
             }
+        }
+        boolean left = mob.getMainArm() == HumanoidArm.LEFT;
+        if (unusable(mob, left) && !unusable(mob, !left) && mob.getMainHandItem().isEmpty()) {
+            ItemStack remaining = mob.getOffhandItem();
+            mob.setItemInHand(InteractionHand.OFF_HAND, ItemStack.EMPTY);
+            mob.setLeftHanded(!left);
+            mob.setItemInHand(InteractionHand.MAIN_HAND, remaining);
         }
         return active;
     }
