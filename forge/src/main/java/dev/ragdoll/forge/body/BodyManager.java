@@ -1035,15 +1035,16 @@ public final class BodyManager {
         }
         if(!injured && canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
         // Navigation and aiming can both move the rig after the native collision solve.
-        // Sweep the standing host footprint at pelvis height to keep the body on its side
-        // of a wall while preserving movement parallel to it.
-        if (aim != null && h.locomotion && !lowStep && !landing && mob.onGround() && !b.fallen()) {
+        // Keep the standing footprint on the same side of the wall without blocking motion along it.
+        if (h.locomotion && !lowStep && !landing && mob.onGround() && !b.fallen()) {
             Vec3 pelvis = HostEnvironment.vector(b.hipsMc());
             Vec3 from = new Vec3(before.x, pelvis.y, before.z);
             Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, pelvis, mob.getBbWidth(), .18);
             Vec3 offset = safe.subtract(pelvis).multiply(1, 0, 1);
-            if (offset.lengthSqr() > 1e-8) {
-                b.correctTerrainOverlap(HostEnvironment.xyz(offset));
+            boolean corrected = offset.lengthSqr() > 1e-8;
+            if (corrected) b.correctTerrainOverlap(HostEnvironment.xyz(offset));
+            Vec3 anchor = new Vec3(mob.getX(), pelvis.y, mob.getZ());
+            if (corrected || HostEnvironment.overlapsBlock(level, mob, anchor, mob.getBbWidth(), .18)) {
                 moveReactionHost(level, h, safe, mob.getY());
             }
         }

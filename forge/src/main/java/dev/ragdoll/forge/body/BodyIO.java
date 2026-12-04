@@ -93,6 +93,21 @@ public final class BodyIO {
         return resolveHeadMotion(level, owner, body, hips, headBefore);
     }
 
+    public static void resolveCorpseMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before, Vec3 headBefore) {
+        Vec3 hips = HostEnvironment.vector(body.hipsMc());
+        Vec3 head = HostEnvironment.vector(body.headCenterMc());
+        // Ordinary floor contact can move the core a few thousandths of a block each tick.
+        // Keep those resting poses with the native solver so rewriting them cannot keep a corpse awake.
+        double lateralNoise = .005 * body.size().body;
+        if (hips.subtract(before).horizontalDistanceSqr() > lateralNoise * lateralNoise
+                || head.subtract(headBefore).horizontalDistanceSqr() > lateralNoise * lateralNoise
+                || HostEnvironment.overlapsBlock(level, owner, hips, .04, .04)
+                || (body.severedMask() & (1 << Skeleton.HEAD)) == 0
+                && HostEnvironment.overlapsBlock(level, owner, head, .04, .04)) {
+            resolveRigMotion(level, owner, body, before, headBefore);
+        }
+    }
+
     static Vec3 resolvePelvisMotion(ServerLevel level, Entity owner, NmBody body, Vec3 before) {
         Vec3 hips = HostEnvironment.vector(body.hipsMc());
         double scale = body.size().body;

@@ -5,6 +5,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
@@ -34,6 +35,7 @@ public final class CliffFallGameTests {
         helper.runAfterDelay(3, () -> {
             var host = BodyManager.ensure(zombie, helper.getLevel());
             helper.assertTrue(host != null, "zombie has no physical body");
+            zombie.getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0);
             zombie.knockback(.95, -1, 0);
         });
         watchFall(helper, zombie);

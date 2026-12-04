@@ -75,7 +75,7 @@ public final class RagdollGameTests {
         zombie.hurt(helper.getLevel().damageSources().arrow(arrow, null), 3);
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 220)
+    @GameTest(template = "empty5x5", timeoutTicks = 220, batch = "carpet_descent")
     public static void zombieWalksOverCarpetAndDownAHalfBlock(GameTestHelper helper) {
         for (int x = 0; x < 5; x++) {
             for (int z = 0; z < 10; z++) {

@@ -344,7 +344,7 @@ public class RagdollEntity extends Entity implements PoseSource {
             Vec3 before = new Vec3(pelvis[0], pelvis[1], pelvis[2]);
             body.tick();
             if (!body.finite()) { discard(); return; }
-            BodyIO.resolveRigMotion(level, this, body, before, headBefore);
+            BodyIO.resolveCorpseMotion(level, this, body, before, headBefore);
             if (!held && tickCount - lastTerrainImpact >= 6 && BodyManager.corpseTerrainImpact(this, body)) {
                 lastTerrainImpact = tickCount;
             }
