@@ -16,7 +16,7 @@ index c85676b..57b4d6a 100644
  NM_API int32_t nm_agent_task_car_door(NmAgent* a, const NmWorld* w, int32_t hit_box, const float* at);
  /* This body dives at `target` (another LEAD body within 4 m, else NM_E_STATE): thrown on toward him (leading his speed), his hands latch onto the target's chest (`low` 0) or thighs (`low` 1), he drives on and pulls him down, and both go to ground. No hold within a second: a miss, he just lands. He lets go 2 s after the hold, never with `keep` 1 (another task ends it). The target reacts by being driven, with no message of his own. Keep `target` alive while it's on. */
 diff --git a/crates/delirium-sdk/src/lib.rs b/crates/delirium-sdk/src/lib.rs
-index 1a37cd5..e90cbaf 100644
+index 1a37cd5..4c32fea 100644
 --- a/crates/delirium-sdk/src/lib.rs
 +++ b/crates/delirium-sdk/src/lib.rs
 @@ -1136,6 +1136,8 @@ fn agent_step(a: &mut NmAgent, w: &NmWorld, dt: f32, before: Option<&Stepped>) -
@@ -28,7 +28,21 @@ index 1a37cd5..e90cbaf 100644
      let dt = dt / a.u.time();
      if a.mode == NM_MODE_FOLLOW {
          return step_in(a, w, dt, &[]);
-@@ -3426,6 +3428,43 @@ pub unsafe extern "C" fn nm_agent_car_hit(a: *mut NmAgent, w: *const NmWorld, he
+@@ -1895,7 +1897,12 @@ pub unsafe extern "C" fn nm_agent_add_velocity(a: *mut NmAgent, dv: *const f32)
+     if dv.is_null() {
+         return fail(NM_E_ARG, "null vector");
+     }
+-    a.agent.doll.kick(unsafe { v3(dv) } / a.u.time());
++    let velocity = unsafe { v3(dv) } / a.u.time();
++    if velocity == Vec3::ZERO {
++        a.agent.doll.wake_from_rest();
++    } else {
++        a.agent.doll.kick(velocity);
++    }
+     0
+ }
+
+@@ -3426,6 +3433,43 @@ pub unsafe extern "C" fn nm_agent_car_hit(a: *mut NmAgent, w: *const NmWorld, he
      1
  }
 
@@ -73,7 +87,7 @@ index 1a37cd5..e90cbaf 100644
  const DOOR_LET_GO: f32 = 12.0;
  const DOOR_MOVING: f32 = 0.5;
 diff --git a/crates/delirium/src/ragdoll.rs b/crates/delirium/src/ragdoll.rs
-index c700cf8..285a573 100644
+index c700cf8..283e3cd 100644
 --- a/crates/delirium/src/ragdoll.rs
 +++ b/crates/delirium/src/ragdoll.rs
 @@ -2239,6 +2239,15 @@ fn GHOST() -> f32 { delirium_data::kv!(60) }
@@ -111,7 +125,20 @@ index c700cf8..285a573 100644
      }
 
      pub fn set_body(&mut self, k: usize, x: Vec3, q: Quat, v: Vec3, w: Vec3) {
-@@ -4417,6 +4429,7 @@ impl Ragdoll {
+@@ -2855,6 +2867,12 @@ impl Ragdoll {
+         (self.mode, self.asleep) = (1, false);
+     }
+
++    /// A zero-velocity wake after external geometry changes must clear both sleep counters.
++    pub fn wake_from_rest(&mut self) {
++        self.still = [0, 0];
++        self.wake();
++    }
++
+     pub fn awake(&self) -> bool {
+         self.mode == 1
+     }
+@@ -4417,6 +4435,7 @@ impl Ragdoll {
 
      fn middle(&mut self, st: &mut Stage) -> bool {
          let mass = self.mass();
@@ -119,7 +146,7 @@ index c700cf8..285a573 100644
          for b in &st.blocks {
              if let Some((id, at, n)) = b.joined {
                  let ts = frame(n);
-@@ -4437,6 +4450,17 @@ impl Ragdoll {
+@@ -4437,6 +4456,17 @@ impl Ragdoll {
              let l = b.lambda.as_vec3();
              let impulse = ts[0] * l.x + ts[1] * l.y + ts[2] * l.z;
              let a = (b.lambda * b.scale).as_vec3();
@@ -137,7 +164,7 @@ index c700cf8..285a573 100644
              if id > WORLD_ID {
                  self.ob_hits.push((id, -(ts[0] * a.x + ts[1] * a.y + ts[2] * a.z), at));
              }
-@@ -4444,6 +4468,11 @@ impl Ragdoll {
+@@ -4444,6 +4474,11 @@ impl Ragdoll {
                                             component: k as i32, extra: [0; 2] };
              self.contact.add(crate::bump::Gate { ragdoll: true, flagged: false, damages: false }, &c, mass, 0);
          }

@@ -1039,14 +1039,17 @@ public final class BodyManager {
         if (h.locomotion && !lowStep && !landing && !h.airborneGuidance
                 && Math.abs(movement.y) < .02 && mob.onGround() && !b.fallen()) {
             Vec3 pelvis = HostEnvironment.vector(b.hipsMc());
-            Vec3 from = new Vec3(before.x, pelvis.y, before.z);
-            Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, pelvis, mob.getBbWidth(), .18);
-            Vec3 offset = safe.subtract(pelvis).multiply(1, 0, 1);
+            // For ordinary walking use eye height so the upper surface of a step does not block the footprint.
+            double height = aim == null ? mob.getEyeY() : pelvis.y;
+            Vec3 from = new Vec3(before.x, height, before.z);
+            Vec3 footprint = new Vec3(pelvis.x, height, pelvis.z);
+            Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, footprint, mob.getBbWidth(), .18);
+            Vec3 offset = safe.subtract(footprint).multiply(1, 0, 1);
             boolean corrected = offset.lengthSqr() > 1e-8;
             if (corrected) b.correctTerrainOverlap(HostEnvironment.xyz(offset));
-            Vec3 anchor = new Vec3(mob.getX(), pelvis.y, mob.getZ());
+            Vec3 anchor = new Vec3(mob.getX(), height, mob.getZ());
             if (corrected || HostEnvironment.overlapsBlock(level, mob, anchor, mob.getBbWidth(), .18)) {
-                moveReactionHost(level, h, safe, mob.getY());
+                moveReactionHost(level, h, pelvis.add(offset), mob.getY());
             }
         }
         h.lastFeet = mob.position();
