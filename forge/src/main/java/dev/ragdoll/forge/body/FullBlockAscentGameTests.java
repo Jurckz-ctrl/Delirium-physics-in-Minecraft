@@ -13,7 +13,7 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 public class FullBlockAscentGameTests {
     @GameTest(template="empty5x5", timeoutTicks=260)
     public static void zombieClimbsThreeFullBlocks(GameTestHelper helper) {
-        climb(helper, EntityType.ZOMBIE);
+        climb(helper, EntityType.ZOMBIE, false);
     }
 
     @GameTest(template="empty5x5", timeoutTicks=260)
@@ -21,22 +21,100 @@ public class FullBlockAscentGameTests {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
         helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
-        climb(helper, type);
+        climb(helper, type, false);
     }
 
-    private static void climb(GameTestHelper helper, EntityType<?> type) {
-        for (int z = 0; z <= 12; z++) {
-            int height = Math.min(3, Math.max(0, z - 2));
-            for (int x = 0; x < 5; x++) {
-                for (int y = 0; y <= height + 3; y++)
-                    helper.setBlock(new BlockPos(x,y,z), y <= height ? Blocks.STONE : Blocks.AIR);
-            }
+    @GameTest(template="empty5x5", timeoutTicks=260)
+    public static void mercenaryDescendsStoneStairs(GameTestHelper helper) {
+        var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
+                new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
+        helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
+        climb(helper, type, true);
+    }
+
+    @GameTest(template="empty5x5", timeoutTicks=300)
+    public static void mercenaryCrossesSlabsCarpetAndPassesFence(GameTestHelper helper) {
+        var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
+                new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
+        helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
+        for (int z = 0; z < 13; z++) for (int x = 0; x < 5; x++) {
+            helper.setBlock(new BlockPos(x,0,z), Blocks.STONE);
+            var block = z == 3 || z == 4 ? Blocks.STONE_SLAB : z == 6 ? Blocks.WHITE_CARPET :
+                    z == 8 && x == 2 ? Blocks.OAK_FENCE : Blocks.AIR;
+            helper.setBlock(new BlockPos(x,1,z), block);
         }
         var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,1,1));
         mob.removeFreeWill();
+        var end = new BlockPos(2,1,11);
+        var fence = helper.absolutePos(new BlockPos(2,1,8));
+        helper.walkTo(mob, end, 1);
+        boolean[] seen = new boolean[4];
+        helper.onEachTick(() -> {
+            if (BodyManager.usesPhysicalWalking(mob)) {
+                seen[0] = true;
+                var rig = BodyManager.ensure(mob, helper.getLevel()).body;
+                if (rig.fallen() || mob.getDeltaMovement().y > .2) helper.fail("fell or jumped on partial block", mob);
+                int z = mob.blockPosition().getZ() - fence.getZ() + 8;
+                if (z == 3 || z == 4) seen[1] |= Math.abs(mob.getY() - fence.getY() - .5) < .02;
+                if (z == 6) seen[2] |= Math.abs(mob.getY() - fence.getY() - .0625) < .02;
+                if (z == 8) seen[3] |= Math.abs(mob.getX() - fence.getX() - .5) > .6;
+                if (z >= 11 && mob.onGround() && seen[1] && seen[2] && seen[3]) helper.succeed();
+            } else if (seen[0]) helper.fail("lost physical walking", mob);
+        });
+    }
+
+    @GameTest(template="empty5x5", timeoutTicks=300)
+    public static void mercenaryApproachesGlassPaneRow(GameTestHelper helper) {
+        var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
+                new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
+        helper.assertTrue(type != null && type != EntityType.PIG, "Hundred Years War mercenary is required");
+        for (int z = 0; z < 13; z++) for (int x = 0; x < 5; x++) {
+            helper.setBlock(new BlockPos(x,0,z), Blocks.STONE);
+            var block = z == 3 || z == 4 ? Blocks.STONE_SLAB : z == 6 ? Blocks.WHITE_CARPET :
+                    z == 8 && x >= 1 && x <= 3 ? Blocks.GLASS_PANE : Blocks.AIR;
+            helper.setBlock(new BlockPos(x,1,z), block);
+        }
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,1,1));
+        mob.removeFreeWill();
+        var end = new BlockPos(2,1,11);
+        var fence = helper.absolutePos(new BlockPos(2,1,8));
+        helper.walkTo(mob, end, 1);
+        boolean[] seen = new boolean[4];
+        helper.onEachTick(() -> {
+            if (BodyManager.usesPhysicalWalking(mob)) {
+                seen[0] = true;
+                var rig = BodyManager.ensure(mob, helper.getLevel()).body;
+                if (rig.fallen()) helper.fail("fell at glass pane row", mob);
+                int z = mob.blockPosition().getZ() - fence.getZ() + 8;
+                if (z == 3 || z == 4) seen[1] |= Math.abs(mob.getY() - fence.getY() - .5) < .02;
+                if (z == 6) seen[2] |= Math.abs(mob.getY() - fence.getY() - .0625) < .02;
+                if (Math.abs(mob.getZ() - fence.getZ() - .5) < .25) {
+                    helper.assertTrue(Math.abs(mob.getX() - fence.getX() - .5) > 1.5
+                            && mob.getY() < fence.getY() + .2, "did not go around pane row at ground level");
+                    seen[3] = true;
+                }
+                if (z >= 11 && mob.onGround() && seen[1] && seen[2] && seen[3]) helper.succeed();
+            } else if (seen[0]) helper.fail("lost physical walking", mob);
+        });
+    }
+
+    private static void climb(GameTestHelper helper, EntityType<?> type, boolean descending) {
+        for (int z = 0; z <= 12; z++) {
+            int height = Math.min(3, Math.max(0, z - 2));
+            if (descending) height = 3 - height;
+            for (int x = 0; x < 5; x++) {
+                for (int y = 0; y <= height + 3; y++)
+                    helper.setBlock(new BlockPos(x,y,z), y <= height ? Blocks.STONE : Blocks.AIR);
+                if (descending && z >= 3 && z <= 5) helper.setBlock(new BlockPos(x,height+1,z),
+                        Blocks.STONE_STAIRS.defaultBlockState().setValue(net.minecraft.world.level.block.StairBlock.FACING,
+                                net.minecraft.core.Direction.NORTH));
+            }
+        }
+        var mob = (net.minecraft.world.entity.Mob) helper.spawn(type, new BlockPos(2,descending ? 4 : 1,1));
+        mob.removeFreeWill();
         if (mob instanceof net.minecraft.world.entity.monster.Zombie zombie) zombie.setBaby(false);
         if (type != EntityType.ZOMBIE) {
-            var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2,4,12));
+            var target = helper.spawnWithNoFreeWill(EntityType.VILLAGER, new BlockPos(2,descending ? 1 : 4,12));
             target.setInvulnerable(true);
             try {
                 var integration = Class.forName("ydmsama.hundred_years_war.main.utils.TaczIntegration");
@@ -47,7 +125,7 @@ public class FullBlockAscentGameTests {
             } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
         }
         mob.setYRot(0);
-        var end = new BlockPos(2,4,11);
+        var end = new BlockPos(2,descending ? 1 : 4,11);
         helper.walkTo(mob, end, 1);
         boolean[] walking = {false};
         int[] stable = {0};
@@ -55,6 +133,7 @@ public class FullBlockAscentGameTests {
             if (BodyManager.usesPhysicalWalking(mob)) {
                 walking[0] = true;
                 var rig = BodyManager.ensure(mob, helper.getLevel()).body;
+                if (descending && mob.getDeltaMovement().y > .2) helper.fail("jumped descending stairs", mob);
                 if (rig.fallen()) helper.fail("rig fell at " + mob.position(), mob);
             }
             else if (walking[0]) helper.fail("physical walking interrupted at " + mob.position(), mob);

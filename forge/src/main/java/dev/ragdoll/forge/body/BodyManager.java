@@ -419,7 +419,7 @@ public final class BodyManager {
                 && HostEnvironment.canStandAt(level, mob, new Vec3(x, y, z))) {
             h.jumpAssistUntil = mob.tickCount + 14;
         }
-        return step.rises()
+        return step.rises() || step == HostEnvironment.Step.DOWN || step == HostEnvironment.Step.BALANCE_DOWN
                 || (step != HostEnvironment.Step.BLOCKED && y - mob.getY() <= HostEnvironment.lowStepHeight(mob)
                     && HostEnvironment.onStairTread(level, mob));
     }
@@ -1094,7 +1094,7 @@ public final class BodyManager {
             double remaining = maxStep - travelled;
             double below = mob.onGround() ? 0 : HostEnvironment.floorDistance(level, mob, mob.getBoundingBox(), remaining);
             if (!mob.onGround() && below >= remaining) return StepWalk.NONE;
-            return canBalance && NmBody.canBalanceStep(-travelled - below, h.body.size().body) ? StepWalk.BALANCE : StepWalk.GUIDED;
+            return canBalance && travelled + below <= .125 * h.body.size().body ? StepWalk.BALANCE : StepWalk.GUIDED;
         }
         if (mob.onGround() && (mob.tickCount < h.lowStepUntil
                 || h.body.usingStepSupport() && movement.horizontalDistanceSqr() > 0.0001
@@ -1102,7 +1102,9 @@ public final class BodyManager {
         var move = mob.getMoveControl();
         HostEnvironment.Step step = HostEnvironment.stepAhead(level, mob, move.getWantedX(), move.getWantedZ());
         return switch (step) {
-            case BALANCE_UP, BALANCE_DOWN -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
+            case BALANCE_DOWN -> canBalance
+                    ? StepWalk.BALANCE : StepWalk.GUIDED;
+            case BALANCE_UP -> canBalance ? StepWalk.BALANCE : StepWalk.GUIDED;
             case UP, DOWN -> StepWalk.GUIDED;
             case LEVEL, BLOCKED -> StepWalk.NONE;
         };
