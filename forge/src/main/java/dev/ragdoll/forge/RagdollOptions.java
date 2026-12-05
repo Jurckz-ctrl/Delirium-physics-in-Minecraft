@@ -10,6 +10,7 @@ public final class RagdollOptions {
     public static final ForgeConfigSpec SPEC;
     private static final ForgeConfigSpec.IntValue SIMULATION_DISTANCE;
     private static final ForgeConfigSpec.EnumValue<SkeletonHitbox> SKELETON_HITBOX;
+    public static final ForgeConfigSpec.BooleanValue WALK_THROUGH_CORPSES;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -22,6 +23,9 @@ public final class RagdollOptions {
         SIMULATION_DISTANCE = builder
                 .comment("Simulate ragdolls only within this distance of a player, in blocks. Use 0 for unlimited distance.")
                 .defineInRange("simulationDistance", DEFAULT_SIMULATION_DISTANCE, 0, MAX_SIMULATION_DISTANCE);
+        WALK_THROUGH_CORPSES = builder
+                .comment("When true, living ragdolls walk straight through corpses without colliding or stepping over them.")
+                .define("walkThroughCorpses", false);
         builder.pop();
         SPEC = builder.build();
     }
@@ -35,6 +39,16 @@ public final class RagdollOptions {
     public static void saveSimulationDistance(int distance) {
         if (!SPEC.isLoaded() || distance == SIMULATION_DISTANCE.get()) return;
         SIMULATION_DISTANCE.set(distance);
+        SPEC.save();
+    }
+
+    public static boolean walkThroughCorpses() {
+        return SPEC.isLoaded() && WALK_THROUGH_CORPSES.get();
+    }
+
+    public static void saveWalkThroughCorpses(boolean value) {
+        if (!SPEC.isLoaded() || value == WALK_THROUGH_CORPSES.get()) return;
+        WALK_THROUGH_CORPSES.set(value);
         SPEC.save();
     }
 

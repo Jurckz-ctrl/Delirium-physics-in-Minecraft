@@ -3,7 +3,7 @@
 ## Forge singleplayer on Windows
 
 1. Put the Forge release JAR in your Minecraft instance's `mods` folder.
-2. On a fresh setup, create `config/activeragdoll` in the same instance and place the matching Windows x64 `delirium_physics.dll` there. On GitHub it is a separate release asset. The [SDK build guide](../native-patches/README.md) covers building it from source. If an existing installation already runs the physics, keep its configuration and update the JAR.
+2. On a fresh setup, create `config/activeragdoll` in the same instance and place the matching Windows x64 `delirium_physics.dll` there. On GitHub it is a separate release asset. The [SDK build guide](../native-patches/README.md) covers building it from source. For Forge v0.3.8, update both the JAR and the SDK. Keep any existing configuration and local GTA IV exports.
 3. In Steam, use **Manage → Browse local files** for GTA IV. Open the subfolder that directly contains `GTAIV.exe` and copy its address from File Explorer.
 4. Open a singleplayer world. Click `/ragdoll-export` in Minecraft chat, paste the folder path, and press Enter. You can also type the command yourself. Spaces and pasted quotation marks are accepted.
 
@@ -108,8 +108,17 @@ Existing cuts are restored in all modes. [SDK build and patches](../native-patch
 keep their pose, motion, and remaining lifetime until a player approaches.
 
 `heldItemReleaseChance` in `serverconfig/activeragdoll-equipment-server.toml` controls the independent
-chance for each hand to drop its held stack on death. The default is `0.8`. Right-click a corpse to loot
-its equipment. `continuousBleeding` defaults to enabled in new worlds and uses the saved value in existing worlds.
+chance for each hand to drop its held stack on death. New configurations default to `0.92`.
+Right-click a corpse to loot its equipment. `continuousBleeding` defaults to enabled in new worlds
+and uses the saved value in existing worlds.
+
+In a singleplayer world, use **Dropped Item Settings** to choose which items use physics and how to
+pick them up. On a dedicated server, set `physicalDrops` to `RAGDOLL` (default) or `ALL`, and `pickup`
+to `AUTOMATIC` (default) or `RIGHT_CLICK` in the world equipment config.
+
+**Walk Through Corpses** is off by default and is stored as `physics.walkThroughCorpses` in
+`config/activeragdoll-common.toml`. **Hurt Red Tint** is on by default and is a client-side setting
+in the mod menu.
 
 Use matching Forge builds on the server and its modded clients for the pose, blood and wound packets.
 

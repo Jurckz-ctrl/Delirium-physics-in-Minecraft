@@ -4,11 +4,14 @@ import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.AnimationFrames;
 import dev.ragdoll.forge.body.GravityGun;
 import dev.ragdoll.forge.body.ImpactMaterial;
+import dev.ragdoll.forge.body.ItemPhysics;
+import dev.ragdoll.forge.body.ItemPickup;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.fml.DistExecutor;
 import net.minecraftforge.network.NetworkDirection;
@@ -16,17 +19,19 @@ import net.minecraftforge.network.NetworkEvent;
 import net.minecraftforge.network.NetworkRegistry;
 import net.minecraftforge.network.PacketDistributor;
 import net.minecraftforge.network.simple.SimpleChannel;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-/** The three server-to-client messages: a body's pose, "draw it with vanilla again", stuck arrows. */
+/** Forge network protocol for ragdoll poses, gaits, wounds/blood, gravity gun actions, manual pickup, and physical dropped-item sync. */
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "10";
+    private static final String VERSION = "14";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -50,6 +55,12 @@ public final class Net {
         CHANNEL.registerMessage(id++, CorpseCreated.class, CorpseCreated::write, CorpseCreated::read, CorpseCreated::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, GravityAction.class, GravityAction::write, GravityAction::read,
                 GravityAction::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(id++, PickUpItem.class, PickUpItem::write, PickUpItem::read,
+                PickUpItem::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
+        CHANNEL.registerMessage(id++, ItemPose.class, ItemPose::write, ItemPose::read,
+                ItemPose::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, ItemShapeProfile.class, ItemShapeProfile::write, ItemShapeProfile::read,
+                ItemShapeProfile::handle, Optional.of(NetworkDirection.PLAY_TO_SERVER));
     }
 
     public static void toTracking(Entity e, Object msg) {
@@ -68,6 +79,86 @@ public final class Net {
             var ctx = context.get();
             var player = ctx.getSender();
             if (player != null) ctx.enqueueWork(() -> GravityGun.use(player, msg.action));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    /** The authoritative look ray, blocking geometry and inventory all come from the server. */
+    public record PickUpItem() {
+        void write(FriendlyByteBuf buf) {}
+        static PickUpItem read(FriendlyByteBuf buf) { return new PickUpItem(); }
+        static void handle(PickUpItem message, Supplier<NetworkEvent.Context> context) {
+            var ctx = context.get();
+            var player = ctx.getSender();
+            if (player != null) ctx.enqueueWork(() -> ItemPickup.pickUp(player));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    public record ItemPose(int id, Vec3 center, Quaternionf orientation, Vec3 velocity, Vector3f angular, boolean sleeping) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(id);
+            buf.writeDouble(center.x);
+            buf.writeDouble(center.y);
+            buf.writeDouble(center.z);
+            buf.writeQuaternion(orientation);
+            buf.writeFloat((float) velocity.x);
+            buf.writeFloat((float) velocity.y);
+            buf.writeFloat((float) velocity.z);
+            buf.writeVector3f(angular);
+            buf.writeBoolean(sleeping);
+        }
+        static ItemPose read(FriendlyByteBuf buf) {
+            int id = buf.readVarInt();
+            Vec3 center = new Vec3(buf.readDouble(), buf.readDouble(), buf.readDouble());
+            Quaternionf orientation = buf.readQuaternion();
+            Vec3 velocity = new Vec3(buf.readFloat(), buf.readFloat(), buf.readFloat());
+            Vector3f angular = buf.readVector3f();
+            boolean sleeping = buf.readBoolean();
+            return new ItemPose(id, center, orientation, velocity, angular, sleeping);
+        }
+        static void handle(ItemPose message, Supplier<NetworkEvent.Context> context) {
+            var ctx = context.get();
+            ctx.enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.ClientNet.itemPose(message)));
+            ctx.setPacketHandled(true);
+        }
+    }
+
+    public record ItemShapeProfile(String key, float x, float y, float z, List<ItemPhysics.Part> parts) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeUtf(key, 160);
+            buf.writeFloat(x);
+            buf.writeFloat(y);
+            buf.writeFloat(z);
+            buf.writeVarInt(parts.size());
+            for (var p : parts) {
+                buf.writeFloat(p.x());
+                buf.writeFloat(p.y());
+                buf.writeFloat(p.z());
+                buf.writeFloat(p.width());
+                buf.writeFloat(p.length());
+                buf.writeFloat(p.depth());
+                buf.writeFloat(p.radius());
+            }
+        }
+        static ItemShapeProfile read(FriendlyByteBuf buf) {
+            String key = buf.readUtf(160);
+            float x = buf.readFloat(), y = buf.readFloat(), z = buf.readFloat();
+            int count = buf.readVarInt();
+            if (count < 1 || count > 10) return new ItemShapeProfile("", 0, 0, 0, List.of());
+            List<ItemPhysics.Part> parts = new ArrayList<>(count);
+            for (int i = 0; i < count; i++) {
+                parts.add(new ItemPhysics.Part(buf.readFloat(), buf.readFloat(), buf.readFloat(),
+                        buf.readFloat(), buf.readFloat(), buf.readFloat(), buf.readFloat()));
+            }
+            return new ItemShapeProfile(key, x, y, z, parts);
+        }
+        static void handle(ItemShapeProfile message, Supplier<NetworkEvent.Context> context) {
+            var ctx = context.get();
+            if (ctx.getSender() != null && !message.key.isEmpty()) {
+                ctx.enqueueWork(() -> ItemPhysics.registerShapeProfile(message.key, message.x, message.y, message.z, message.parts));
+            }
             ctx.setPacketHandled(true);
         }
     }

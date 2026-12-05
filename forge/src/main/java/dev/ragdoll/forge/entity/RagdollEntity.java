@@ -28,7 +28,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
@@ -146,6 +145,8 @@ public class RagdollEntity extends Entity implements PoseSource {
 
     public boolean isCorpse() { return entityData.get(CORPSE); }
 
+    private final java.util.EnumSet<EquipmentSlot> transferredLoadout = java.util.EnumSet.noneOf(EquipmentSlot.class);
+
     /** Copy before vanilla loot; the caller clears host slots only after spawning succeeds. */
     public void captureEquipment(LivingEntity host) {
         getPersistentData().putUUID("RagdollSource",host.getUUID());
@@ -153,11 +154,26 @@ public class RagdollEntity extends Entity implements PoseSource {
         entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
         entityData.set(PIGLIN_SKIN, HostTypes.piglinModel(host));
         for (var entry : EQUIPMENT.entrySet()) {
-            ItemStack stack = host.getItemBySlot(entry.getKey());
-            if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) {
-                entityData.set(entry.getValue(), stack.copy());
+            EquipmentSlot slot = entry.getKey();
+            ItemStack stack = host.getItemBySlot(slot);
+            if (slot.getType() == EquipmentSlot.Type.HAND) {
+                boolean stowed = stack.isEmpty();
+                if (stowed) stack = dev.ragdoll.forge.compat.HundredYearsWar.stowedHand(host, slot);
+                if (!stack.isEmpty() && (stowed || dev.ragdoll.forge.compat.HundredYearsWar.intrinsicEquipment(host, stack))) {
+                    transferredLoadout.add(slot);
+                    if (!EnchantmentHelper.hasVanishingCurse(stack)) {
+                        entityData.set(entry.getValue(), dev.ragdoll.forge.compat.HundredYearsWar.copyHandLoot(host, stack));
+                    }
+                    continue;
+                }
             }
+            if (!stack.isEmpty() && !EnchantmentHelper.hasVanishingCurse(stack)) entityData.set(entry.getValue(), stack.copy());
         }
+    }
+
+    public void commitEquipmentTransfer(LivingEntity host) {
+        for (EquipmentSlot slot : transferredLoadout) dev.ragdoll.forge.compat.HundredYearsWar.clearStowedHand(host, slot);
+        transferredLoadout.clear();
     }
 
     public ItemStack equipment(EquipmentSlot slot) { return entityData.get(EQUIPMENT.get(slot)); }
@@ -169,10 +185,14 @@ public class RagdollEntity extends Entity implements PoseSource {
         for (var entry : EQUIPMENT.entrySet()) {
             ItemStack stack = entityData.get(entry.getValue());
             if (stack.isEmpty()) continue;
-            var drop = new ItemEntity(level(), getX(), getY(), getZ(), stack.copy());
-            drop.setDefaultPickUpDelay();
-            if (level().addFreshEntity(drop)) entityData.set(entry.getValue(), ItemStack.EMPTY);
-            else complete = false;
+            entityData.set(entry.getValue(), ItemStack.EMPTY);
+            boolean dropped = false;
+            try {
+                dropped = dev.ragdoll.forge.body.CorpseEquipment.dropPhysical(this, stack, position(), Vec3.ZERO);
+            } finally {
+                if (!dropped) entityData.set(entry.getValue(), stack);
+            }
+            complete &= dropped;
         }
         return complete;
     }
@@ -267,7 +287,18 @@ public class RagdollEntity extends Entity implements PoseSource {
         super.onRemovedFromWorld();
     }
 
+    private static final int SLEEP_TERRAIN_INTERVAL = 10;
     private int lastTerrainImpact = -6;
+    private int lastImpactSoundTick = -10;
+    private double prevHipsY = Double.NaN;
+    private double prevHipsVy;
+    private boolean wasFloating;
+
+    public boolean markImpactSound(int cooldown) {
+        if (tickCount - lastImpactSoundTick < cooldown) return false;
+        lastImpactSoundTick = tickCount;
+        return true;
+    }
 
     private void clearRemovedBody() {
         leadKnots.clear();
@@ -321,14 +352,42 @@ public class RagdollEntity extends Entity implements PoseSource {
         BodyIO.sendDrop(this);
     }
 
-    /** Stepped alongside the live hosts, after resolving all their pairs. */
-    public void tickPhysics(ServerLevel level) {
-        if (isRemoved() || body == null) return;
+    public static final class CorpseStep {
+        public final RagdollEntity entity;
+        final boolean held;
+        final boolean release;
+        final double[] beforeRelease;
+        final double[] hipsBefore;
+        final Vec3 headBefore;
+        RuntimeException error;
+
+        CorpseStep(RagdollEntity entity, boolean held, boolean release, double[] beforeRelease,
+                   double[] hipsBefore, Vec3 headBefore) {
+            this.entity = entity;
+            this.held = held;
+            this.release = release;
+            this.beforeRelease = beforeRelease;
+            this.hipsBefore = hipsBefore;
+            this.headBefore = headBefore;
+        }
+
+        public void stepNative() {
+            try {
+                entity.body.tick();
+            } catch (RuntimeException e) {
+                error = e;
+            }
+        }
+    }
+
+    /** Prepare a corpse for the parallel native step on the server thread. Returns null when asleep or inactive. */
+    public CorpseStep preparePhysics(ServerLevel level) {
+        if (isRemoved() || body == null) return null;
         try {
             dev.ragdoll.forge.body.Bleeding.tick(this,body);
             boolean refreshMesh = terrainTimer-- <= 0;
             BodyIO.refreshTerrain(level, body, refreshMesh);
-            if (refreshMesh) terrainTimer = BodyManager.TERRAIN_INTERVAL;
+            if (refreshMesh) terrainTimer = body.corpseSleeping() ? SLEEP_TERRAIN_INTERVAL : BodyManager.TERRAIN_INTERVAL;
             double surface = BodyIO.waterSurface(level, body.hipsMc());
             body.setWaterLevel(surface);
             BodyIO.applyWaterCurrent(level, body, surface);
@@ -336,31 +395,69 @@ public class RagdollEntity extends Entity implements PoseSource {
             boolean movingBoxNearby = movers.stream().anyMatch(box -> box[6] * box[6] + box[7] * box[7] + box[8] * box[8] > 0.01);
             CorpseLead.tick(this);
             boolean held = GravityGun.update(this, body);
-            if (body.sleepCorpse(movingBoxNearby)) return;
+            boolean release = dev.ragdoll.forge.body.CorpseEquipment.hasPendingRelease(this);
+            if (body.sleepCorpse(movingBoxNearby) && !release) return null;
+            double[] beforeRelease = release ? body.renderState() : null;
+            double[] hipsBefore = body.hipsMc();
             body.setMovers(movers);
             var head = body.headCenterMc();
             Vec3 headBefore = new Vec3(head[0], head[1], head[2]);
-            var pelvis = body.hipsMc();
-            Vec3 before = new Vec3(pelvis[0], pelvis[1], pelvis[2]);
-            body.tick();
+            return new CorpseStep(this, held, release, beforeRelease, hipsBefore, headBefore);
+        } catch (RuntimeException e) {
+            RagdollForge.LOG.error("Ragdoll {} failed, removing it", getId(), e);
+            discard();
+            return null;
+        }
+    }
+
+    /** Apply post-step MC world updates, sounds, and network sync on the server thread. */
+    public void finishPhysics(ServerLevel level, CorpseStep step) {
+        if (isRemoved() || body == null) return;
+        try {
+            if (step.error != null) throw step.error;
             if (!body.finite()) { discard(); return; }
-            BodyIO.resolveCorpseMotion(level, this, body, before, headBefore);
-            if (!held && tickCount - lastTerrainImpact >= 6 && BodyManager.corpseTerrainImpact(this, body)) {
+            Vec3 before = new Vec3(step.hipsBefore[0], step.hipsBefore[1], step.hipsBefore[2]);
+            BodyIO.resolveCorpseMotion(level, this, body, before, step.headBefore);
+            double[] hipsAfter = body.hipsMc();
+            double vyAfter = (hipsAfter[1] - step.hipsBefore[1]) * 20.0;
+            boolean floatingNow = body.floating();
+            if (!wasFloating && floatingNow) {
+                double entrySpeed = Math.max(1.2, -prevHipsVy);
+                dev.ragdoll.forge.body.PhysicsSounds.ragdollSplash(level, new Vec3(hipsAfter[0], hipsAfter[1], hipsAfter[2]), entrySpeed);
+            }
+            wasFloating = floatingNow;
+            if (!step.held && tickCount - lastTerrainImpact >= 6 && BodyManager.corpseTerrainImpact(this, body)) {
                 lastTerrainImpact = tickCount;
             }
-            if (!dead && !held) {
-                if (!body.floating() && body.shouldGetUp(1.0f)) body.startGetUp();
+            if (!step.held && !floatingNow && !Double.isNaN(prevHipsY)
+                    && prevHipsVy < -2.2 && (vyAfter - prevHipsVy) >= 1.9 && markImpactSound(8)) {
+                dev.ragdoll.forge.body.PhysicsSounds.ragdollImpact(level, this,
+                        new Vec3(hipsAfter[0], hipsAfter[1], hipsAfter[2]), new Vec3(0, 1, 0),
+                        Math.min(8.0, -prevHipsVy));
+            }
+            prevHipsY = hipsAfter[1];
+            prevHipsVy = vyAfter;
+            if (!dead && !step.held) {
+                if (!floatingNow && body.shouldGetUp(1.0f)) body.startGetUp();
                 if (body.getUpDone()) body.finishGetUpAndBalance();
             }
             lastState = body.renderState();
-            double[] h = body.hipsMc();
-            setPos(h[0], h[1], h[2]);
+            setPos(hipsAfter[0], hipsAfter[1], hipsAfter[2]);
             setBoundingBox(BodyIO.bounds(lastState, size(), body.severedMask()));
+            if (step.release) dev.ragdoll.forge.body.CorpseEquipment.tickHandRelease(this, step.beforeRelease, lastState);
             BodyIO.sendState(this, lastState);
         } catch (RuntimeException e) {
             RagdollForge.LOG.error("Ragdoll {} failed, removing it", getId(), e);
             discard();
         }
+    }
+
+    /** Stepped alongside the live hosts, after resolving all their pairs. */
+    public void tickPhysics(ServerLevel level) {
+        CorpseStep step = preparePhysics(level);
+        if (step == null) return;
+        step.stepNative();
+        finishPhysics(level, step);
     }
 
     @Override
@@ -369,6 +466,9 @@ public class RagdollEntity extends Entity implements PoseSource {
         if (source.getDirectEntity() instanceof AbstractArrow) return false; // handled at impact
         if (!Tacz.isBullet(source.getDirectEntity())) body.cancelGetUp();   // bullets: with this tick's others
         BodyManager.applyHit(this, body, source, amount, dead ? 0 : 180);
+        if (level() instanceof ServerLevel sl && !Tacz.isBullet(source.getDirectEntity())) {
+            dev.ragdoll.forge.body.PhysicsSounds.ragdollHit(sl, this, source, amount);
+        }
         return true;
     }
 

@@ -4,7 +4,10 @@ import dev.ragdoll.forge.body.HostTypes;
 import java.lang.reflect.Method;
 import java.util.Optional;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.item.ItemStack;
 
 /** Optional integration with the common-side skin catalogue in Hundred Years War 0.6.4r. */
 public final class HundredYearsWar {
@@ -50,6 +53,92 @@ public final class HundredYearsWar {
 
     private static final HostTypes.Profile SOLDIER = new HostTypes.Profile(0, true,
             mob -> CATALOG.get(mob.getClass()).orElseThrow().skin(mob));
+
+    private static final ClassValue<Optional<Method>> INTRINSIC_EQUIPMENT = new ClassValue<>() {
+        @Override protected Optional<Method> computeValue(Class<?> type) {
+            if (CATALOG.get(type).isEmpty()) return Optional.empty();
+            try {
+                return Optional.of(type.getMethod("isIntrinsicEquipmentStack", ItemStack.class));
+            } catch (NoSuchMethodException ignored) {
+                // Older Hundred Years War builds expose the same marker check on the base class.
+                for (Class<?> base = type; base != null; base = base.getSuperclass()) {
+                    if (!base.getName().equals("ydmsama.hundred_years_war.main.entity.entities.BaseCombatEntity")) continue;
+                    try {
+                        Method legacy = base.getDeclaredMethod("isIntrinsicEquipmentItem", ItemStack.class);
+                        legacy.setAccessible(true);
+                        return Optional.of(legacy);
+                    } catch (NoSuchMethodException unsupported) {
+                        return Optional.empty();
+                    }
+                }
+                return Optional.empty();
+            }
+        }
+    };
+
+    /** The soldier's default loadout is owned and replenished by Hundred Years War. */
+    public static boolean intrinsicEquipment(LivingEntity entity, ItemStack stack) {
+        var method = INTRINSIC_EQUIPMENT.get(entity.getClass());
+        if (method.isEmpty()) return false;
+        try {
+            return Boolean.TRUE.equals(method.get().invoke(entity, stack));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot identify intrinsic soldier equipment", e);
+        }
+    }
+
+    private record Loadout(Method get, Method set, Method makeLoot) {}
+    private static final ClassValue<Optional<Loadout>> LOADOUT = new ClassValue<>() {
+        @Override protected Optional<Loadout> computeValue(Class<?> type) {
+            for (Class<?> base = type; base != null; base = base.getSuperclass()) {
+                if (!base.getName().equals("ydmsama.hundred_years_war.main.entity.entities.BaseCombatEntity")) continue;
+                try {
+                    var get = base.getDeclaredMethod("getIntrinsicEquipment", EquipmentSlot.class);
+                    var set = base.getDeclaredMethod("setIntrinsicEquipment", EquipmentSlot.class, ItemStack.class);
+                    var makeLoot = base.getDeclaredMethod("clearIntrinsicMarker", ItemStack.class);
+                    get.setAccessible(true);
+                    set.setAccessible(true);
+                    makeLoot.setAccessible(true);
+                    return Optional.of(new Loadout(get, set, makeLoot));
+                } catch (NoSuchMethodException ignored) {
+                    return Optional.empty();
+                }
+            }
+            return Optional.empty();
+        }
+    };
+
+    /** Reads the actual default weapon, including one temporarily stowed by an arm injury. */
+    public static ItemStack stowedHand(LivingEntity entity, EquipmentSlot slot) {
+        var loadout = LOADOUT.get(entity.getClass());
+        if (loadout.isEmpty()) return ItemStack.EMPTY;
+        try {
+            return (ItemStack) loadout.get().get.invoke(entity, slot);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot read soldier equipment", e);
+        }
+    }
+
+    public static ItemStack copyHandLoot(LivingEntity entity, ItemStack stack) {
+        var loadout = LOADOUT.get(entity.getClass());
+        if (loadout.isEmpty()) return stack.copy();
+        try {
+            return (ItemStack) loadout.get().makeLoot.invoke(entity, stack.copy());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot transfer soldier equipment", e);
+        }
+    }
+
+    /** Commit once after the corpse has joined the level, before the soldier rolls its own loot. */
+    public static void clearStowedHand(LivingEntity entity, EquipmentSlot slot) {
+        var loadout = LOADOUT.get(entity.getClass());
+        if (loadout.isEmpty()) return;
+        try {
+            loadout.get().set.invoke(entity, slot, ItemStack.EMPTY);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("Cannot detach soldier equipment", e);
+        }
+    }
 
     private record GunState(Method hasGun, Method aiming) {}
     private static final ClassValue<Optional<GunState>> GUN_STATE = new ClassValue<>() {

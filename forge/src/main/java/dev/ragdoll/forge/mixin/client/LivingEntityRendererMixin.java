@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.mixin.client;
 
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.BloodOptions;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.client.AnimatedPose;
 import dev.ragdoll.forge.body.HostTypes;
@@ -13,12 +14,14 @@ import dev.ragdoll.forge.client.PoseRenderer;
 import dev.ragdoll.forge.client.RagdollModel;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.LivingEntity;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Living entities that have a server-side physics body are drawn from that body. */
 @Mixin(LivingEntityRenderer.class)
@@ -45,10 +48,20 @@ public abstract class LivingEntityRendererMixin {
         @SuppressWarnings("unchecked")
         LivingEntityRenderer<LivingEntity, ?> self = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
         ResourceLocation texture = self.getTextureLocation(entity);
-        int overlay = LivingEntityRenderer.getOverlayCoords(entity, 0.0f);
+        int overlay = BloodOptions.hurtRedTint()
+                ? LivingEntityRenderer.getOverlayCoords(entity, 0.0f)
+                : OverlayTexture.NO_OVERLAY;
         PoseRenderer.draw(pose, entity, partialTick, RagdollModel.slim(entity), poseStack, buffers, texture, light, overlay);
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);
         dev.ragdoll.forge.client.BodyBlood.draw(pose,entity,partialTick,poseStack,buffers,light);
         PoseRenderer.drawArrows(pose, entity, partialTick, poseStack, buffers, light);
+    }
+
+    @Inject(method = "getOverlayCoords(Lnet/minecraft/world/entity/LivingEntity;F)I", at = @At("HEAD"), cancellable = true)
+    private static void activeragdoll$suppressHostHurtTint(LivingEntity entity, float whiteOverlay,
+                                                           CallbackInfoReturnable<Integer> cir) {
+        if (!BloodOptions.hurtRedTint() && BodyManager.isHost(entity)) {
+            cir.setReturnValue(OverlayTexture.pack(OverlayTexture.u(whiteOverlay), OverlayTexture.v(false)));
+        }
     }
 }

@@ -321,10 +321,31 @@ public final class BodyManager {
             }
         });
         bus.addListener((LevelEvent.Unload event) -> {
-            if (event.getLevel() instanceof ServerLevel level) GUN_HITS.discard(level);
+            if (event.getLevel() instanceof ServerLevel level) {
+                GUN_HITS.discard(level);
+                DropWorld.unload(level);
+                for (Host h : List.copyOf(ACTIVE.values())) {
+                    if (h.mob.level() == level) {
+                        saveSuspendedPose(h);
+                        release(h);
+                    }
+                }
+            }
+        });
+        bus.addListener((net.minecraftforge.event.server.ServerStoppingEvent event) -> {
+            for (Host h : List.copyOf(ACTIVE.values())) release(h);
+            LAST_POS.clear();
+            PLAYER_VEL.clear();
+            WALK_RETRY.clear();
+            LAST_GAIT.clear();
+            GOLEM_CORPSES.clear();
+            BodyIO.clear();
+            ItemPhysics.clearProfiles();
+            PhysicsExecutor.shutdown();
         });
         bus.addListener((EntityLeaveLevelEvent event) -> {
             if (event.getLevel().isClientSide()) return;
+            if (event.getEntity() instanceof net.minecraft.world.entity.item.ItemEntity item) DropWorld.leave(item);
             if (event.getEntity() instanceof Player player) GravityGun.releaseBy(player);
             if (event.getEntity() instanceof Mob m) {
                 AnimationCombat.remove(m);
@@ -350,11 +371,17 @@ public final class BodyManager {
             }
         });
         bus.addListener((TickEvent.LevelTickEvent event) -> {
-            if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) tickWorld(level);
+            if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) {
+                tickWorld(level);
+                DropWorld.tick(level);
+            }
         });
         bus.addListener((PlayerEvent.StartTracking event) -> {
             Entity entity = event.getTarget();
             if (!(event.getEntity() instanceof ServerPlayer player)) return;
+            if (entity instanceof net.minecraft.world.entity.item.ItemEntity item && ItemPhysics.enabled(item)) {
+                ItemPhysics.sendTo(item, player);
+            }
             if (entity.getPersistentData().getBoolean("RagdollCorpseCreated"))
                 Net.toPlayer(player, new Net.CorpseCreated(entity.getId()));
             if (Wounds.has(entity)) Wounds.send(entity, player);
@@ -653,25 +680,55 @@ public final class BodyManager {
                 r -> r.isAlive() && r.physicsBody() != null && level.isPositionEntityTicking(r.blockPosition())
                         && inSimulationRange(level, r));
         for (RagdollEntity ragdoll : ragdolls) bodies.add(ragdoll.physicsBody());
+        boolean walkThroughCorpses = RagdollOptions.walkThroughCorpses();
         try {
-            BodyContacts.resolve(bodies, true);
+            BodyContacts.resolve(bodies, true, walkThroughCorpses);
         } catch (RuntimeException e) {
             RagdollForge.LOG.error("Could not resolve ragdoll contacts", e);
         }
 
-        CorpseSteps corpses = new CorpseSteps(level, ragdolls.stream().anyMatch(RagdollEntity::isCorpse));
-        // Damage during a tick can transfer the body to a corpse through onDeath.
+        CorpseSteps corpses = new CorpseSteps(level, !walkThroughCorpses && ragdolls.stream().anyMatch(RagdollEntity::isCorpse));
+        List<HostStep> hostSteps = new ArrayList<>(hosts.size());
+        List<RagdollEntity.CorpseStep> corpseSteps = new ArrayList<>(ragdolls.size());
+        List<Runnable> nativeTasks = new ArrayList<>(hosts.size() + ragdolls.size());
+        // Stage 1: prepare inputs on the server thread before kicking off parallel native ticks.
         for (Host h : hosts) {
             Mob mob = h.mob;
             if (ACTIVE.get(mob) != h) continue;
             try {
-                if (!tickHost(level, h, corpses)) release(h);
+                HostStep step = prepareHost(level, h, corpses);
+                if (step == null) release(h);
+                else if (step != HostStep.KEEP_NO_STEP) {
+                    hostSteps.add(step);
+                    nativeTasks.add(step::stepNative);
+                }
             } catch (RuntimeException e) {
                 RagdollForge.LOG.error("Ragdoll of {} failed", mob, e);
                 release(h);
             }
         }
-        for (RagdollEntity ragdoll : ragdolls) ragdoll.tickPhysics(level);
+        for (RagdollEntity ragdoll : ragdolls) {
+            RagdollEntity.CorpseStep step = ragdoll.preparePhysics(level);
+            if (step != null) {
+                corpseSteps.add(step);
+                nativeTasks.add(step::stepNative);
+            }
+        }
+        // Stage 2: run independent native body steps concurrently across worker threads.
+        PhysicsExecutor.stepAll(nativeTasks);
+        // Stage 3: publish native outputs back to MC entities in deterministic order.
+        for (HostStep step : hostSteps) {
+            if (ACTIVE.get(step.mob) != step.host) continue;
+            try {
+                if (!finishHost(level, step)) release(step.host);
+            } catch (RuntimeException e) {
+                RagdollForge.LOG.error("Ragdoll of {} failed", step.mob, e);
+                release(step.host);
+            }
+        }
+        for (RagdollEntity.CorpseStep step : corpseSteps) {
+            step.entity.finishPhysics(level, step);
+        }
     }
 
     /** Physics pairs receive their impulses from the same snapshot at the end of the tick. */
@@ -809,12 +866,90 @@ public final class BodyManager {
         return true;
     }
 
+    private static final class HostStep {
+        static final HostStep KEEP_NO_STEP = new HostStep();
+
+        final Host host;
+        final Mob mob;
+        final NmBody body;
+        final boolean held;
+        final boolean idle;
+        final boolean allowRunning;
+        final Vec3 vanillaFeet, movement, transferred, before, headBefore, walkingDirection, aim;
+        final boolean injured, wading, flowing, lowStep, landing, soldierAim, bodyContact, yieldMovement,
+                followBalance, balanceWalk;
+        final HostEnvironment.Vehicle vehicle;
+        RuntimeException error;
+
+        private HostStep() {
+            host = null; mob = null; body = null; held = idle = allowRunning = false;
+            vanillaFeet = movement = transferred = before = headBefore = walkingDirection = aim = null;
+            injured = wading = flowing = lowStep = landing = soldierAim = bodyContact = yieldMovement
+                    = followBalance = balanceWalk = false;
+            vehicle = null;
+        }
+
+        HostStep(Host host, Vec3 before, Vec3 headBefore) {
+            this.host = host;
+            this.mob = host.mob;
+            this.body = host.body;
+            this.held = true;
+            this.before = before;
+            this.headBefore = headBefore;
+            this.idle = this.allowRunning = false;
+            this.vanillaFeet = this.movement = this.transferred = this.walkingDirection = this.aim = null;
+            this.injured = this.wading = this.flowing = this.lowStep = this.landing = this.soldierAim = this.bodyContact
+                    = this.yieldMovement = this.followBalance = this.balanceWalk = false;
+            this.vehicle = null;
+        }
+
+        HostStep(Host host, boolean injured, Vec3 vanillaFeet, Vec3 movement, Vec3 transferred, boolean wading,
+                 boolean flowing, HostEnvironment.Vehicle vehicle, boolean bodyContact, boolean yieldMovement,
+                 boolean lowStep, boolean followBalance, boolean balanceWalk, Vec3 walkingDirection,
+                 boolean landing, Vec3 aim, boolean soldierAim, boolean idle, boolean allowRunning,
+                 Vec3 before, Vec3 headBefore) {
+            this.host = host;
+            this.mob = host.mob;
+            this.body = host.body;
+            this.held = false;
+            this.injured = injured;
+            this.vanillaFeet = vanillaFeet;
+            this.movement = movement;
+            this.transferred = transferred;
+            this.wading = wading;
+            this.flowing = flowing;
+            this.vehicle = vehicle;
+            this.bodyContact = bodyContact;
+            this.yieldMovement = yieldMovement;
+            this.lowStep = lowStep;
+            this.followBalance = followBalance;
+            this.balanceWalk = balanceWalk;
+            this.walkingDirection = walkingDirection;
+            this.landing = landing;
+            this.aim = aim;
+            this.soldierAim = soldierAim;
+            this.idle = idle;
+            this.allowRunning = allowRunning;
+            this.before = before;
+            this.headBefore = headBefore;
+        }
+
+        void stepNative() {
+            try {
+                if (held) body.tick(false);
+                else body.tick(idle, allowRunning);
+            } catch (RuntimeException e) {
+                error = e;
+            }
+        }
+    }
+
     /** One server tick using vanilla health and vertical collision on the live mob. */
-    private static boolean tickHost(ServerLevel level, Host h, CorpseSteps corpses) {
+    private static HostStep prepareHost(ServerLevel level, Host h, CorpseSteps corpses) {
         Mob mob = h.mob;
         NmBody b = h.body;
         boolean injured = LimbInjuries.update(mob, b);
-        if (!injured && h.locomotion && b.severedMask() == 0 && HostTypes.usesNativePose(mob)) return false;
+        if (!injured && h.locomotion && b.severedMask() == 0 && HostTypes.usesNativePose(mob)) return null;
         Bleeding.tick(mob,b);
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
         Vec3 vanillaFeet = mob.position();
@@ -836,16 +971,7 @@ public final class BodyManager {
             b.setHostMovers(playerBoxes(level, BodyIO.bounds(b.renderState(), b.size(), b.severedMask()).inflate(1.5)), null, false);
             Vec3 headBefore = HostEnvironment.vector(b.headCenterMc());
             Vec3 before = HostEnvironment.vector(b.hipsMc());
-            b.tick(false);
-            if (!b.finite()) throw new IllegalStateException("non-finite held physics pose");
-            Vec3 hips = BodyIO.resolveRigMotion(level, mob, b, before, headBefore);
-            moveReactionHost(level, h, hips, hips.y - b.standingHipHeight());
-            mob.setDeltaMovement(Vec3.ZERO);
-            mob.setOnGround(false);
-            mob.fallDistance = 0;
-            h.lastFeet = mob.position();
-            BodyIO.sendState(mob, b.renderState());
-            return true;
+            return new HostStep(h, before, headBefore);
         }
         if (h.riseFeet != null && !HostEnvironment.canStandAt(level, mob, h.riseFeet)) h.react();
         if (b.phase == NmBody.Phase.ACTIVE) {
@@ -941,16 +1067,38 @@ public final class BodyManager {
         boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
-        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) return !canReturnToAnimation(h,bodyContact,vehicle!=null);
+        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) {
+            return canReturnToAnimation(h, bodyContact, vehicle != null) ? null : HostStep.KEEP_NO_STEP;
+        }
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
         Vec3 headBefore = HostEnvironment.vector(b.headCenterMc());
         Vec3 before = HostEnvironment.vector(b.hipsMc());
-        b.tick(idle, free && h.walking && step == StepWalk.NONE && vehicle == null);
-        if (!b.finite()) throw new IllegalStateException("non-finite physics pose");
+        return new HostStep(h, injured, vanillaFeet, movement, transferred, wading, flowing, vehicle, bodyContact,
+                yieldMovement, lowStep, followBalance, step == StepWalk.BALANCE, walkingDirection, landing,
+                aim, soldierAim, idle, free && h.walking && step == StepWalk.NONE && vehicle == null, before, headBefore);
+    }
+
+    private static boolean finishHost(ServerLevel level, HostStep s) {
+        if (s.error != null) throw s.error;
+        Host h = s.host;
+        Mob mob = s.mob;
+        NmBody b = s.body;
+        if (!b.finite()) throw new IllegalStateException(s.held ? "non-finite held physics pose" : "non-finite physics pose");
+        if (s.held) {
+            Vec3 hips = BodyIO.resolveRigMotion(level, mob, b, s.before, s.headBefore);
+            moveReactionHost(level, h, hips, hips.y - b.standingHipHeight());
+            mob.setDeltaMovement(Vec3.ZERO);
+            mob.setOnGround(false);
+            mob.fallDistance = 0;
+            h.lastFeet = mob.position();
+            BodyIO.sendState(mob, b.renderState());
+            return true;
+        }
 
         applyTerrainImpact(level, h);
         if (ACTIVE.get(mob) != h || !mob.isAlive()) return false;
 
+        HostEnvironment.Vehicle vehicle = s.vehicle;
         if (vehicle != null && b.phase == NmBody.Phase.ACTIVE) {
             int agility = mob.getAttributeValue(Attributes.MOVEMENT_SPEED) < 0.20 ? 2 : 3;
             double damage = b.vehicleImpact(agility);
@@ -963,25 +1111,25 @@ public final class BodyManager {
             }
         }
 
-        if (h.followingLaunch()) b.followLaunchHeight(vanillaFeet.y + h.launchHipHeight, mob.getDeltaMovement().y * 20);
-        if (soldierAim && !AnimationOptions.physicalTurning() && !bodyContact && vehicle == null && !b.fallen()) {
-            b.alignStandingAim(HostEnvironment.xyz(aim));
+        if (h.followingLaunch()) b.followLaunchHeight(s.vanillaFeet.y + h.launchHipHeight, mob.getDeltaMovement().y * 20);
+        if (s.soldierAim && !AnimationOptions.physicalTurning() && !s.bodyContact && vehicle == null && !b.fallen()) {
+            b.alignStandingAim(HostEnvironment.xyz(s.aim));
             double[] forward = b.facingMc();
             mob.setYBodyRot((float) Math.toDegrees(Math.atan2(-forward[0], forward[1])));
         }
         Vec3 hips = HostEnvironment.vector(b.hipsMc());
         if (h.ledge == null && b.phase == NmBody.Phase.ACTIVE) {
-            hips = resolveTerrainMotion(level, h, before, headBefore, transferred, movement);
+            hips = resolveTerrainMotion(level, h, s.before, s.headBefore, s.transferred, s.movement);
         } else if (h.ledge == null && b.phase == NmBody.Phase.GETUP) {
             // Keep the approved standing spot and constrain the in-between frames to the corridor.
-            hips = BodyIO.resolveRigMotion(level, mob, b, before, headBefore);
+            hips = BodyIO.resolveRigMotion(level, mob, b, s.before, s.headBefore);
             double scale = b.size().body;
             // Native poses are float-backed. Treat contact at the sweep boundary as clear.
             double headWidth = .22 * b.size().part(Skeleton.HEAD);
             if (HostEnvironment.overlapsBlock(level, mob, HostEnvironment.vector(b.headCenterMc()), headWidth, headWidth)
                     || HostEnvironment.overlapsBlock(level, mob, hips, .34 * scale, .18 * scale)) h.react();
         }
-        if (h.locomotion && !lowStep && !landing && !h.airborneGuidance && mob.onGround()
+        if (h.locomotion && !s.lowStep && !s.landing && !h.airborneGuidance && mob.onGround()
                 && (b.fallen() || b.headMc()[1] - hips.y < 0.40 * b.size().body)) {
             // Navigation is paused while recovering. Preserve the route that was interrupted by losing balance.
             var path = mob.getNavigation().getPath();
@@ -994,8 +1142,8 @@ public final class BodyManager {
         }
         boolean floating = b.floating();
         if (h.locomotion) {
-            if (!landing && !lowStep) moveWithLocomotion(level, h, vanillaFeet, movement, hips,
-                    walkingDirection, followBalance, step == StepWalk.BALANCE);
+            if (!s.landing && !s.lowStep) moveWithLocomotion(level, h, s.vanillaFeet, s.movement, hips,
+                    s.walkingDirection, s.followBalance, s.balanceWalk);
         } else if (floating) {
             mob.getNavigation().stop();
             mob.setDeltaMovement(Vec3.ZERO);
@@ -1028,20 +1176,20 @@ public final class BodyManager {
         if (floating) {
             b.resetGetUpWait();
             // A swimmer resumes vanilla navigation once the physical hit reaction has settled.
-            if (!injured && HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
+            if (!s.injured && HostTypes.usesNativePose(mob) && b.severedMask() == 0 && !h.burning
                     && b.ticks - h.reactionTick >= 12 && b.movingSlowly(1.25)) return false;
         } else {
-            updateRecovery(level, h, hips, wading && flowing);
+            updateRecovery(level, h, hips, s.wading && s.flowing);
         }
-        if(!injured && canReturnToAnimation(h,bodyContact,vehicle!=null))return false;
+        if (!s.injured && canReturnToAnimation(h, s.bodyContact, vehicle != null)) return false;
         // Navigation and aiming can both move the rig after the native collision solve.
         // Keep the standing footprint on the same side of the wall without blocking motion along it.
-        if (h.locomotion && !lowStep && !landing && !h.airborneGuidance
-                && Math.abs(movement.y) < .02 && mob.onGround() && !b.fallen()) {
+        if (h.locomotion && !s.lowStep && !s.landing && !h.airborneGuidance
+                && Math.abs(s.movement.y) < .02 && mob.onGround() && !b.fallen()) {
             Vec3 pelvis = HostEnvironment.vector(b.hipsMc());
             // For ordinary walking use eye height so the upper surface of a step does not block the footprint.
-            double height = aim == null ? mob.getEyeY() : pelvis.y;
-            Vec3 from = new Vec3(before.x, height, before.z);
+            double height = s.aim == null ? mob.getEyeY() : pelvis.y;
+            Vec3 from = new Vec3(s.before.x, height, s.before.z);
             Vec3 footprint = new Vec3(pelvis.x, height, pelvis.z);
             Vec3 safe = HostEnvironment.resolveBodyMovement(level, mob, from, footprint, mob.getBbWidth(), .18);
             Vec3 offset = safe.subtract(footprint).multiply(1, 0, 1);
@@ -1053,7 +1201,7 @@ public final class BodyManager {
             }
         }
         h.lastFeet = mob.position();
-        BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !yieldMovement && !bodyContact, h.rangedShotAge());
+        BodyIO.sendState(mob, b.renderState(), h.combatPoseAllowed() && !s.yieldMovement && !s.bodyContact, h.rangedShotAge());
         return true;
     }
 
@@ -1732,6 +1880,9 @@ public final class BodyManager {
         if (host.body.phase != NmBody.Phase.ACTIVE || mob.tickCount - host.lastTerrainImpact < IMPACT_COOLDOWN) return;
         var impact = host.body.takeStaticImpact();
         if (impact == null) return;
+        if (!mob.isInWater() && !host.body.floating()) {
+            PhysicsSounds.ragdollStaticImpact(level, mob, impact);
+        }
         Vec3 normal = HostEnvironment.vector(impact.normal());
         boolean ground = normal.y > 0.55;
         float scale = groundImpactScale(mob, host.body, impact);
@@ -1780,6 +1931,10 @@ public final class BodyManager {
     public static boolean corpseTerrainImpact(RagdollEntity corpse, NmBody body) {
         var impact = body.takeStaticImpact();
         if (impact == null) return false;
+        if (corpse.level() instanceof ServerLevel sl && !corpse.isInWater() && !body.floating()
+                && corpse.markImpactSound(7)) {
+            PhysicsSounds.ragdollStaticImpact(sl, corpse, impact);
+        }
         float scale = groundImpactScale(corpse, body, impact);
         if (scale == 0 || impact.damage() < 1 && impact.approachSpeed() < Dismemberment.EXTREME_IMPACT_SPEED) return false;
         ImpactWounds.terrain(corpse, body, impact, Math.max(.5f, impact.damage() / 10) * scale);
@@ -2117,6 +2272,7 @@ public final class BodyManager {
             BodyIO.sendDrop(mob);
             return false;
         }
+        r.commitEquipmentTransfer(host);
         Wounds.transfer(mob, r);
         Bleeding.transfer(mob,r);
         if (impact != null) {

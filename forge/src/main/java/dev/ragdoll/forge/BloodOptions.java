@@ -7,7 +7,7 @@ public final class BloodOptions {
     public enum Style { DETAILED, PIXEL }
 
     public static final ForgeConfigSpec CLIENT, SERVER;
-    public static final ForgeConfigSpec.BooleanValue GROUND_BLOOD, BLOOD_MIST, SUBTLE_BLOOD_MIST, BODY_BLOOD, ARMOR_BLOOD, WOUNDS, NEARBY_SPLASHES;
+    public static final ForgeConfigSpec.BooleanValue GROUND_BLOOD, BLOOD_MIST, SUBTLE_BLOOD_MIST, BODY_BLOOD, ARMOR_BLOOD, WOUNDS, HURT_RED_TINT, NEARBY_SPLASHES;
     public static final ForgeConfigSpec.EnumValue<Style> STYLE;
     public static final ForgeConfigSpec.IntValue SPLASH_BUDGET;
     public static final ForgeConfigSpec.BooleanValue CONTINUOUS_BLEEDING;
@@ -22,6 +22,7 @@ public final class BloodOptions {
         BODY_BLOOD = client.comment("Display blood marks on entity skin.").define("bodyBlood", true);
         ARMOR_BLOOD = client.define("armorBlood", true);
         WOUNDS = client.define("woundTextures", true);
+        HURT_RED_TINT = client.comment("Tint ragdoll entities red when they take damage.").define("hurtRedTint", true);
         STYLE = client.comment("Blood, armor stains and wound appearance. PIXEL uses blocky marks with gradual wound spreading.")
                 .defineEnum("bloodStyle", Style.DETAILED);
         CLIENT = client.build();
@@ -37,4 +38,8 @@ public final class BloodOptions {
     }
 
     private BloodOptions() {}
+
+    public static boolean hurtRedTint() {
+        return !CLIENT.isLoaded() || HURT_RED_TINT.get();
+    }
 }

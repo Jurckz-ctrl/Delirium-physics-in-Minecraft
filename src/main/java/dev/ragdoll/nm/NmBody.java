@@ -435,6 +435,12 @@ public final class NmBody {
     private boolean waterNeedsRefresh, waterTaskRunning;
     private boolean corpseSleeping;
     private int corpseAwakeUntil;
+    private static final int CORPSE_SLEEP_TICKS = 24;
+    private static final double CORPSE_DRIFT_SQ = 0.004 * 0.004;
+    private static final double CORPSE_ROT_DOT = 0.9995;
+    private static final double CORPSE_SLEEP_SPEED_SQ = 0.08 * 0.08;
+    private double[][] sleepRefPose;
+    private int corpseStillTicks;
 
     /** Water surface in Minecraft Y, or NaN when the current column is dry. */
     public void setWaterLevel(double level) {
@@ -479,15 +485,60 @@ public final class NmBody {
         }
         // Native resting flags can still describe the previous frame while an impulse is queued.
         corpseAwakeUntil = ticks + 10;
+        corpseStillTicks = 0;
+        sleepRefPose = null;
     }
 
     /** Corpses stay as collision bodies while asleep. The Forge host keeps checking their surroundings. */
     public boolean sleepCorpse(boolean moverNearby) {
-        if (phase != Phase.DEAD || severedMask != 0 || Double.isFinite(waterLevel)) return false;
-        if (moverNearby) wakeCorpse();
+        if (phase != Phase.DEAD || Double.isFinite(waterLevel) || gravityGrip != null || !tethers.isEmpty()) return false;
+        if (moverNearby) {
+            wakeCorpse();
+            return false;
+        }
         if (ticks < corpseAwakeUntil || !fallSurfaces.isEmpty()) return false;
-        if (!corpseSleeping) corpseSleeping = L.nm_agent_is_resting(agent, world) == 1;
+        if (!corpseSleeping) {
+            corpseSleeping = (severedMask == 0 && L.nm_agent_is_resting(agent, world) == 1)
+                    || corpseStillTicks >= CORPSE_SLEEP_TICKS;
+        }
         return corpseSleeping;
+    }
+
+    private void updateCorpseStillness() {
+        if (phase != Phase.DEAD) return;
+        if (gravityGrip != null || !tethers.isEmpty() || Double.isFinite(waterLevel)
+                || !fallSurfaces.isEmpty() || ticks < corpseAwakeUntil || bones == null) {
+            corpseStillTicks = 0;
+            sleepRefPose = null;
+            return;
+        }
+        if (sleepRefPose == null || sleepRefPose.length != bones.length) {
+            sleepRefPose = new double[bones.length][];
+            for (int i = 0; i < bones.length; i++) sleepRefPose[i] = bones[i].clone();
+            corpseStillTicks = 0;
+            return;
+        }
+        double maxD2 = 0;
+        double minDot = 1.0;
+        for (int i = 0; i < bones.length; i++) {
+            double[] cur = bones[i];
+            double[] ref = sleepRefPose[i];
+            double dx = cur[0] - ref[0], dy = cur[1] - ref[1], dz = cur[2] - ref[2];
+            double d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 > maxD2) maxD2 = d2;
+            double dot = Math.abs(cur[3] * ref[3] + cur[4] * ref[4] + cur[5] * ref[5] + cur[6] * ref[6]);
+            if (dot < minDot) minDot = dot;
+        }
+        nm.check(L.nm_agent_get_part_velocity(agent, 0, velocity, null), "pelvis velocity");
+        double speedSq = velocity[0] * velocity[0] + velocity[1] * velocity[1] + velocity[2] * velocity[2];
+        if (maxD2 <= CORPSE_DRIFT_SQ && minDot >= CORPSE_ROT_DOT && speedSq <= CORPSE_SLEEP_SPEED_SQ) {
+            corpseStillTicks++;
+        } else {
+            corpseStillTicks = 0;
+            for (int i = 0; i < bones.length; i++) {
+                System.arraycopy(bones[i], 0, sleepRefPose[i], 0, bones[i].length);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ stepping
@@ -562,6 +613,7 @@ public final class NmBody {
         tetherRequested.clear();
         readPose();
         if (before != null) preventFloorCrossing(before, hipsMc());
+        updateCorpseStillness();
         if (landingFrom != null && landingTick == NAVIGATION_LANDING_TICKS) {
             landingFrom = null;
             rebuildAndBalance(bones, null);
@@ -1030,7 +1082,10 @@ public final class NmBody {
     double inverseContactMass() { return fitted.inverseBodyMass(); }
 
     void applyBodyContact(int part, V3 point, V3 impulse, boolean impact, double closingSpeed) {
-        wakeCorpse();
+        boolean gentleCorpseContact = phase == Phase.DEAD && !impact
+                && closingSpeed <= 0.15 && impulse.lengthSquared() <= 0.25 * 0.25;
+        if (gentleCorpseContact && corpseSleeping) return;
+        if (!gentleCorpseContact) wakeCorpse();
         if (detachedNative(part)) {
             nm.check(L.nm_agent_apply_impulse(agent,part,f(toNm(new double[]{point.x,point.y,point.z})),
                 new float[]{(float)impulse.x,(float)-impulse.z,(float)impulse.y}),"detached contact impulse");

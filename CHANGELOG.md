@@ -1,5 +1,31 @@
 # Changelog / 更新记录
 
+## Forge v0.3.8
+
+**Minecraft 1.20.1 · Forge 47.2+ · Windows x64**
+
+- **Dropped item physics.** Gear carries the hand's orientation and momentum when it falls. Physical items tumble, bounce, and slide. Compatible nearby stacks merge across simulation regions and show more copies as the stack grows. Only drops released by ragdolls use physics by default. The Dropped Item Settings screen can enable physics for all drops and switch automatic pickup to aim-and-right-click pickup.
+- **Corpse equipment and mod compatibility.** Held items can slip free as the body falls. New configurations default to a 92% release chance per hand, up from 80%. Existing saved values are retained. Fixed immediate TACZ rearming after arm injuries in Hundred Years War and corrected the transfer of stowed weapons to the corpse.
+- **Terrain collision and recovery.** Improved walking on consecutive slabs, movement along walls, and getting up in currents. Fixed false suffocation from head clipping while downed and snapback after cliff knockback. Resting corpses resume simulation when their support is removed.
+- **New settings.** Walk Through Corpses lets living ragdolls pass through corpses. It is off by default, and players can still interact with corpses when it is enabled. Hurt Red Tint lets players turn off the red damage flash for supported mobs and ragdolls. The tint is on by default. The options menu now groups related controls into pages.
+- **Sound and performance.** Added material-based dropped item impact sounds, water-entry sounds, and sounds for looting corpse equipment. Independent ragdoll simulations can step in parallel, and embedded-arrow rendering reuses its render entity.
+
+**Updating.** Replace the Forge JAR in `mods` and the matching Windows x64 `delirium_physics.dll` in `config/activeragdoll`. The new drop physics needs this SDK. Keep your existing configuration and locally exported GTA IV data. Use matching mod versions on the server and modded clients. For a fresh install, place both files in their respective folders and run `/ragdoll-export <path>` in singleplayer with the directory that directly contains `GTAIV.exe`.
+
+## Forge v0.3.8 更新
+
+- **掉落物物理。** 武器和工具脱手时保留手部朝向与惯性，可翻滚、反弹和滑动。附近可堆叠的同类物品能跨物理分区合堆，堆叠外观随数量变化。默认仅布娃娃释放的掉落物启用物理，可在「掉落物设置」中扩展到所有掉落物，也可把靠近自动拾取改为瞄准后右键拾取。
+- **尸体装备与联动。** 手持物会随身体倒下而脱手。新配置中，每只手的默认脱手概率从 80% 提高到 92%，已有存档的设置保留原值。修复《百年战争》士兵手臂受伤后立即重新拿出 TACZ 枪械的问题，并修正暂时收起的武器在死亡时转移到尸体的处理。
+- **地形碰撞与起身。** 改进连续半砖上的步态、贴墙移动和水流中的起身。修复倒地时因头部擦进墙面而误判窒息，以及生物被击落悬崖后弹回崖顶。支撑方块移除后，静止尸体会恢复物理并继续下落。
+- **新增选项。** 「穿越尸体」默认关闭，开启后活体布娃娃可以直接走过尸体，玩家仍可正常与尸体交互。「受伤变红」默认开启，可以关闭适配生物和布娃娃受击时的红色闪烁。模组设置菜单也按功能重新分组。
+- **音效与性能。** 新增按材质区分的掉落物撞击、入水和拾取尸体装备的音效。多个独立布娃娃的物理步进可并行执行，渲染插在身上的箭矢时会复用渲染实体。
+
+**升级方式。** 同时替换 `mods` 中的 Forge JAR 和 `config/activeragdoll` 中的 Windows x64 `delirium_physics.dll`。新版掉落物物理需要配套 SDK。已有配置和本机导出的 GTA IV 数据可继续使用。联机时服务器和装有本模组的客户端请使用相同版本。首次安装时，把两个文件放入对应目录，进入单人世界后运行 `/ragdoll-export <路径>`，路径填写直接包含 `GTAIV.exe` 的文件夹。
+
+Thanks to @Jurckz-ctrl for the slab, current recovery, and wall movement improvements. 感谢 @Jurckz-ctrl 带来的半砖步态、水流起身和贴墙移动改进。[#41](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/pull/41) · [#42](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/pull/42)
+
+[Installation / 安装说明](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/blob/v0.3.8/docs/install.md) · [Full comparison / 完整提交对比](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/compare/v0.3.7...v0.3.8)
+
 ## Forge v0.3.7
 
 - Publish the Forge mod as a JAR containing Java code and game resources. The Windows x64 Delirium SDK is a separate GitHub release asset. Fresh installations put it in `config/activeragdoll`.

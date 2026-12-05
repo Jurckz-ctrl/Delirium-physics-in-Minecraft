@@ -79,9 +79,9 @@
 
 ## 当前进度
 
-[Forge v0.3.5 更新记录](CHANGELOG.md#forge-v035-更新)
+[Forge v0.3.8 更新记录](CHANGELOG.md#forge-v038-更新)
 
-早期实验版本。支持 Minecraft 1.20.1 的 Forge（已发布 0.3.5）和 Fabric（已发布 0.3.1），仅限 Windows x64。
+早期实验版本。支持 Minecraft 1.20.1 的 Forge（已发布 0.3.8）和 Fabric（已发布 0.3.1），仅限 Windows x64。
 
 已经能用的（通过了无头测试，游戏内的实际手感还在试）：
 
@@ -136,4 +136,4 @@ Windows x64 的 Forge 版本支持在单人世界内导出。把发布的 JAR �
 GPL-3.0-only，见 [LICENSE](LICENSE)。Delirium、Fabric、Forge、JNA 及相关游戏的说明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
 本项目与 Rockstar Games、Take-Two Interactive、NaturalMotion、Mojang、Microsoft 均无关联，也未获得其认可。
 
-- 死亡脱手：双手物品分别有 80% 概率从实际手部位置带惯性落下，否则仍握在手中，可右键取下；护甲保留。可在世界 serverconfig 的 `activeragdoll-equipment-server.toml` 中调整 `heldItemReleaseChance`（0–1）。
+- 死亡脱手：新配置中，双手物品分别有 92% 概率在死亡后短暂延迟，从实际手部位置带惯性落下，否则仍握在手中，可右键取下；护甲保留。可在世界 serverconfig 的 `activeragdoll-equipment-server.toml` 中调整 `heldItemReleaseChance`（0–1）。

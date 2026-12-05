@@ -22,6 +22,7 @@ public final class ClientWounds {
 
     /** part, px, py, pz (absolute model px), dx, dy, dz (model space flight direction). */
     private static final Map<Integer, List<float[]>> ARROWS = new HashMap<>();
+    private static Arrow cachedArrow;
 
     public static void set(int id, List<float[]> arrows) {
         if (arrows.isEmpty()) ARROWS.remove(id);
@@ -32,8 +33,13 @@ public final class ClientWounds {
         return ARROWS.get(id);
     }
 
+    public static void remove(int id) {
+        ARROWS.remove(id);
+    }
+
     public static void clear() {
         ARROWS.clear();
+        cachedArrow = null;
     }
 
     /** Draws one arrow in the current model space (absolute model px space of its box, /16 already applied). */
@@ -42,12 +48,16 @@ public final class ClientWounds {
         poseStack.translate(a[1] / 16f, a[2] / 16f, a[3] / 16f);
         float dx = a[4], dy = a[5], dz = a[6];      // vanilla's stuck arrows take the flight direction (into the body)
         float h = Mth.sqrt(dx * dx + dz * dz);
-        Arrow arrow = new Arrow(owner.level(), owner.getX(), owner.getY(), owner.getZ());
-        arrow.setYRot((float) (Math.atan2(dx, dz) * 57.2957763671875));
-        arrow.setXRot((float) (Math.atan2(dy, h) * 57.2957763671875));
-        arrow.yRotO = arrow.getYRot();
-        arrow.xRotO = arrow.getXRot();
-        Minecraft.getInstance().getEntityRenderDispatcher().render(arrow, 0, 0, 0, 0, tickDelta, poseStack, buffers, light);
+        if (cachedArrow == null || cachedArrow.level() != owner.level()) {
+            cachedArrow = new Arrow(owner.level(), owner.getX(), owner.getY(), owner.getZ());
+        } else {
+            cachedArrow.setPosRaw(owner.getX(), owner.getY(), owner.getZ());
+        }
+        cachedArrow.setYRot((float) (Math.atan2(dx, dz) * 57.2957763671875));
+        cachedArrow.setXRot((float) (Math.atan2(dy, h) * 57.2957763671875));
+        cachedArrow.yRotO = cachedArrow.getYRot();
+        cachedArrow.xRotO = cachedArrow.getXRot();
+        Minecraft.getInstance().getEntityRenderDispatcher().render(cachedArrow, 0, 0, 0, 0, tickDelta, poseStack, buffers, light);
         poseStack.popPose();
     }
 

@@ -85,9 +85,9 @@ shoot it with an arrow or blow it up.
 
 ## Status
 
-[Forge v0.3.7 changelog](CHANGELOG.md#forge-v037)
+[Forge v0.3.8 changelog](CHANGELOG.md#forge-v038)
 
-Early and experimental. Minecraft 1.20.1 on Forge (0.3.7) or Fabric (0.3.1), Windows x64 only.
+Early and experimental. Minecraft 1.20.1 on Forge (0.3.8) or Fabric (0.3.1), Windows x64 only.
 
 What works (checked by headless tests; in-game feel still being tried out):
 
@@ -150,4 +150,4 @@ In game: `/ragdoll` puts a test dummy in front of you, `/ragdoll shove [strength
 GPL-3.0-only, see [LICENSE](LICENSE). Delirium, Fabric, Forge, JNA and the games: [THIRD_PARTY.md](THIRD_PARTY.md).
 Not affiliated with or endorsed by Rockstar Games, Take-Two Interactive, NaturalMotion, Mojang or Microsoft.
 
-- Death hand release: each held stack independently has an 80% chance to drop from its posed grip with inherited entity motion. Otherwise it stays available for corpse looting. Configure `heldItemReleaseChance` (0–1) in the world serverconfig `activeragdoll-equipment-server.toml`. Armor remains on the corpse.
+- Death hand release: each held stack independently has a 92% chance in new configurations to drop from the hand's current pose with its momentum shortly after death. Otherwise it stays available for corpse looting. Configure `heldItemReleaseChance` (0–1) in the world serverconfig `activeragdoll-equipment-server.toml`. Armor remains on the corpse.

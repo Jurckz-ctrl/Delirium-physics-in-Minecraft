@@ -6,6 +6,7 @@ import dev.ragdoll.physics.Skeleton;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.projectile.Projectile;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.EventPriority;
@@ -62,6 +63,7 @@ public final class Tacz {
     private static Constructor<?> entityResult;
     private static Method resultEntity, resultPos, candidateHit;
     private static Method getGunId, getCommonGunIndex, indexType, indexBulletData, bulletAmount;
+    private static Method itemGunId;
     public record Weapon(ResourceLocation id, Profile profile) {}
 
     private record Contact(long tick, BodyManager.ProjectileContact hit) {}
@@ -94,6 +96,11 @@ public final class Tacz {
             return;
         }
         getGunId = method(bulletClass, "getGunId");
+        try {
+            itemGunId = method(find("com.tacz.guns.api.item.IGun"), "getGunId", ItemStack.class);
+        } catch (ClassNotFoundException | LinkageError ignored) {
+            // Older TACZ forks can still use the default prop dimensions.
+        }
         try {
             explosive = bulletClass.getDeclaredField("explosion");
             explosive.setAccessible(true);
@@ -257,6 +264,19 @@ public final class Tacz {
         }
         if (gun == null) return UNKNOWN_WEAPON;
         return WEAPONS.computeIfAbsent(gun, id -> new Weapon(id, lookUp(id)));
+    }
+
+    public static String itemGunType(ItemStack stack) {
+        if (itemGunId == null || getCommonGunIndex == null || indexType == null
+                || !itemGunId.getDeclaringClass().isInstance(stack.getItem())) return "";
+        try {
+            ResourceLocation id = (ResourceLocation) itemGunId.invoke(stack.getItem(), stack);
+            if (id == null) return "";
+            Optional<?> index = (Optional<?>) getCommonGunIndex.invoke(null, id);
+            return index.isEmpty() ? "" : String.valueOf(indexType.invoke(index.get())).toLowerCase(Locale.ROOT);
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+            return "";
+        }
     }
 
     private static Profile lookUp(ResourceLocation gun) {

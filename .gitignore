@@ -5,6 +5,8 @@ logs/
 run/
 out/
 *.class
+hs_err_pid*.log
+replay_pid*.log
 
 # Never commit anything taken from GTA IV, or the SDK library built for your machine:
 # every player exports these from their own copy of the game.
@@ -24,6 +26,7 @@ activeragdoll.properties
 # This machine only: local folders, and the AI hand-off notes
 tools/local.ps1
 HANDOFF.md
+AGENTS.md
 backup-before-numbers/
 
 # Forge build

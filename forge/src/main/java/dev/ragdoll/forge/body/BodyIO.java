@@ -210,6 +210,10 @@ public final class BodyIO {
         Net.toTracking(entity, new Net.Drop(entity.getId()));
     }
 
+    public static void clear() {
+        SENT.clear();
+    }
+
     /** Axis aligned bounds of the render boxes. */
     public static AABB bounds(double[] state) {
         return bounds(state, BipedSize.ADULT);

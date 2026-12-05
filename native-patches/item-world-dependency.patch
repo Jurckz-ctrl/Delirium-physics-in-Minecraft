@@ -1,0 +1,22 @@
+diff --git a/Cargo.lock b/Cargo.lock
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -2774,8 +2774,9 @@
+ name = "delirium-sdk"
+ version = "0.9.3"
+ dependencies = [
+  "delirium",
+  "delirium-data",
++ "rapier3d",
+  "rayon",
+  "serde",
+  "serde_json",
+diff --git a/crates/delirium-sdk/Cargo.toml b/crates/delirium-sdk/Cargo.toml
+--- a/crates/delirium-sdk/Cargo.toml
++++ b/crates/delirium-sdk/Cargo.toml
+@@ -14,4 +14,5 @@
+ delirium-data = { path = "../delirium-data" }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ rayon = "1.10"
++rapier3d = "=0.36.1"

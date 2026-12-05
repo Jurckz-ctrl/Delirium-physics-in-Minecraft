@@ -9,8 +9,6 @@ import net.minecraft.commands.Commands;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.SwordItem;
@@ -130,28 +128,13 @@ public final class Dismemberment {
          save(mob, body);
       }
       Bleeding.sever(owner, body, part);
+      if (owner.level() instanceof ServerLevel sl) PhysicsSounds.dismember(sl, owner.position());
       BodyIO.sendState(owner, body.renderState());
    }
 
    private static void applyToMob(Mob mob, NmBody body, int part) {
       mob.stopUsingItem();mob.getNavigation().stop();
-      if(part==2 || part==4) {
-         boolean left=part==4;
-         EquipmentSlot slot=(mob.getMainArm()==HumanoidArm.LEFT)==left?EquipmentSlot.MAINHAND:EquipmentSlot.OFFHAND;
-         var item=mob.getItemBySlot(slot);
-         if(!item.isEmpty()){mob.spawnAtLocation(item.copy());mob.setItemSlot(slot,net.minecraft.world.item.ItemStack.EMPTY);}
-         // Bow/crossbow need both arms; drop them even when the string hand was lost.
-         for(EquipmentSlot hand:new EquipmentSlot[]{EquipmentSlot.MAINHAND,EquipmentSlot.OFFHAND}) {
-            var held=mob.getItemBySlot(hand);
-            if(LimbInjuries.needsBothHands(held)) {
-               mob.spawnAtLocation(held.copy());mob.setItemSlot(hand,net.minecraft.world.item.ItemStack.EMPTY);
-            }
-         }
-         if((body.severedMask()&0x3c)!=0x3c && slot==EquipmentSlot.MAINHAND) {
-            var remaining=mob.getOffhandItem().copy();mob.setItemSlot(EquipmentSlot.OFFHAND,net.minecraft.world.item.ItemStack.EMPTY);
-            mob.setLeftHanded(!left);mob.setItemSlot(EquipmentSlot.MAINHAND,remaining);
-         }
-      }
+      if (part == Skeleton.R_UARM || part == Skeleton.L_UARM) LimbInjuries.update(mob, body);
    }
    @SubscribeEvent public static void commands(RegisterCommandsEvent event) {
       event.getDispatcher().register(Commands.literal("ragdollsever").requires(s->s.hasPermission(2))

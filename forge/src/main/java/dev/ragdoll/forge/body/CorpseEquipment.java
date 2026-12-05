@@ -1,19 +1,38 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.compat.HundredYearsWar;
 import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.BowItem;
+import net.minecraft.world.item.CrossbowItem;
+import net.minecraft.world.item.FishingRodItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.ShieldItem;
+import net.minecraft.world.item.SwordItem;
+import net.minecraft.world.item.TieredItem;
+import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.phys.Vec3;
+import org.joml.AxisAngle4f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
 
 /** Server-owned, one-slot-at-a-time transfer; no random replacement stacks or client authority. */
 public final class CorpseEquipment {
     private CorpseEquipment() {}
+    private static final String PENDING_HANDS = "RagdollPendingHandRelease";
+    private static final String RELEASE_TICKS = "RagdollHandReleaseTicks";
+    static final int RELEASE_DELAY = 3;
     private static final EquipmentSlot[] ORDER = {EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND,
             EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
 
@@ -36,6 +55,7 @@ public final class CorpseEquipment {
         }
         if (slot == null) return InteractionResult.CONSUME;
         var stack = corpse.equipment(slot).copy();
+        var taken = stack.copy();
         corpse.setBloodEquipment(slot, ItemStack.EMPTY);
         var inventory = player.getInventory();
         // Explicit occupied/free slots avoid creative Inventory.add silently deleting overflow.
@@ -50,6 +70,8 @@ public final class CorpseEquipment {
         if (!stack.isEmpty() && player.drop(stack, false) == null) {
             // A cancelled toss keeps the unclaimed remainder on the corpse.
             corpse.setBloodEquipment(slot, stack);
+        } else if (corpse.level() instanceof net.minecraft.server.level.ServerLevel sl) {
+            PhysicsSounds.corpseLoot(sl, player, slot, taken);
         }
         return InteractionResult.CONSUME;
     }
@@ -60,43 +82,167 @@ public final class CorpseEquipment {
                 || corpse.getPersistentData().getBoolean("RagdollHandsRolled")) return;
         corpse.getPersistentData().putBoolean("RagdollHandsRolled", true);
         double chance = dev.ragdoll.forge.CorpseEquipmentOptions.RELEASE_CHANCE.get();
-        for (var slot : new EquipmentSlot[]{EquipmentSlot.MAINHAND, EquipmentSlot.OFFHAND}) {
-            if (!corpse.equipment(slot).isEmpty() && corpse.level().random.nextDouble() < chance)
-                release(corpse, slot);
+        int hands = 0;
+        if (!corpse.equipment(EquipmentSlot.MAINHAND).isEmpty() && corpse.level().random.nextDouble() < chance) hands |= 1;
+        if (!corpse.equipment(EquipmentSlot.OFFHAND).isEmpty() && corpse.level().random.nextDouble() < chance) hands |= 2;
+        if (hands == 0) return;
+        corpse.getPersistentData().putInt(PENDING_HANDS, hands);
+        corpse.getPersistentData().putInt(RELEASE_TICKS, RELEASE_DELAY);
+    }
+
+    public static boolean hasPendingRelease(RagdollEntity corpse) {
+        return corpse.getPersistentData().getInt(PENDING_HANDS) != 0;
+    }
+
+    public static void tickHandRelease(RagdollEntity corpse, double[] before, double[] after) {
+        var data = corpse.getPersistentData();
+        int hands = data.getInt(PENDING_HANDS);
+        if (hands == 0) return;
+        int ticks = data.getInt(RELEASE_TICKS);
+        if (ticks > 1) {
+            data.putInt(RELEASE_TICKS, ticks - 1);
+            return;
+        }
+        data.remove(PENDING_HANDS);
+        data.remove(RELEASE_TICKS);
+        if ((hands & 1) != 0) release(corpse, EquipmentSlot.MAINHAND, before, after);
+        if ((hands & 2) != 0) release(corpse, EquipmentSlot.OFFHAND, before, after);
+    }
+
+    private static void release(RagdollEntity corpse, EquipmentSlot slot, double[] before, double[] after) {
+        boolean left = (slot == EquipmentSlot.MAINHAND) == (corpse.mainArm() == HumanoidArm.LEFT);
+        int part = left ? Skeleton.L_LARM : Skeleton.R_LARM;
+        ItemStack held = corpse.equipment(slot);
+        if (held.isEmpty()) return;
+        double scale = corpse.size().part(part);
+        Vec3 at = grip(after, part, left, scale);
+        Vec3 velocity = at.subtract(grip(before, part, left, scale));
+        Quaternionf qBefore = heldOrientation(before, part, left, held);
+        Quaternionf qAfter = heldOrientation(after, part, left, held);
+        Vector3f spin = angularVelocity(qBefore, qAfter, 0.05f);
+        corpse.setBloodEquipment(slot, ItemStack.EMPTY);
+        boolean transferred = false;
+        try {
+            transferred = dropPhysical(corpse, held, at, releaseVelocity(velocity), left, (float) scale, qAfter, spin);
+        } finally {
+            if (!transferred) corpse.setBloodEquipment(slot, held);
         }
     }
 
-    private static void release(RagdollEntity corpse, EquipmentSlot slot) {
-        boolean left = (slot == EquipmentSlot.MAINHAND) == (corpse.mainArm() == HumanoidArm.LEFT);
+    static void releaseMobHand(Mob mob, NmBody body, InteractionHand hand, boolean left) {
+        ItemStack held = mob.getItemInHand(hand);
+        if (held.isEmpty()) return;
+        boolean intrinsic = HundredYearsWar.intrinsicEquipment(mob, held);
+        if (mob.isUsingItem() && mob.getUsedItemHand() == hand) mob.stopUsingItem();
+        // A spawn callback can cause another hit or death. Detach the slot before exposing a drop.
+        mob.setItemInHand(hand, ItemStack.EMPTY);
         int part = left ? Skeleton.L_LARM : Skeleton.R_LARM;
-        if (releaseHeld(corpse, corpse.physicsBody(), part, left, corpse.equipment(slot)))
-            corpse.setBloodEquipment(slot, ItemStack.EMPTY);
+        boolean transferred = intrinsic;
+        try {
+            if (!intrinsic) {
+                double[] pose = body.renderState();
+                Vec3 at = grip(pose, part, left, body.size().part(part));
+                Quaternionf orientation = heldOrientation(pose, part, left, held);
+                transferred = dropPhysical(mob, held, at, releaseVelocity(HostEnvironment.vector(body.motionMc()).scale(.05)),
+                        left, (float) body.size().part(part), orientation, new Vector3f());
+            }
+        } finally {
+            if (!transferred) mob.setItemInHand(hand, held);
+        }
     }
 
-    static boolean releaseHeld(net.minecraft.world.entity.Entity owner, dev.ragdoll.nm.NmBody body, int part,
-                               boolean left, ItemStack held) {
-        double scale = body.size().part(part);
-        // Same absolute model-space grip as EquipmentRenderer, converted to renderer L coordinates.
-        var point = Bleeding.world(body.renderState(), part,
-                new double[]{(left ? -6 : 6) * scale / 16, -12 * scale / 16, -2 * scale / 16});
+    static Quaternionf heldOrientation(double[] pose, int part, Quaternionf itemRot, Quaternionf canonical) {
+        int o = part * 7;
+        Quaternionf qPart = new Quaternionf((float) pose[o + 3], (float) pose[o + 4], (float) pose[o + 5], (float) pose[o + 6]);
+        // Matches EquipmentRenderer.placePart + placeHeldItem rotation chain.
+        Quaternionf hand = new Quaternionf(qPart)
+                .rotateZ((float) Math.PI)
+                .rotateX((float) (-Math.PI / 2))
+                .rotateY((float) Math.PI);
+        return hand.mul(itemRot).mul(new Quaternionf(canonical).conjugate()).normalize();
+    }
+
+    static Quaternionf heldOrientation(double[] pose, int part, boolean left, ItemStack stack) {
+        int o = part * 7;
+        Quaternionf qPart = new Quaternionf((float) pose[o + 3], (float) pose[o + 4], (float) pose[o + 5], (float) pose[o + 6]);
+        Quaternionf hand = new Quaternionf(qPart)
+                .rotateZ((float) Math.PI)
+                .rotateX((float) (-Math.PI / 2))
+                .rotateY((float) Math.PI);
+        if (ItemPhysics.isTaczGun(stack)) {
+            return hand.rotateX((float) (-Math.PI / 2)).normalize();
+        }
+        int sign = left ? -1 : 1;
+        Quaternionf itemRot = new Quaternionf();
+        if (stack.getItem() instanceof SwordItem || stack.getItem() instanceof TieredItem
+                || stack.getItem() instanceof FishingRodItem) {
+            itemRot.rotationXYZ(0, -90 * Mth.DEG_TO_RAD, 55 * Mth.DEG_TO_RAD);
+        } else if (stack.getItem() instanceof BowItem) {
+            itemRot.rotationXYZ(-80 * Mth.DEG_TO_RAD, (left ? 280 : 260) * Mth.DEG_TO_RAD, -40 * Mth.DEG_TO_RAD);
+        } else if (stack.getItem() instanceof CrossbowItem) {
+            itemRot.rotationXYZ(-90 * Mth.DEG_TO_RAD, 0, (left ? -30 : -60) * Mth.DEG_TO_RAD);
+        } else if (stack.getItem() instanceof ShieldItem) {
+            itemRot.rotationXYZ(0, sign * 90 * Mth.DEG_TO_RAD, 0);
+        } else if (stack.getItem() instanceof TridentItem) {
+            itemRot.rotationXYZ(0, sign * 60 * Mth.DEG_TO_RAD, 0);
+        } else if (stack.getItem() instanceof BlockItem) {
+            itemRot.rotationXYZ(75 * Mth.DEG_TO_RAD, sign * 45 * Mth.DEG_TO_RAD, 0);
+        }
+        return heldOrientation(pose, part, itemRot, canonicalOrientation(stack));
+    }
+
+    public static Quaternionf canonicalOrientation(ItemStack stack) {
+        if (ItemPhysics.isTaczGun(stack)) {
+            return new Quaternionf().rotationX((float) (Math.PI / 2));
+        }
+        if (stack.getItem() instanceof SwordItem || stack.getItem() instanceof TieredItem
+                || stack.getItem() instanceof BowItem || stack.getItem() instanceof CrossbowItem
+                || stack.getItem() instanceof FishingRodItem) {
+            return new Quaternionf().rotationZ((float) (Math.PI / 4));
+        }
+        return new Quaternionf();
+    }
+
+    static Vector3f angularVelocity(Quaternionf before, Quaternionf after, float dt) {
+        if (dt <= 1e-5f) return new Vector3f();
+        Quaternionf dq = new Quaternionf(after).mul(new Quaternionf(before).conjugate()).normalize();
+        if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+        AxisAngle4f aa = new AxisAngle4f().set(dq);
+        float speed = Math.min(12.0f, aa.angle / dt);
+        return speed < 1e-4f ? new Vector3f() : new Vector3f(aa.x * speed, aa.y * speed, aa.z * speed);
+    }
+
+    static Vec3 grip(double[] pose, int part, boolean left, double scale) {
+        return HostEnvironment.vector(Bleeding.world(pose, part,
+                new double[]{(left ? -6 : 6) * scale / 16, -12 * scale / 16, -2 * scale / 16}));
+    }
+
+    public static boolean dropPhysical(net.minecraft.world.entity.Entity owner, ItemStack held, Vec3 at, Vec3 velocity) {
+        return dropPhysical(owner, held, at, velocity, false, 1, null, null);
+    }
+
+    private static boolean dropPhysical(net.minecraft.world.entity.Entity owner, ItemStack held, Vec3 at, Vec3 velocity,
+                                        boolean left, float scale, Quaternionf orientation, Vector3f spin) {
         var stack = held.copy();
         var drop = dev.ragdoll.forge.RagdollForge.DROPPED_WEAPON.get().create(owner.level());
         if (drop == null) return false;
-        drop.setPos(point[0],point[1],point[2]);drop.setItem(stack);
+        drop.setPos(at.x, at.y, at.z);
+        drop.setItem(stack);
+        drop.setHandPresentation(left, scale);
+        drop.setInitialOrientation(orientation);
+        var state = ItemPhysics.state(drop);
+        if (state != null && orientation != null) state.initializePose(orientation, spin);
         drop.lifespan=stack.getEntityLifespan(owner.level());
-        drop.setDeltaMovement(releaseVelocity(HostEnvironment.vector(body.motionMc())));
+        drop.setDeltaMovement(velocity);
         drop.setDefaultPickUpDelay();
-        // Clear only after insertion succeeds; a cancelled spawn retains the original held stack.
         return owner.level().addFreshEntity(drop);
     }
 
-    /** Pelvis velocity is in blocks per second. Ignore ordinary gait and downward collapse. */
-    static net.minecraft.world.phys.Vec3 releaseVelocity(net.minecraft.world.phys.Vec3 pelvis) {
-        var down = new net.minecraft.world.phys.Vec3(0, -.025, 0);
-        double speed = Math.max(pelvis.horizontalDistance(), pelvis.y);
-        if (!Double.isFinite(pelvis.lengthSqr()) || speed <= 4) return down;
-        double carry = Math.min(1, (speed - 4) / 4);
-        return down.add(pelvis.scale(carry * Math.min(.05, .55 / pelvis.length())));
+    /** Measured grip displacement is already in blocks per tick. Drop outliers from pose changes. */
+    static Vec3 releaseVelocity(Vec3 gripVelocity) {
+        double speed = gripVelocity.length();
+        if (!Double.isFinite(speed) || speed < .008) return Vec3.ZERO;
+        return gripVelocity.scale(Math.min(1, 1.5 / speed));
     }
 
     static EquipmentSlot slot(int part, HumanoidArm mainArm) {

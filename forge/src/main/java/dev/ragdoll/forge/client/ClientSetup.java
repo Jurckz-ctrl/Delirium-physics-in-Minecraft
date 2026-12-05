@@ -68,7 +68,19 @@ public final class ClientSetup {
 
         @SubscribeEvent
         public static void gravityInput(InputEvent.InteractionKeyMappingTriggered event) {
-            ClientGravityGun.input(event, Minecraft.getInstance());
+            Minecraft mc = Minecraft.getInstance();
+            ClientGravityGun.input(event, mc);
+            if (event.isCanceled() || !event.isUseItem() || event.getHand() != net.minecraft.world.InteractionHand.MAIN_HAND
+                    || !dev.ragdoll.forge.CorpseEquipmentOptions.rightClickPickup()) return;
+            var player = mc.player;
+            if (player == null || player.isSpectator()
+                    || !dev.ragdoll.forge.net.Net.CHANNEL.isRemotePresent(player.connection.getConnection())
+                    || dev.ragdoll.forge.body.ItemPickup.aimedAt(player) == null) return;
+            event.setCanceled(true);
+            event.setSwingHand(false);
+            player.connection.send(new net.minecraft.network.protocol.game.ServerboundMovePlayerPacket.Rot(
+                    player.getYRot(), player.getXRot(), player.onGround()));
+            dev.ragdoll.forge.net.Net.CHANNEL.sendToServer(new dev.ragdoll.forge.net.Net.PickUpItem());
         }
 
         @SubscribeEvent
@@ -78,6 +90,7 @@ public final class ClientSetup {
             ClientGravityGun.tick(mc);
             if (mc.level != null && !mc.isPaused()) {
                 ClientBodies.tick(mc.level);
+                ClientNet.tickItems();
                 ClientBlood.tick(mc.level);
             }
         }
@@ -86,6 +99,9 @@ public final class ClientSetup {
         public static void leave(EntityLeaveLevelEvent event) {
             if (event.getLevel().isClientSide()) { ClientBodies.remove(event.getEntity().getId());
                 BodyBlood.remove(event.getEntity().getId());
+                ClientWounds.remove(event.getEntity().getId());
+                ClientNet.removeItem(event.getEntity().getId());
+                if (event.getEntity() instanceof net.minecraft.world.entity.item.ItemEntity item) ItemModelBounds.remove(item);
                 if (event.getEntity() instanceof LivingEntity living) {
                     AnimatedPose.remove(living);
                     RunPose.remove(living);
@@ -98,6 +114,8 @@ public final class ClientSetup {
         public static void loggedOut(ClientPlayerNetworkEvent.LoggingOut event) {
             ClientGravityGun.clear();
             ClientBodies.clear();
+            ClientNet.clearItems();
+            ItemModelBounds.clear();
             AnimatedPose.clear();
             RunPose.clear();
             ClientWounds.clear();

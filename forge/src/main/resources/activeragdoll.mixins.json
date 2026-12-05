@@ -5,11 +5,12 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "activeragdoll.refmap.json",
   "mixins": ["VehicleMountMixin", "ZombieFallMixin", "ZombieRecoveryAiMixin", "ZombieDamageMixin",
-             "LivingDeathMixin", "SoldierTargetMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "PanePathMixin", "GripPickupMixin", "PathNavigationTurnMixin",
+             "LivingDeathMixin", "SoldierTargetMixin", "SoldierRearmMixin", "BodyPushMixin", "EntityStepAccessor", "MobStepMixin", "PanePathMixin", "GripPickupMixin", "PathNavigationTurnMixin",
              "IronGolemAttackMixin", "MobMeleeAttackMixin", "MeleeAttackGoalMixin",
-             "TaczProjectileCollisionMixin", "ArrowCollisionMixin", "ExplosionAccessor"],
+             "TaczProjectileCollisionMixin", "ArrowCollisionMixin", "ExplosionAccessor", "ItemEntityAccessor", "ItemPhysicsMixin"],
   "client": ["client.LivingEntityRendererMixin", "client.ArrowPredictionMixin",
-             "client.GameRendererPickMixin", "client.PlayerAttackPacketMixin"],
+             "client.GameRendererPickMixin", "client.PlayerAttackPacketMixin", "client.ItemPhysicsRendererMixin",
+             "client.EntityLerpMixin"],
   "injectors": {
     "defaultRequire": 1
   }

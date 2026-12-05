@@ -66,6 +66,11 @@ public final class LimbInjuries {
                 || slot == EquipmentSlot.OFFHAND || !mob.getMainHandItem().isEmpty();
     }
 
+    public static boolean blocksTaczRearm(Mob mob) {
+        return !mob.level().isClientSide && mob.getMainHandItem().isEmpty() && BodyManager.isHost(mob)
+                && (mob.getPersistentData().getBoolean("RagdollCorpseCreated") || unusable(mob, false) || unusable(mob, true));
+    }
+
     static boolean update(Mob mob, NmBody body) {
         long now = mob.level().getGameTime();
         boolean enabled = AnimationOptions.LIMB_INJURIES.get();
@@ -85,11 +90,7 @@ public final class LimbInjuries {
             var hand = left == (mob.getMainArm() == HumanoidArm.LEFT) ? InteractionHand.MAIN_HAND : InteractionHand.OFF_HAND;
             ItemStack held = mob.getItemInHand(hand);
             if (held.isEmpty() || (!unusable(mob, left) && !(unusable(mob, !left) && needsBothHands(held)))) continue;
-            if (CorpseEquipment.releaseHeld(mob, body, left ? Skeleton.L_LARM : Skeleton.R_LARM,
-                    left, held)) {
-                if (mob.isUsingItem() && mob.getUsedItemHand() == hand) mob.stopUsingItem();
-                mob.setItemInHand(hand, ItemStack.EMPTY);
-            }
+            CorpseEquipment.releaseMobHand(mob, body, hand, left);
         }
         boolean left = mob.getMainArm() == HumanoidArm.LEFT;
         if (unusable(mob, left) && !unusable(mob, !left) && mob.getMainHandItem().isEmpty()) {

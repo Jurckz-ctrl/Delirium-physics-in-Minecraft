@@ -20,10 +20,14 @@ public final class BodyContacts {
     private BodyContacts() {}
 
     public static void resolve(List<NmBody> bodies) {
-        resolve(bodies, false);
+        resolve(bodies, false, false);
     }
 
     public static void resolve(List<NmBody> bodies, boolean cullSeparatedParts) {
+        resolve(bodies, cullSeparatedParts, false);
+    }
+
+    public static void resolve(List<NmBody> bodies, boolean cullSeparatedParts, boolean ignoreLivingCorpseContacts) {
         if (bodies.size() < 2) return;
         List<Snapshot> snapshots = new ArrayList<>(bodies.size());
         for (NmBody body : bodies) {
@@ -35,14 +39,24 @@ public final class BodyContacts {
             for (int j = i + 1; j < snapshots.size(); j++) {
                 Snapshot b = snapshots.get(j);
                 if (b.bounds.minX > a.bounds.maxX) break;
-                if (!(a.sleeping && b.sleeping) && a.bounds.intersects(b.bounds)) resolvePair(a, b, cullSeparatedParts);
+                if (shouldCollide(a.sleeping, a.corpse, b.sleeping, b.corpse, ignoreLivingCorpseContacts)
+                        && a.bounds.intersects(b.bounds)) {
+                    resolvePair(a, b, cullSeparatedParts);
+                }
             }
         }
+    }
+
+    public static boolean shouldCollide(boolean sleepingA, boolean corpseA, boolean sleepingB, boolean corpseB,
+                                        boolean ignoreLivingCorpseContacts) {
+        if (sleepingA && sleepingB) return false;
+        return !ignoreLivingCorpseContacts || corpseA == corpseB;
     }
 
     private static final class Snapshot {
         final NmBody body;
         final boolean sleeping;
+        final boolean corpse;
         final V3 hips;
         final V3 velocity;
         final Bounds bounds;
@@ -53,6 +67,7 @@ public final class BodyContacts {
             this.body = body;
             hips = vector(body.hipsMc());
             sleeping = body.corpseSleeping();
+            corpse = body.phase == NmBody.Phase.DEAD;
             velocity = sleeping ? new V3(0, 0, 0) : vector(body.motionMc());
             bounds = new Bounds(hips, hips).expand(1.35).stretch(velocity.multiply(NmBody.DT));
         }

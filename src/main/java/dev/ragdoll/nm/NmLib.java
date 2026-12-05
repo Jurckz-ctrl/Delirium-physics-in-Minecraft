@@ -12,6 +12,18 @@ public interface NmLib extends Library {
     int nm_version();
     int nm_detached_contacts_supported();
     int nm_static_impacts_supported();
+    int nm_item_world_version();
+    Pointer nm_item_world_create();
+    void nm_item_world_destroy(Pointer world);
+    int nm_item_world_add(Pointer world, int id, float[] state, float[] parts, int count, float mass, float restitution);
+    void nm_item_world_remove(Pointer world, int id);
+    void nm_item_world_block(Pointer world, long block, float[] boxes, int count, float friction, float restitution);
+    int nm_item_world_set_movers(Pointer world, float[] boxes, int count);
+    void nm_item_world_set_mover_collision(Pointer world, int id, int enabled);
+    void nm_item_world_input(Pointer world, int id, float vx, float vy, float vz, float buoyancy, float drag);
+    void nm_item_world_step(Pointer world);
+    int nm_item_world_read(Pointer world, int id, float[] out);
+    float nm_item_world_ray(Pointer world, int id, float[] ray);
     int nm_crash_report(byte[] dir);
     int nm_last_error(byte[] buf, int len);
     /** Your GTA IV folder, its GTAIV.exe, or (patched SDK only) a numbers file nm_export_numbers wrote. */

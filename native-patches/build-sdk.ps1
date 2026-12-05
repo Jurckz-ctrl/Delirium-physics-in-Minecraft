@@ -13,9 +13,12 @@ if ($CargoHome) { $env:CARGO_HOME = (Resolve-Path -LiteralPath $CargoHome).Path;
 if ($RustupHome) { $env:RUSTUP_HOME = (Resolve-Path -LiteralPath $RustupHome).Path }
 $sdkSources = Join-Path $source 'crates/delirium-sdk/src'
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'gta-export.rs') -Destination (Join-Path $sdkSources 'gta_export.rs') -Force
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'item-world.rs') -Destination (Join-Path $sdkSources 'item_world.rs') -Force
 $libSource = Join-Path $sdkSources 'lib.rs'
-if (-not (Select-String -LiteralPath $libSource -SimpleMatch 'mod gta_export;' -Quiet)) {
-    Add-Content -LiteralPath $libSource -Value "`nmod gta_export;"
+foreach ($module in 'gta_export', 'item_world') {
+    if (-not (Select-String -LiteralPath $libSource -SimpleMatch "mod $module;" -Quiet)) {
+        Add-Content -LiteralPath $libSource -Value "`nmod $module;"
+    }
 }
 Push-Location -LiteralPath $source
 try {
