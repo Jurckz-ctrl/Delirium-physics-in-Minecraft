@@ -9,11 +9,8 @@ import dev.ragdoll.forge.body.DuelPose;
 import dev.ragdoll.forge.body.DuelWeapon;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.physics.BipedSize;
-import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.HumanoidArm;
-import net.minecraft.world.entity.Mob;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
@@ -115,15 +112,8 @@ public final class BladePose implements PoseSource {
         q.slerp(rotation,(float)mix);
     }
 
-    static boolean draw(PoseSource source, PoseStack matrices, Vector3f grip, LivingEntity entity,float delta,
-                        net.minecraft.world.item.ItemStack stack,net.minecraft.client.renderer.MultiBufferSource buffers,int light) {
-        var colors=SwordMesh.palette(stack.getItem());
-        if (!(source instanceof BladePose duel)) {
-            if (colors==null || !(entity instanceof Mob)) return false;
-            placeSword(matrices,grip,restingSword(source,entity,delta),(float)(DuelWeapon.SWORD.length*source.size().body));
-            SwordMesh.draw(matrices.last(),buffers,light,stack,colors);
-            return true;
-        }
+    static boolean place(PoseSource source, PoseStack matrices, Vector3f grip, net.minecraft.world.item.Item item) {
+        if (!(source instanceof BladePose duel)) return false;
         var blade=duel.pose.frame.blade();
         Vec3 dir=blade.tip().subtract(blade.hand());
         float length=(float)dir.length();
@@ -131,46 +121,8 @@ public final class BladePose implements PoseSource {
             Vec3 old=held.frame.blade().tip().subtract(held.frame.blade().hand());
             dir=old.lerp(dir,duel.pose.frame.weight());
         }
-        if (colors!=null) {
-            var right=new Vector3f(1,0,0).rotate(duel.pose.frame.facing());
-            var orientation=swordRotation(dir,right);
-            if (duel.pose.frame.weight()<1 && !(duel.base instanceof DuelPose))
-                orientation=restingSword(duel.base,entity,delta).slerp(orientation,(float)duel.pose.frame.weight());
-            placeSword(matrices,grip,orientation,length);
-            SwordMesh.draw(matrices.last(),buffers,light,stack,colors);
-        } else {
-            placeWeapon(matrices,grip,dir,length,DuelWeapon.of(stack.getItem()));
-            Minecraft.getInstance().getItemRenderer().renderStatic(entity,stack,
-                    net.minecraft.world.item.ItemDisplayContext.NONE,false,matrices,buffers,entity.level(),light,
-                    net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY,entity.getId());
-        }
+        placeWeapon(matrices,grip,dir,length,DuelWeapon.of(item));
         return true;
-    }
-
-    private static Quaternionf restingSword(PoseSource source,LivingEntity entity,float delta) {
-        int arm=entity.getMainArm()==HumanoidArm.LEFT ? Skeleton.L_LARM : Skeleton.R_LARM;
-        var rotation=new Quaternionf();
-        source.lerpPart(arm,delta,new double[3],rotation);
-        // Local +X runs along the blade, toward the front of the fist.
-        return rotation.rotateY((float)Math.PI/2);
-    }
-
-    // Orient the cutting edges with the actor's vertical swing plane, even at the top
-    // of the arc where a yaw derived from the tip would be unstable.
-    static Quaternionf swordRotation(Vec3 dir,Vector3f right) {
-        var axis=dir.toVector3f().normalize();
-        var edge=new Vector3f(right).cross(axis);
-        if (edge.lengthSquared()<1e-6f) edge.set(0,1,0).cross(axis);
-        edge.normalize();
-        var normal=new Vector3f(axis).cross(edge);
-        var basis=new org.joml.Matrix3f().setColumn(0,axis).setColumn(1,edge).setColumn(2,normal);
-        return new Quaternionf().setFromNormalized(basis);
-    }
-
-    static void placeSword(PoseStack matrices,Vector3f grip,Quaternionf orientation,float length) {
-        matrices.translate(grip.x,grip.y,grip.z);
-        matrices.mulPose(orientation);
-        matrices.scale(length,length,length);
     }
 
     static void placeWeapon(PoseStack matrices,Vector3f grip,Vec3 dir,float length,DuelWeapon weapon) {
@@ -195,7 +147,7 @@ public final class BladePose implements PoseSource {
             matrices.translate(length*.32,0,0);
             matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/4));
             float scale=length/span;
-            matrices.scale(scale,scale,weapon==DuelWeapon.SWORD ? scale*1.6f : scale);
+            matrices.scale(scale,scale,scale);
         }
     }
 }

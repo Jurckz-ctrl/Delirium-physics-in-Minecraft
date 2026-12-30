@@ -76,8 +76,12 @@ public final class EquipmentRenderer {
         poseStack.pushPose();
         try {
             if (living != null && (living.getMainArm() == HumanoidArm.LEFT) == left
-                    && BladePose.draw(pose,poseStack,gripRelativeTo(pose,left,tickDelta,x,y,z),
-                            living,tickDelta,stack,buffers,light)) return;
+                    && BladePose.place(pose, poseStack,
+                            gripRelativeTo(pose, left, tickDelta, x, y, z),stack.getItem())) {
+                Minecraft.getInstance().getItemRenderer().renderStatic(living, stack, ItemDisplayContext.NONE, false,
+                        poseStack, buffers, entity.level(), light, OverlayTexture.NO_OVERLAY, entity.getId());
+                return;
+            }
             if (living instanceof net.minecraft.world.entity.Mob mob && (mob.getMainArm() == HumanoidArm.LEFT) == left
                     && mob.isAlive() && mob.hurtTime == 0 && ClientBodies.severed(mob.getId()) == 0
                     && dev.ragdoll.forge.compat.HundredYearsWar.aimingGun(mob)) {
