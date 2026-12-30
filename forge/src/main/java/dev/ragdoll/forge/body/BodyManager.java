@@ -349,6 +349,7 @@ public final class BodyManager {
             if (event.getEntity() instanceof net.minecraft.world.entity.item.ItemEntity item) DropWorld.leave(item);
             if (event.getEntity() instanceof Player player) GravityGun.releaseBy(player);
             if (event.getEntity() instanceof Mob m) {
+                Duels.leave(m);
                 AnimationCombat.remove(m);
                 LAST_GAIT.remove(m);
                 GOLEM_CORPSES.remove(m);
@@ -373,6 +374,7 @@ public final class BodyManager {
         });
         bus.addListener((TickEvent.LevelTickEvent event) -> {
             if (event.phase == TickEvent.Phase.END && event.level instanceof ServerLevel level) {
+                Duels.tick(level);
                 tickWorld(level);
                 DropWorld.tick(level);
             }
@@ -389,6 +391,7 @@ public final class BodyManager {
             if(entity.getPersistentData().contains(BloodMarks.KEY))dev.ragdoll.forge.net.Net.toPlayer(player,new dev.ragdoll.forge.net.Net.Marks(entity.getId(),BloodMarks.data(entity)));
             if (entity instanceof Mob mob && isHost(mob) && mob.isAlive()) {
                 try {
+                    Duels.track(mob, player);
                     Host h = animatedLocomotion() ? ACTIVE.get(mob) : ensure(mob, player.serverLevel(), true);
                     if (h != null) BodyIO.sendState(mob, h.body.renderState(), player, h.combatPoseAllowed(), h.rangedShotAge());
                     else if (isAnimatedHost(mob)) Net.toPlayer(player, new Net.AnimationGait(mob.getId(), AnimationFrames.gait(mob)));
@@ -1725,13 +1728,6 @@ public final class BodyManager {
         return Wounds.entry(body.renderState(), from, end, body.size());
     }
 
-    static void parry(Mob mob, Vec3 toward) {
-        Host host = ACTIVE.get(mob);
-        if (host == null) return;
-        host.react();
-        host.body.shove(null, HostEnvironment.xyz(toward.scale(-13)), null);
-    }
-
     private static Vec3 meleeOrigin(Entity attacker) {
         if (!(attacker instanceof Mob)) return attacker.getEyePosition();
         NmBody body = projectileBody(attacker);
@@ -1840,6 +1836,7 @@ public final class BodyManager {
                     ACTIVE.containsKey(mob));
         }
         if (amount <= 0 || !isHost(mob) || !(mob.level() instanceof ServerLevel level)) return;
+        Duels.interrupt(mob);
         Host h = ACTIVE.get(mob);
         boolean rising = h != null && h.body.phase == NmBody.Phase.GETUP;
         boolean physical = isPhysicalHit(source);
@@ -1872,7 +1869,8 @@ public final class BodyManager {
                 ImpactWounds.vehicle(mob, h.body, at, amount);
                 if (!rising) return;
             }
-            Wounds.Entry contact = meleeContact(h.body, source);
+            var strike = Duels.contact(source.getDirectEntity(),mob);
+            Wounds.Entry contact = strike == null ? meleeContact(h.body, source) : strike.entry();
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             h.react();
             if (source.getDirectEntity() instanceof AbstractArrow arrow && mob.getHealth() <= 0) {
@@ -1989,7 +1987,9 @@ public final class BodyManager {
         } else if (direct instanceof Projectile proj) {
             projectileHit(owner, b, proj, health);
         } else if (attacker != null && attacker == direct) {
-            Vec3 eye = contact == null ? attacker.getEyePosition() : meleeOrigin(attacker);
+            var strike = Duels.contact(attacker,owner);
+            Vec3 eye = strike != null ? strike.blade().hand()
+                    : contact == null ? attacker.getEyePosition() : meleeOrigin(attacker);
             Vec3 look = attacker.getViewVector(1.0f);
             if (contact != null) {
                 Vec3 direction = HostEnvironment.vector(contact.world()).subtract(eye).normalize();

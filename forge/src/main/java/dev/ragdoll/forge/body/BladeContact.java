@@ -1,13 +1,9 @@
 package dev.ragdoll.forge.body;
 
-import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.pose.M;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.sounds.SoundEvents;
-import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
@@ -26,7 +22,7 @@ import net.minecraftforge.event.entity.living.LivingAttackEvent;
 final class BladeContact {
     private BladeContact() {}
 
-    private static boolean armed(LivingEntity entity) {
+    static boolean armed(LivingEntity entity) {
         var item = entity.getMainHandItem().getItem();
         return item instanceof SwordItem || item instanceof AxeItem || item instanceof TridentItem;
     }
@@ -82,45 +78,23 @@ final class BladeContact {
         return grip.add(center.subtract(grip).add(move.offset(look,phase)).normalize().scale(reach));
     }
 
-    private static void recoil(LivingEntity a, LivingEntity other, Vec3 axis) {
-        interrupted.put(a,a.level().getGameTime()+4);
-        a.knockback(.25,axis.x,axis.z);
-        a.swinging=false;
-        a.swingTime=0;
-        if (a instanceof Mob mob) {
-            Net.toTracking(a,new Net.Blade(PARRY,a.getId(),other.getId(),Skeleton.BODY,0,0,0));
-            BodyManager.parry(mob,axis);
-        }
+    /** Players retain their vanilla swing. Sample its current phase instead of predicting a whole strike. */
+    static DuelPose.Blade playerBlade(Player player, double phase) {
+        Vec3 hand=grip(player);
+        return new DuelPose.Blade(hand,tip(player,hand,motion(player),phase));
+    }
+
+    static void interrupt(Player player) {
+        interrupted.put(player,player.level().getGameTime()+4);
+        player.swinging=false;
+        player.swingTime=0;
     }
 
     static void clash(LivingAttackEvent event) {
-        LivingEntity defender=event.getEntity();
-        if (!(defender.level() instanceof ServerLevel level)) return;
-        LivingEntity a=attacker(event.getSource());
-        if (a==null || a==defender) return;
-        if (interrupted.getOrDefault(a,0L)>level.getGameTime()) {
+        if (!(event.getEntity() instanceof Mob defender) || !(defender.level() instanceof ServerLevel level)
+                || !(attacker(event.getSource()) instanceof Player player) || !BodyManager.isHost(defender)) return;
+        if (interrupted.getOrDefault(player,0L)>level.getGameTime() || Duels.blocksPlayer(level,player,defender))
             event.setCanceled(true);
-            return;
-        }
-        if (!(BodyManager.isHost(defender) || BodyManager.isHost(a)) || !armed(defender)
-                || !defender.swinging || defender.swingTime>3 || defender.isUsingItem()
-                || defender.swingingArm != net.minecraft.world.InteractionHand.MAIN_HAND
-                || defender.distanceToSqr(a)>10 || !defender.hasLineOfSight(a)) return;
-        Vec3 axis=defender.position().subtract(a.position()).multiply(1,0,1).normalize();
-        if (defender.getLookAngle().dot(axis)>-.45 || a.getLookAngle().dot(axis)<.45) return;
-        Vec3 g=grip(a), h=grip(defender);
-        BladeMotion first=motion(a), second=motion(defender);
-        for (int i=-6;i<=6;i++) {
-            double phase=i/10.0;
-            Vec3 point=crossing(g,tip(a,g,first,phase),h,tip(defender,h,second,phase+defender.swingTime*.09));
-            if (point==null) continue;
-            event.setCanceled(true);
-            level.sendParticles(ParticleTypes.CRIT,point.x,point.y,point.z,9,.08,.06,.08,.14);
-            level.playSound(null,point.x,point.y,point.z,SoundEvents.ANVIL_LAND,SoundSource.PLAYERS,.32f,1.85f);
-            recoil(a,defender,axis);
-            recoil(defender,a,axis.scale(-1));
-            return;
-        }
     }
 
     // Local ray distance to the first outward face, converted back to world units.
@@ -149,10 +123,11 @@ final class BladeContact {
     static Impact strike(Entity target, NmBody body, DamageSource source, float damage, Wounds.Entry hit, double[] incoming) {
         LivingEntity a=attacker(source);
         if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1);
-        BladeMotion move=motion(a);
+        var strike=Duels.contact(a,target);
+        BladeMotion move=strike==null ? motion(a) : strike.motion();
         swings.merge(a,1,Integer::sum);
         links.remove(mob);
-        Vec3 point=HostEnvironment.vector(hit.world()), origin=grip(a);
+        Vec3 point=HostEnvironment.vector(hit.world()), origin=strike==null ? grip(a) : strike.blade().hand();
         Vec3 forward=HostEnvironment.vector(incoming).normalize();
         int part=hit.part();
         double scale=body.size().part(part);
@@ -170,7 +145,8 @@ final class BladeContact {
             Bleeding.trauma(target,body,new Wounds.Entry(part,exit,M.add(hit.local(),
                     M.mul(hit.localDir(),length/scale)),hit.localDir()),damage,"blade",1.1f);
         }
-        Vec3 velocity=move.offset(forward,1).scale(20.0/(move.duration()*.30)).add(a.getDeltaMovement().scale(20));
+        Vec3 velocity=strike!=null ? strike.velocity()
+                : move.offset(forward,1).scale(20.0/(move.duration()*.30)).add(a.getDeltaMovement().scale(20));
         Vec3 edge=velocity.normalize();
         int cut=-1;
         if (move.cuts()) {
@@ -197,10 +173,6 @@ final class BladeContact {
             if(depth>.04) links.put(mob,new Link(a.getId(),a.getMainHandItem().getItem(),a.level().getGameTime(),
                     move,part,M.mul(hit.local(),scale),point.subtract(origin),point));
         }
-        if (a instanceof Mob) {
-            double[] tip=M.add(hit.local(),M.mul(hit.localDir(),depth/scale));
-            Net.toTracking(a,new Net.Blade(move,a.getId(),target.getId(),part,(float)tip[0],(float)tip[1],(float)tip[2]));
-        }
         return new Impact(HostEnvironment.xyz(forward.scale(.68).add(edge.scale(.78)).normalize()),cut);
     }
 
@@ -215,7 +187,7 @@ final class BladeContact {
         Vec3 hand=grip(a);
         if(point.distanceTo(hand)>(link.motion==SPEAR?2.2:1.75)) return;
         double t=(double)age/link.motion.duration();
-        double travel=link.motion==CHOP ? -.36*clamp((t-.4)*2.5) : (link.motion==SPEAR?.44:.19)*link.motion.drive(age);
+        double travel=link.motion==CHOP ? -.36*clamp((t-.4)*2.5) : (link.motion==SPEAR?.44:.19)*BladeMotion.ease(t*3)*BladeMotion.ease((1-t)*3);
         Vec3 goal=hand.add(link.relative).add(a.getLookAngle().scale(travel));
         Vec3 error=goal.subtract(point);
         if(error.lengthSqr()>.85) return;

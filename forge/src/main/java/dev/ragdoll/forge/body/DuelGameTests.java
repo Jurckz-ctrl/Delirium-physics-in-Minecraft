@@ -1,0 +1,149 @@
+package dev.ragdoll.forge.body;
+
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.monster.Zombie;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraftforge.gametest.GameTestHolder;
+import net.minecraftforge.gametest.PrefixGameTestTemplate;
+
+@GameTestHolder("activeragdoll_duel")
+@PrefixGameTestTemplate(false)
+public final class DuelGameTests {
+    private static Zombie fighter(GameTestHelper h, int z) {
+        for(int x=0;x<5;x++) for(int k=0;k<5;k++) h.setBlock(new BlockPos(x,0,k),Blocks.STONE);
+        Zombie a=h.spawn(EntityType.ZOMBIE,new BlockPos(2,1,z));
+        a.setBaby(false);
+        // Keep AI fixtures from acquiring targets in neighbouring GameTest structures.
+        a.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.FOLLOW_RANGE).setBaseValue(4);
+        a.setNoAi(true);
+        a.setOnGround(true);
+        a.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_SWORD));
+        a.setYRot(z==1 ? 0 : 180);
+        a.yBodyRot=a.yBodyRotO=a.getYRot();
+        return a;
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void contactOccursAfterWindup(GameTestHelper h) {
+        Zombie a=fighter(h,1);
+        var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
+        b.setNoAi(true);
+        float initial=b.getHealth();
+        h.runAfterDelay(3,()->{
+            a.doHurtTarget(b);
+            h.assertTrue(b.getHealth()==initial,"immediate vanilla hit");
+        });
+        h.runAfterDelay(6,()->h.assertTrue(b.getHealth()==initial,"damage during windup"));
+        h.runAfterDelay(13,()->{
+            h.assertTrue(b.getHealth()<initial,"blade never connected");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void retreatAvoidsCommittedSwing(GameTestHelper h) {
+        Zombie a=fighter(h,1);
+        var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
+        b.setNoAi(true);
+        float initial=b.getHealth();
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(5,()->b.setPos(b.getX()+1.55,b.getY(),b.getZ()));
+        h.runAfterDelay(18,()->{
+            h.assertTrue(b.getHealth()==initial,"committed swing tracked a sidestep");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void simultaneousThrustsBind(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        h.runAfterDelay(3,()->{
+            a.doHurtTarget(b);
+            b.doHurtTarget(a);
+        });
+        h.runAfterDelay(11,()->{
+            h.assertTrue(a.getHealth()==a.getMaxHealth() && b.getHealth()==b.getMaxHealth(),"clash dealt damage");
+            h.assertTrue(Duels.current(a)==BladeMotion.PARRY && Duels.current(b)==BladeMotion.PARRY,"missing recoil");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelGuard")
+    public static void guardCreatesCounterWindow(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setPos(b.getX(),b.getY(),b.getZ()-.25);
+        h.runAfterDelay(3,()->{
+            b.setNoAi(false);
+            b.setTarget(a);
+            Duels.begin(b,a,BladeMotion.GUARD);
+            a.doHurtTarget(b);
+        });
+        h.succeedWhen(()->{
+            h.assertTrue(b.getHealth()==b.getMaxHealth(),"guard failed");
+            h.assertTrue(Duels.current(b)==BladeMotion.RIPOSTE,"guard did not counter, target="+b.getTarget()+" distance="+a.distanceTo(b));
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void losingWeaponCancelsAttack(GameTestHelper h) {
+        Zombie a=fighter(h,1);
+        var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
+        b.setNoAi(true);
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(5,()->a.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY));
+        h.runAfterDelay(12,()->{
+            h.assertTrue(b.getHealth()==b.getMaxHealth(),"disarmed strike still landed");
+            h.assertTrue(Duels.current(a)==BladeMotion.STOP,"stale turn after disarm");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void wallClipsCommittedStrike(GameTestHelper h) {
+        Zombie a=fighter(h,1);
+        var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
+        b.setNoAi(true);
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(5,()->h.setBlock(new BlockPos(2,2,2),Blocks.STONE));
+        h.runAfterDelay(13,()->{
+            h.assertTrue(b.getHealth()==b.getMaxHealth(),"strike passed through a new wall");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelGuard")
+    public static void sidestepMovesTheActualDefender(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        double start=b.getX();
+        h.runAfterDelay(3,()->{
+            b.setNoAi(false);
+            b.setTarget(a);
+            Duels.begin(b,a,BladeMotion.EVADE);
+            a.doHurtTarget(b);
+        });
+        h.runAfterDelay(11,()->{
+            h.assertTrue(Math.abs(b.getX()-start)>.23,"sidestep moved only the render pose");
+            h.assertTrue(b.getHealth()==b.getMaxHealth(),"sidestep failed to evade the point");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45)
+    public static void delayedStrikeReachesNativeBody(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY);
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(13,()->{
+            h.assertTrue(b.getHealth()<b.getMaxHealth(),"host never received delayed damage");
+            h.assertTrue(BodyManager.hasBody(b),"no native reaction");
+            h.assertTrue(!BloodMarks.data(b).getList("Marks",10).isEmpty(),"no localized wound");
+            h.succeed();
+        });
+    }
+}

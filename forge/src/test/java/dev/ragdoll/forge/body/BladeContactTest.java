@@ -44,12 +44,13 @@ class BladeContactTest {
     }
 
     @Test void actionsRecoverAndThrustsNeverCut() {
-        var ready=CombatMotion.sample(CombatMotion.Action.READY,0,0,0);
         for (BladeMotion move:BladeMotion.values()) {
-            assertEquals(ready,move.pose(ready,0));
-            assertNotEquals(ready,move.pose(ready,move.duration()*.5f));
-            assertEquals(ready,move.pose(ready,move.duration()));
-            assertEquals(0,move.twist(move.duration()),1e-6);
+            if(move==BladeMotion.STOP) continue;
+            var path=new DuelPose.Path(move,.7f,.1f,1.12f,false);
+            var size=dev.ragdoll.physics.BipedSize.ADULT;
+            assertEquals(0,path.sample(Vec3.ZERO,size,0).weight(),1e-6);
+            assertEquals(1,path.sample(Vec3.ZERO,size,move.windup).weight(),1e-6);
+            assertEquals(0,path.sample(Vec3.ZERO,size,move.total).weight(),1e-6);
             assertFalse(move.cuts() && move.pierces());
         }
     }

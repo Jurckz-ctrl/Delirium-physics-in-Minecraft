@@ -24,25 +24,10 @@ import org.joml.Vector3f;
 public final class CombatPose implements PoseSource {
     private static final float CLIP_WEIGHT = 0.65f;
     private final PoseSource physics;
-    private float twist;
     private final double[][] positions = new double[4][3];
     private final Quaternionf[] rotations = new Quaternionf[4];
 
     public static PoseSource apply(PoseSource physics, ClientBodies.Pose tracked, LivingEntity entity, float tickDelta) {
-        float twist = BladePose.twist(entity, tickDelta);
-        if (twist != 0 && entity instanceof Mob && entity.isAlive() && ClientBodies.severed(entity.getId()) == 0) {
-            double[] p = new double[3];
-            Quaternionf q = new Quaternionf();
-            physics.lerpPart(Skeleton.BODY, tickDelta, p, q);
-            if (q.transformPositiveY(new Vector3f()).y > .55f) {
-                boolean left = entity.getMainArm() == HumanoidArm.LEFT;
-                if (left) twist = -twist;
-                var frame = BladePose.follow(entity, CombatMotion.sample(Action.READY, 0, 0, 0), tickDelta);
-                CombatPose result = new CombatPose(physics, frame, left, .94f, tickDelta, p, q.rotateY(twist));
-                result.twist = twist;
-                return result;
-            }
-        }
         if (!(entity instanceof Mob mob) || BodyManager.unarmedZombie(entity) || ClientBodies.severed(entity.getId()) != 0
                 || (tracked == null ? !dev.ragdoll.forge.body.BodyManager.animatedLocomotion() : !tracked.combatAllowed)
                 || !entity.isAlive() || entity.hurtTime > 0) {
@@ -197,7 +182,6 @@ public final class CombatPose implements PoseSource {
     public void lerpPart(int part, float tickDelta, double[] position, Quaternionf rotation) {
         if (part < Skeleton.R_UARM || part > Skeleton.L_LARM) {
             physics.lerpPart(part, tickDelta, position, rotation);
-            if (part == Skeleton.BODY) rotation.rotateY(twist);
             return;
         }
         int arm = part - Skeleton.R_UARM;

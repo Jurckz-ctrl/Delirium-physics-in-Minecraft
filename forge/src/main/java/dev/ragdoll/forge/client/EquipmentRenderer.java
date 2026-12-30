@@ -76,7 +76,7 @@ public final class EquipmentRenderer {
         poseStack.pushPose();
         try {
             if (living != null && (living.getMainArm() == HumanoidArm.LEFT) == left
-                    && BladePose.place(living, stack, tickDelta, x, y, z, poseStack,
+                    && BladePose.place(pose, poseStack,
                             gripRelativeTo(pose, left, tickDelta, x, y, z))) {
                 Minecraft.getInstance().getItemRenderer().renderStatic(living, stack, ItemDisplayContext.NONE, false,
                         poseStack, buffers, entity.level(), light, OverlayTexture.NO_OVERLAY, entity.getId());
