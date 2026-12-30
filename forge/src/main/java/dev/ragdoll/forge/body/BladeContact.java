@@ -50,11 +50,7 @@ final class BladeContact {
         if (item instanceof TridentItem) return SPEAR;
         if (item instanceof AxeItem) return CHOP;
         if (a instanceof Player) return a.isSprinting() ? THRUST : a.isShiftKeyDown() ? SLASH : SWING;
-        return switch (swings.getOrDefault(a,0)%3) {
-            case 0 -> SWING;
-            case 1 -> SLASH;
-            default -> THRUST;
-        };
+        return (swings.getOrDefault(a,0)&1)==0 ? SWING : SLASH;
     }
 
     private static Vec3 grip(LivingEntity a) {

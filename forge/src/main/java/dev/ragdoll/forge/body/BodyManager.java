@@ -1931,6 +1931,7 @@ public final class BodyManager {
             boolean onFeet = rising && h.body.interruptGetUpForHit();
             boolean brace = !rising && physical && canBraceHit(h,source,amount);
             if (brace) {
+                if (strike!=null) Duels.braced(strike);
                 if (!h.locomotion) {
                     h.body.startWalking();
                     h.locomotion=true;

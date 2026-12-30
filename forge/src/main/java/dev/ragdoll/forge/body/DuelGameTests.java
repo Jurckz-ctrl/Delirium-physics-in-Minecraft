@@ -168,7 +168,8 @@ public final class DuelGameTests {
     public static void delayedStrikeReachesNativeBody(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
         b.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY);
-        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        // Exercise the explicit puncture clip independently of the sword AI's cut selection.
+        h.runAfterDelay(3,()->Duels.begin(a,b,BladeMotion.THRUST));
         h.runAfterDelay(13,()->{
             h.assertTrue(b.getHealth()<b.getMaxHealth(),"host never received delayed damage");
             h.assertTrue(BodyManager.hasBody(b),"no native reaction");
@@ -183,13 +184,59 @@ public final class DuelGameTests {
     public static void ordinaryBladeHitKeepsFooting(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
         b.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.IRON_CHESTPLATE));
+        b.setPos(b.getX(),b.getY(),b.getZ()-.48);
+        double floor=b.getY();
         h.runAfterDelay(3,()->a.doHurtTarget(b));
+        for (int tick=4;tick<=20;tick++) h.runAfterDelay(tick,()->{
+            h.assertTrue(b.getY()<floor+.08,"grounded defender jumped after an ordinary cut");
+            h.assertTrue(b.getDeltaMovement().y<.1,"ordinary cut added upward knockback");
+        });
         h.runAfterDelay(14,()->h.assertTrue(b.getHealth()<b.getMaxHealth(),"test missed the defender"));
         for (int i=13;i<=41;i++) h.runAfterDelay(i,()->{
             h.assertTrue(!BodyManager.isRecoveringFromHit(b),"ordinary sword strike disabled locomotion at "+b.tickCount);
             h.assertTrue(BodyManager.drawnChest(b).y>b.getY()+.75,"defender collapsed");
         });
         h.runAfterDelay(43,h::succeed);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=110,batch="exchange")
+    public static void swordsCloseFromRangeAndTradeCuts(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        a.setPos(a.getX(),a.getY(),a.getZ()-.25);
+        b.setPos(b.getX(),b.getY(),b.getZ()+.25);
+        double floor=a.getY();
+        int[] cuts={0,0};
+        BladeMotion[] last={BladeMotion.STOP,BladeMotion.STOP};
+        Zombie[] fighters={a,b};
+        for(Zombie mob:fighters) {
+            mob.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.IRON_CHESTPLATE));
+            mob.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(100);
+            mob.setHealth(100);
+        }
+        h.runAfterDelay(3,()->{
+            a.setNoAi(false);
+            b.setNoAi(false);
+            a.setTarget(b);
+            b.setTarget(a);
+            a.doHurtTarget(b);
+            h.assertTrue(Duels.current(a).cuts(),"sword thrust from outside cutting distance");
+        });
+        for(int tick=4;tick<=84;tick++) h.runAfterDelay(tick,()->{
+            for(int i=0;i<2;i++) {
+                Zombie mob=fighters[i];
+                var move=Duels.current(mob);
+                h.assertTrue(!move.pierces(),"sword switched to a thrust");
+                if (move.cuts() && move!=last[i]) cuts[i]++;
+                last[i]=move;
+                h.assertTrue(mob.getY()<floor+.12,"fighter hopped during exchange at "+mob.tickCount);
+            }
+        });
+        h.runAfterDelay(85,()->{
+            h.assertTrue(cuts[0]>=2 && cuts[1]>=2,"missing exchanges: "+cuts[0]+"/"+cuts[1]);
+            h.assertTrue(a.getHealth()<100 || b.getHealth()<100,"neither sword connected");
+            h.assertTrue(a.distanceTo(b)<2,"fighters drifted out of range");
+            h.succeed();
+        });
     }
 
     @GameTest(template="empty5x5",timeoutTicks=120,batch="combatBalance")

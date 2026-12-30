@@ -25,7 +25,9 @@ public final class DuelPose implements PoseSource {
             double elapsed=age-hit.phase(), release=hit.release(move);
             if (elapsed<0 || elapsed>=release || release<=0) return sample(feet,size,age);
             double enter=ease(elapsed/.85);
-            double exit=ease((elapsed/release-.52)/.48);
+            // The edge checks briefly, then continues sideways through the cut.
+            double hold=move.cuts() && move!=CHOP ? .34 : .52;
+            double exit=ease((elapsed/release-hold)/(1-hold));
             Frame held=sample(feet,size,hit.phase()+elapsed*exit);
             Vec3 grip=held.blade.hand();
             Vec3 ray=held.blade.tip().subtract(grip).normalize();
@@ -67,7 +69,7 @@ public final class DuelPose implements PoseSource {
                 double fist = ease((age-move.windup+(move==SWING?.83:.35))/span);
                 double power = load*(1-recover);
                 boolean chop = move==CHOP, quick = move==RIPOSTE;
-                double width = chop?.28:quick?.96:1.25;
+                double width = chop?.28:quick?1.16:1.38;
                 double sweep = width*side*(1-2*across);
                 double reach = width*side*(1-2*fist);
                 double high = chop?1.32:move==SLASH?.14:quick?.56:.77;
@@ -77,12 +79,13 @@ public final class DuelPose implements PoseSource {
                 coil = side*(chop?.32:quick?.48:.66)*(2*turn-1)*power;
                 step = ease((age-move.windup+2.5)/3.5)*(1-recover);
                 lateral = hand*.042*(2*turn-1)*power;
-                shift = (.18*turn-.06)*power;
+                shift = (.13*turn-.015)*power;
                 lean = .055+((chop?.32:.235)*turn-.055)*power;
                 crouch = (.046+.046*turn)*power;
-                x = (move==SWING?.055:.12) + .38*Math.sin(reach);
+                x = (move==SWING?.055:.12) + (chop?.38:.45)*Math.sin(reach);
                 y = 1.18 + .49*Math.sin(elbow);
-                z = .34 + .32*Math.cos(reach)*Math.cos(elbow);
+                // Keep the wrist out to the side during load and follow-through.
+                z = chop ? .34+.32*Math.cos(reach)*Math.cos(elbow) : .46+.23*Math.cos(reach);
                 dx = Math.sin(sweep)-.10;
                 dy = Math.sin(pitch)+slope;
                 dz = Math.cos(sweep)*Math.cos(pitch);

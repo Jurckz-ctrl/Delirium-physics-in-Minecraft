@@ -25,6 +25,7 @@ import java.util.WeakHashMap;
 import static dev.ragdoll.forge.body.BladeMotion.*;
 
 /** Server-thread melee timeline. Vanilla owns target choice, cooldowns and damage effects. */
+@net.minecraftforge.fml.common.Mod.EventBusSubscriber(modid="activeragdoll")
 public final class Duels {
     private Duels() {}
     private static final Map<Mob,Turn> turns = new WeakHashMap<>();
@@ -34,7 +35,7 @@ public final class Duels {
         final long start;
         final DuelPose.Path path;
         final boolean pursuing;
-        boolean spent, riposte;
+        boolean spent, riposte, braced;
         Vec3 previous;
         Turn(Mob a, LivingEntity b, DuelPose.Path path) {
             opponent=b.getId();
@@ -56,6 +57,26 @@ public final class Duels {
     }
     public static boolean applying(Mob a, Entity b) { return contact(a,b)!=null; }
 
+    /** The physical hit has already displaced the upper body. Only suppress the second,
+     * upward vanilla impulse during that same braced hit. */
+    static void braced(Contact hit) {
+        Turn turn=turns.get(hit.attacker());
+        if (turn!=null && hit==resolving) turn.braced=true;
+    }
+
+    @net.minecraftforge.eventbus.api.SubscribeEvent
+    public static void keepFooting(net.minecraftforge.event.entity.living.LivingKnockBackEvent event) {
+        if (event.getEntity().level().isClientSide || resolving==null || resolving.victim()!=event.getEntity()
+                || !event.getEntity().onGround() || event.getStrength()>.41f) return;
+        Turn turn=turns.get(resolving.attacker());
+        if (turn!=null && turn.braced) event.setCanceled(true);
+    }
+
+    public static boolean closeMelee(Mob mob,LivingEntity target) {
+        return !mob.level().isClientSide && target!=null && target.isAlive() && mob.distanceToSqr(target)<=9
+                && !mob.isPassenger() && BladeContact.armed(mob) && BodyManager.isHost(mob);
+    }
+
     private static boolean capable(Mob mob) {
         return mob.isAlive() && BodyManager.isHost(mob) && BladeContact.armed(mob)
                 && !BladeContact.staggered(mob)
@@ -64,10 +85,9 @@ public final class Duels {
                 && mob.getPersistentData().getInt(Dismemberment.KEY)==0;
     }
 
-    static BladeMotion choose(Item item, double range, boolean armedTarget, float roll) {
+    static BladeMotion choose(Item item, float roll) {
         if (item instanceof TridentItem) return SPEAR;
         if (item instanceof AxeItem) return CHOP;
-        if (range>(armedTarget ? 1.85 : 1.65)) return THRUST;
         return roll<.45f ? SLASH : SWING;
     }
 
@@ -108,8 +128,7 @@ public final class Duels {
         if (!(target instanceof LivingEntity b) || !BodyManager.isHost(a) || !BladeContact.armed(a)) return false;
         if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
-        double range=a.distanceTo(b)/HostTypes.size(a).body;
-        BladeMotion move=choose(a.getMainHandItem().getItem(),range,BladeContact.armed(b),a.getRandom().nextFloat());
+        BladeMotion move=choose(a.getMainHandItem().getItem(),a.getRandom().nextFloat());
         begin(a,b,move);
         if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
                 && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
@@ -274,8 +293,9 @@ public final class Duels {
         boolean bind=!guarded && a instanceof Mob && b instanceof Mob;
         boolean answerA=bind && a.getRandom().nextBoolean();
         boolean answerB=guarded || (bind && !answerA);
-        recoil(a,axis,answerA?.07:.16);
-        recoil(b,axis.scale(-1),answerB?.07:.16);
+        // For mobs PARRY already absorbs the blow through the arms and knees.
+        if (a instanceof Player) a.knockback(.16,axis.x,axis.z);
+        if (b instanceof Player) b.knockback(.16,-axis.x,-axis.z);
         if (a instanceof Mob attacker) {
             begin(attacker,b,PARRY);
             turns.get(attacker).riposte=answerA;
@@ -286,17 +306,6 @@ public final class Duels {
         } else if (b instanceof Player player) BladeContact.interrupt(player);
     }
 
-    private static void recoil(LivingEntity fighter, Vec3 toward, double strength) {
-        if (!(fighter instanceof Mob) || !fighter.onGround()) {
-            fighter.knockback(strength,toward.x,toward.z);
-            return;
-        }
-        // A blade bind should shift the stance, not launch both fighters off their feet.
-        double resistance=fighter.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE);
-        Vec3 push=toward.scale(-strength*.38*(1-resistance));
-        fighter.push(push.x,0,push.z);
-    }
-
     /** Only steer within weapon range, leaving pathfinding and target acquisition to vanilla. */
     public static void steer(Mob mob) {
         if (!BladeContact.armed(mob)) return;
@@ -305,7 +314,7 @@ public final class Duels {
         Turn turn=turns.get(mob);
         Vec3 delta=target.position().subtract(mob.position()).multiply(1,0,1);
         double distance=delta.length();
-        if (distance<.01 || distance>2.65 || !mob.hasLineOfSight(target)) return;
+        if (distance<.01 || distance>3 || !mob.hasLineOfSight(target)) return;
         Vec3 ahead=delta.normalize();
         Vec3 step=Vec3.ZERO;
         if (turn==null) {
@@ -324,9 +333,11 @@ public final class Duels {
         } else {
             BladeMotion move=turn.path.move();
             long age=mob.level().getGameTime()-turn.start;
-            if (move.attacks() && age>=move.windup-2 && age<=move.windup+1 && distance>1.36
+            // Close the gap during the wind-up. Stop feeding movement once the blade lands.
+            double gap=distance-1.38*HostTypes.size(mob).body;
+            if (!turn.spent && move.attacks() && age<=move.windup+1 && gap>0
                     && turn.path.forward().dot(ahead)>.8)
-                step=turn.path.forward().scale(Math.min(move.pierces()?.85:.62,(distance-1.36)*1.6));
+                step=turn.path.forward().scale(Math.min(.78,gap*1.4));
         }
         mob.getNavigation().stop();
         mob.getLookControl().setLookAt(target,35,30);
