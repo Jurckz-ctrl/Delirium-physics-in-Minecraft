@@ -16,7 +16,10 @@ public final class DuelPose implements PoseSource {
     public record Blade(Vec3 hand, Vec3 tip) {
         public Vec3 at(double t) { return hand.lerp(tip,t); }
     }
-    public record Path(BladeMotion move, float yaw, float slope, float length, boolean left, boolean support) {
+    public record Path(BladeMotion move, float yaw, float slope, float length, boolean left, boolean support, float loadRatio) {
+        public Path(BladeMotion move,float yaw,float slope,float length,boolean left,boolean support) {
+            this(move,yaw,slope,length,left,support,1);
+        }
         public Path(BladeMotion move,float yaw,float slope,float length,boolean left) {
             this(move,yaw,slope,length,left,move==SPEAR);
         }
@@ -50,23 +53,29 @@ public final class DuelPose implements PoseSource {
         public Frame embedded(Vec3 feet, BipedSize size, double age, BladeHit hit, Vec3 anchor) {
             double elapsed=age-hit.phase(), release=hit.release(move);
             if (elapsed<0 || elapsed>=release || release<=0) return sample(feet,size,age);
-            double enter=ease(elapsed/.85);
-            // The edge checks briefly, then continues along the cut.
-            double hold=move.cuts() && move!=CHOP ? .34 : .52;
-            double exit=ease((elapsed/release-hold)/(1-hold));
+            double enter=ease(elapsed/(.48+.37*hit.resistance()));
+            double exit=hit.withdrawal(move,elapsed);
+            // The hand checks at contact while the hips carry on. The arm
+            // catches up progressively and retracts along the embedded shaft.
             Frame held=sample(feet,size,hit.phase()+elapsed*exit);
+            Frame drive=sample(feet,size,age);
+            float carry=(float)(enter*(1-exit)*.32);
+            Vec3 hip=held.hip.lerp(drive.hip,carry);
+            var chest=new Quaternionf(held.chest).slerp(drive.chest,carry);
+            Vec3 neck=hip.add(rotate(chest,new Vec3(0,.75*size.body,0)));
             Vec3 grip=held.blade.hand();
             Vec3 ray=held.blade.tip().subtract(grip).normalize();
             Vec3 error=anchor.subtract(held.blade.at(hit.fraction()));
             double mix=enter*(1-exit)*(1-ease((error.length()/size.body-.48)/.48));
             if (mix<=0) return held;
-            Vec3 shoulder=held.neck.add(rotate(held.chest,new Vec3(held.hand*.3125,-.125,0).scale(size.body)));
-            Vec3 goal=limit(grip,grip.add(error),.32*size.body);
+            Vec3 shoulder=neck.add(rotate(chest,new Vec3(held.hand*.3125,-.125,0).scale(size.body)));
+            double retreat=(move==CHOP?.19:move.pierces()?.13:0)*hit.draw(move,elapsed)*size.body;
+            Vec3 goal=limit(grip,grip.add(error).subtract(ray.scale(retreat)),.32*size.body);
             Vec3 hand=limit(shoulder,grip.lerp(goal,mix),.65*size.body);
             Vec3 direction=ray.lerp(anchor.subtract(hand).normalize(),mix).normalize();
             if (direction.lengthSqr()<.5) direction=ray;
-            Blade blade=weapon(held.neck,held.chest,size.body,hand,direction);
-            return new Frame(held.hip,held.neck,held.chest,held.facing,blade,held.step,held.weight,held.hand);
+            Blade blade=weapon(neck,chest,size.body,hand,direction);
+            return new Frame(hip,neck,chest,held.facing,blade,held.step,held.weight,held.hand);
         }
 
         public Frame sample(Vec3 feet, BipedSize size, double age) {
@@ -89,14 +98,15 @@ public final class DuelPose implements PoseSource {
             double x = .23, y = 1.19, z = .37, dx = -.28, dy = .58, dz = .8;
             if (move.cuts()) {
                 double span = move.end-move.windup;
-                double turn = ease((age-move.windup+.85)/span);
-                double fist = ease((age-move.windup+.35)/span);
+                double heft=move==CHOP ? (support?1.28:1) : move==SLASH?.68:move==RIPOSTE?.12:.34;
+                double turn = ease((age-move.windup+.74+.33*heft)/span);
+                double fist = ease((age-move.windup+.24+.22*heft)/span);
                 double power = load*(1-recover);
                 step = ease((age-move.windup+2.5)/3.5)*(1-recover);
                 lateral = hand*.042*(2*turn-1)*power;
-                shift = (.13*turn-.015)*power;
+                shift = (.13*turn-.015-.045*heft*(1-turn))*power;
                 lean = .055+((move==CHOP?.32:.235)*turn-.055)*power;
-                crouch = (.046+.046*turn)*power;
+                crouch = (.038+.04*turn+heft*(.018+.032*turn))*power;
                 if (move==SWING || move==RIPOSTE) {
                     // Raise the grip above the brow, then bring the edge down in the
                     // opponent's sagittal plane. The wrist leads the tip into the cut.
@@ -160,9 +170,9 @@ public final class DuelPose implements PoseSource {
                 coil=.15; lean=.08; shift=.02; step=0; crouch=.06*weight;
             } else if (move==PARRY) {
                 // Absorb the bind through the elbow and knees, keeping the feet down.
-                double kick = load*(1-ease((age-2)/4));
-                step=0; shift=.025-.052*kick; lean=.09-.08*kick;
-                coil=.08-.34*kick; crouch=.045*weight+.045*kick;
+                double kick = load*(1-ease((age-2)/4))*loadRatio;
+                step=0; shift=.025-.062*kick; lean=.09-.105*kick;
+                coil=.08-.34*kick; crouch=.035*weight+.067*kick;
                 x=.24+.14*kick; y=1.13+.19*kick; z=.48-.16*kick;
                 dx=-.38+.67*kick; dy=.52+.21*kick; dz=.74-.21*kick;
             }
@@ -207,8 +217,9 @@ public final class DuelPose implements PoseSource {
             Vec3 socket=frame.hip.add(rotate(frame.chest,new Vec3(sign*1.9/16,0,0).scale(s)));
             double lift=main ? .048*Math.sin(Math.PI*frame.step) : 0;
             double stance=main ? -.13-.16*frame.step : .14;
+            Quaternionf pelvis=path.move.attacks() ? new Quaternionf(frame.facing).slerp(frame.chest,.35f) : frame.facing;
             Vec3 foot=feet.add(rotate(frame.facing,new Vec3(sign*.18,lift,stance).scale(s)));
-            chain(leg,socket,foot,rotate(frame.facing,new Vec3(sign*.13,0,-1)),
+            chain(leg,socket,foot,rotate(pelvis,new Vec3(sign*.13,0,-1)),
                     new Vec3(sign*1.9/16,-1.5,0).scale(s));
         }
     }

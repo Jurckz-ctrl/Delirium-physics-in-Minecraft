@@ -36,9 +36,30 @@ final class BladeContact {
     private static final WeakHashMap<Mob,Link> links = new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Long> interrupted = new WeakHashMap<>();
 
+    private record Reaction(long tick,BladeHit hit) {}
+    private static final WeakHashMap<Mob,Reaction> reactions=new WeakHashMap<>();
+
     static boolean staggered(Mob mob) {
-        Link link=links.get(mob);
-        return link!=null && mob.level().getGameTime()-link.start<4;
+        Reaction r=reactions.get(mob);
+        return r!=null && mob.level().getGameTime()-r.tick<r.hit.interruptTicks();
+    }
+
+    static void clear(Mob mob) {
+        reactions.remove(mob);
+        links.remove(mob);
+    }
+
+    static boolean embedded(Mob mob) { return links.containsKey(mob); }
+
+    static double[] reactingPose(Mob mob,double[] pose) {
+        Reaction r=reactions.get(mob);
+        if (r==null || pose==null) return pose;
+        long age=mob.level().getGameTime()-r.tick;
+        if (age>=r.hit.duration() || !mob.isAlive() || mob.getPersistentData().getInt(Dismemberment.KEY)!=0) {
+            reactions.remove(mob);
+            return pose;
+        }
+        return r.hit.applyTo(pose,HostTypes.size(mob),age);
     }
 
     private static BladeMotion motion(LivingEntity a) {
@@ -117,10 +138,10 @@ final class BladeContact {
         return part & ~1;
     }
 
-    record Impact(double[] direction, int cut, Vec3 incision) {}
+    record Impact(double[] direction, int cut, Vec3 incision, BladeHit reaction) {}
     static Impact strike(Entity target, NmBody body, DamageSource source, float damage, Wounds.Entry hit, double[] incoming) {
         LivingEntity a=attacker(source);
-        if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1,null);
+        if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1,null,null);
         var strike=Duels.contact(a,target);
         BladeMotion move=strike==null ? motion(a) : strike.motion();
         links.remove(mob);
@@ -131,7 +152,7 @@ final class BladeContact {
         double distance=origin.distanceTo(point);
         double reach=DuelWeapon.of(a.getMainHandItem().getItem()).length;
         double depth=depth(move==CHOP,damage,distance-Math.max(0,reach-1.12));
-        if (depth<=.01) return new Impact(incoming,-1,null);
+        if (depth<=.01) return new Impact(incoming,-1,null,null);
         double[] state=body.renderState();
         int i=part*7+3;
         double[] q=strike!=null ? strike.rotation() : new double[]{state[i],state[i+1],state[i+2],state[i+3]};
@@ -170,20 +191,27 @@ final class BladeContact {
             cut=cutPart(part,hit.local()[1],inset.length(),velocity.length(),across,damage);
 
         }
-        Vec3 impulse=forward.scale(.68).add(edge.scale(.78)).normalize();
-        if (inset.length()>.02) {
+        Vec3 impulse=forward.scale(move.cuts()?.34:.68).add(edge.scale(.86)).normalize();
+        BladeHit hitData=null;
+        if (inset.length()>.01) {
             float phase=strike==null ? -1 : (float)strike.phase();
             float fraction=strike==null ? 1 : (float)Math.min(1,distance/strike.blade().hand().distanceTo(strike.blade().tip()));
-            double power=Math.min(1.2,.48+.055*damage+.015*Math.min(15,velocity.length()));
-            BladeHit hitData=new BladeHit(part,local,inset,impulse.scale(power),phase,fraction);
+            double power=Math.min(1.35,(.37+.051*damage+.016*Math.min(16,velocity.length()))
+                    *Math.sqrt(DuelWeapon.of(a.getMainHandItem().getItem()).inertia));
+            double load=power*(part>=Skeleton.R_THIGH?.88:part==Skeleton.HEAD?.56:part==Skeleton.BODY?.51:.36);
+            float strain=mob.onGround() && body.uprightAt(mob.getY()) ? (float)body.recordStrike(load) : 0;
+            hitData=new BladeHit(part,local,inset,impulse.scale(power),phase,fraction,move,strain);
             long now=a.level().getGameTime();
+            reactions.put(mob,new Reaction(now,hitData));
+            if (strike!=null) BodyManager.handImpulse(strike.attacker(),impulse.scale(-3.8*power),.34*power);
             Net.toTracking(mob,new Net.Impact(a.getId(),mob.getId(),now,hitData));
-            if (strike!=null || move.pierces() || move==CHOP) {
+            if (inset.length()>.02 && (strike!=null || move.pierces() || move==CHOP)) {
+                Vec3 physical=HostEnvironment.vector(Bleeding.world(state,part,HostEnvironment.xyz(local)));
                 links.put(mob,new Link(a.getId(),a.getMainHandItem().getItem(),now,
-                        move,hitData,point.subtract(grip(a)),point));
+                        move,hitData,physical.subtract(grip(a)),physical));
             }
         }
-        return new Impact(HostEnvironment.xyz(impulse),cut,incision);
+        return new Impact(HostEnvironment.xyz(impulse),cut,incision,hitData);
     }
 
     static void tick(Mob mob,NmBody body) {
@@ -203,23 +231,34 @@ final class BladeContact {
         Vec3 hand=grip(a);
         if(point.distanceTo(hand)>DuelWeapon.of(link.item).length+.75) return;
         double t=elapsed/duration;
-        double travel=link.motion==CHOP ? -.24*clamp((t-.48)*2.5) : (link.motion==SPEAR?.44:.19)*BladeMotion.ease(t*3)*BladeMotion.ease((1-t)*3);
-        Vec3 goal=hand.add(link.relative).add(a.getLookAngle().scale(travel));
+        double draw=hit.draw(link.motion,elapsed);
+        double travel=link.motion==CHOP ? -.21*draw :
+                (link.motion==SPEAR?.36:.15)*ease(t*3)*(1-ease((t-.4)*2.2))-.10*draw;
+        Vec3 shaft=mob.position().subtract(a.position()).multiply(1,0,1).normalize();
+        Vec3 goal=hand.add(link.relative).add(shaft.scale(travel));
         if (duel) {
             Vec3 anchor=HostEnvironment.vector(Bleeding.world(state,hit.part(),HostEnvironment.xyz(hit.local().add(hit.inset()))));
             var frame=Duels.embedded((Mob)a,hit,anchor);
-            goal=point.add(frame.blade().at(hit.fraction()).subtract(anchor));
+            // The free follow-through rapidly leaves the body during extraction.
+            // Fade its contribution instead of dragging the wound down the entire arc.
+            double coupled=1-hit.withdrawal(link.motion,elapsed);
+            goal=point.add(frame.blade().at(hit.fraction()).subtract(anchor).scale(coupled*coupled));
             goal=goal.add(hit.force().scale(.10*BladeMotion.ease(t*4)*(1-BladeMotion.ease((t-.45)*2))));
-            if (link.motion==SPEAR) goal=goal.add(a.getLookAngle().scale(travel));
-            if (link.motion==CHOP) goal=goal.add(a.getLookAngle().scale(travel));
+            if (link.motion.pierces()) goal=goal.add(frame.blade().tip().subtract(frame.blade().hand()).normalize().scale(travel));
+            if (link.motion==CHOP) goal=goal.add(shaft.scale(travel)).add(0,.08*draw,0);
         }
         Vec3 error=goal.subtract(point);
-        if(error.lengthSqr()>.85) return;
-        Vec3 impulse=error.scale(48).subtract(point.subtract(link.previous).scale(20));
+        if (error.lengthSqr()>.85) return;
+        Vec3 impulse=error.scale(30+25*hit.resistance()).subtract(point.subtract(link.previous).scale(20));
+        if (age>0 && elapsed>=duration*.72 && elapsed-1<duration*.72)
+            Bleeding.withdraw(mob,hit,point,shaft);
         // The pin acts on every tick. Keep its cumulative tug below a heavy impact on an upright defender.
         double limit=body.uprightAt(mob.getY()) ? 3.5 : 14;
         if(impulse.length()>limit) impulse=impulse.normalize().scale(limit);
-        if(impulse.lengthSqr()>.01) body.shove(HostEnvironment.xyz(point),HostEnvironment.xyz(impulse),null);
+        if(impulse.lengthSqr()>.01) {
+            body.weaponImpulse(hit.part(),HostEnvironment.xyz(point),HostEnvironment.xyz(impulse),0);
+            if (a instanceof Mob attacker) BodyManager.handImpulse(attacker,impulse.scale(-.55),0);
+        }
         links.put(mob,new Link(link.id,link.item,link.start,link.motion,hit,link.relative,point));
     }
 }

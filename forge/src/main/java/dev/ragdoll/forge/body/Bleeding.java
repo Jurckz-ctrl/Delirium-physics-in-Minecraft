@@ -50,15 +50,33 @@ public final class Bleeding {
     }
 
     public static void sever(Entity owner,NmBody body,int upper) {
+        sever(owner,body,upper,null);
+    }
+
+    static void sever(Entity owner,NmBody body,int upper,Wounds.Entry incision) {
         double[] pivot=Skeleton.PIVOT[upper];
         double[] local={-pivot[0]/16*body.size().body,-pivot[1]/16*body.size().body,pivot[2]/16*body.size().body};
         double[] state=body.renderState();
         double[] point=world(state,1,local);
         boolean continuous = BloodOptions.CONTINUOUS_BLEEDING.get();
         add(owner,body,1,point,continuous ? 900 : 240,true);
-        // The detached side follows its own native body after separation.
-        add(owner,body,upper,point,continuous ? 480 : 120,true);
-        Wounds.bleed(owner,point,new double[]{0,-1,0},1.5);
+        // Keep the entry on the detached segment. The stump gets its own
+        // source on the trunk, never a second slash at the same entry.
+        int lifetime=continuous ? 480 : 120;
+        if (incision!=null && (incision.part() & ~1)==upper && incision.part()!=1) {
+            var localHit=HostEnvironment.vector(incision.local()).scale(body.size().part(incision.part()));
+            var source=findIncision(owner,incision.part(),localHit);
+            if (source!=null) {
+                source.putBoolean("Cut",true);
+                source.putInt("Ticks",Math.max(source.getInt("Ticks"),lifetime));
+                source.putInt("NextDrop",1);
+                if (source.contains("Until")) {
+                    source.putInt("Total",source.getInt("Ticks"));
+                    source.putLong("Until",owner.level().getGameTime()+source.getInt("Ticks"));
+                }
+            } else add(owner,body,upper,point,lifetime,true);
+        } else add(owner,body,upper,point,lifetime,true);
+        Wounds.bleed(owner,incision==null?point:incision.world(),new double[]{0,-1,0},1.5);
     }
 
     private static void add(Entity owner,NmBody body,int part,double[] point,int ticks,boolean cut) {
@@ -86,6 +104,26 @@ public final class Bleeding {
         boolean puncture=incision.lengthSqr()==0;
         addLocal(owner,body,part,M.mul(local,body.size().part(part)),hitDuration(damage),false,
                 puncture ? "stab" : "slash",puncture ? 1.1f : 1.65f,incision);
+    }
+
+    /** Reopen the existing incision when the blade clears it, without making another wound. */
+    static void withdraw(Entity owner,BladeHit hit,Vec3 point,Vec3 direction) {
+        if (ImpactMaterial.of(owner).isBone()) return;
+        var w=findIncision(owner,hit.part(),hit.local());
+        if (w==null) return;
+        w.putInt("NextDrop",1);
+        w.putInt("Reopened",8);
+        Wounds.bleed(owner,HostEnvironment.xyz(point),HostEnvironment.xyz(direction),.25+.35*hit.resistance());
+    }
+
+    private static CompoundTag findIncision(Entity owner,int part,Vec3 local) {
+        var wounds=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
+        for (int i=wounds.size()-1;i>=0;i--) {
+            var w=wounds.getCompound(i);
+            if (w.getInt("Part")==part && !w.getBoolean("Cut")
+                    && local.distanceToSqr(w.getDouble("X"),w.getDouble("Y"),w.getDouble("Z"))<1e-8) return w;
+        }
+        return null;
     }
 
     private static void addLocal(Entity owner,NmBody body,int part,double[] local,int ticks,boolean cut,
@@ -131,7 +169,8 @@ public final class Bleeding {
     }
     public static void tick(Entity owner,NmBody body) {
         if (!(owner.level() instanceof ServerLevel level) || !owner.getPersistentData().contains(KEY)) return;
-        tick(owner, level, body.size(), body.severedMask(), body::renderState);
+        tick(owner, level, body.size(), body.severedMask(), () -> owner instanceof net.minecraft.world.entity.Mob mob
+                ? BladeContact.reactingPose(mob,body.renderState()) : body.renderState());
     }
 
     static void tickAnimated(net.minecraft.world.entity.Mob mob) {
@@ -169,6 +208,11 @@ public final class Bleeding {
             if(pressure<=.01f || left<=0 || part<0 || part>=Skeleton.PARTS){wounds.remove(w);continue;}
             w.putInt("Ticks",left);
             float flow=intensity(left,w.contains("Total")?w.getInt("Total"):200)*pressure*(w.getBoolean("Cut")?1.5f:part<=1?1.15f:.8f);
+            int reopened=w.getInt("Reopened");
+            if (reopened>0) {
+                flow*=1+.09f*reopened;
+                w.putInt("Reopened",reopened-1);
+            }
             loss+=flow*.00012;
             if (!runoff) {
                 if ((owner.tickCount + part) % Math.max(6,(int)(6/Math.max(.05f,flow))) != 0 || drops>=4) continue;

@@ -1,5 +1,7 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.DismembermentOptions;
+import dev.ragdoll.physics.Skeleton;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
@@ -103,6 +105,11 @@ public final class DuelGameTests {
             h.assertTrue(Duels.current(a)==BladeMotion.PARRY && Duels.current(b)==BladeMotion.PARRY,
                     "sword passed through raised axe");
             h.assertTrue(a.getHealth()==a.getMaxHealth() && b.getHealth()==b.getMaxHealth(),"early axe damage");
+            for (var fighter:new Zombie[]{a,b}) {
+                var body=BodyManager.ensure(fighter,h.getLevel()).body;
+                int hand=fighter.getMainArm()==net.minecraft.world.entity.HumanoidArm.LEFT?Skeleton.L_LARM:Skeleton.R_LARM;
+                h.assertTrue(body.jointGive(hand)>.05 && body.finite(),"bind did not reach both wrists");
+            }
             h.succeed();
         });
     }
@@ -308,6 +315,84 @@ public final class DuelGameTests {
         });
         h.runAfterDelay(19,()->{
             h.assertTrue(target.getHealth()<target.getMaxHealth(),item+" did not connect");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=35,batch="bladeSeparation")
+    public static void severedArmKeepsItsIncisionAndReleasesWeapon(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        h.runAfterDelay(4,()->{
+            var option=DismembermentOptions.setting(DismembermentOptions.Trigger.BLADE);
+            var previous=option.get();
+            try {
+                option.set(DismembermentOptions.Override.ON);
+                var body=BodyManager.ensure(b,h.getLevel()).body;
+                int upper=b.getMainArm()==net.minecraft.world.entity.HumanoidArm.RIGHT ? Skeleton.R_UARM : Skeleton.L_UARM;
+                int arm=upper+1;
+                double[] local={upper==Skeleton.R_UARM?.375:-.375,-.45,-.125};
+                var point=Bleeding.world(body.renderState(),arm,local);
+                var wound=new Wounds.Entry(arm,point,local,new double[]{0,0,1});
+                Bleeding.blade(b,body,arm,local,10,new net.minecraft.world.phys.Vec3(3,0,0));
+                Duels.begin(b,a,BladeMotion.SWING);
+                int cut=BladeContact.cutPart(arm,local[1],.11,12,.9,10);
+                h.assertTrue(Dismemberment.cut(b,cut,b.damageSources().mobAttack(a),wound),"arm stayed attached");
+                h.assertTrue((body.severedMask()&(1<<arm))!=0 && b.getMainHandItem().isEmpty(),"grip stayed attached");
+                h.assertTrue(Duels.current(b)==BladeMotion.STOP && !BladeContact.embedded(b),"action survived separation");
+                var wounds=b.getPersistentData().getList(Bleeding.KEY,10);
+                h.assertTrue(wounds.size()==2,"duplicate detached wound "+wounds.size());
+                var entry=wounds.getCompound(0);
+                h.assertTrue(entry.getBoolean("Cut") && entry.getInt("Part")==arm
+                        && Math.abs(entry.getDouble("Y")-local[1])<1e-6,"incision left the detached limb");
+                h.succeed();
+            } finally { option.set(previous); }
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="jointRecovery")
+    public static void nativeLoadAccumulatesAndRelaxesLocally(GameTestHelper h) {
+        Zombie b=fighter(h,2);
+        h.runAfterDelay(4,()->{
+            var body=BodyManager.ensure(b,h.getLevel()).body;
+            var at=body.shoulderMc(false);
+            body.weaponImpulse(Skeleton.R_UARM,at,new double[]{0,-3,2},.8);
+            h.assertTrue(body.jointGive(Skeleton.R_UARM)>.7 && body.jointGive(Skeleton.R_LARM)>.4
+                    && body.jointGive(Skeleton.L_UARM)==0,"arm control spread to other side");
+            double first=body.recordStrike(.45), second=body.recordStrike(.45), third=body.recordStrike(.45);
+            h.assertTrue(second>first && third>=1.1,"successive blows did not accumulate");
+        });
+        h.runAfterDelay(23,()->{
+            var body=BodyManager.ensure(b,h.getLevel()).body;
+            h.assertTrue(body.finite() && body.jointGive(Skeleton.R_UARM)==0,"arm stayed limp");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=55,batch="bladeResistance")
+    public static void axeChecksThenWithdrawsFromOneWound(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        a.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_AXE));
+        b.setPos(b.getX(),b.getY(),b.getZ()-.58);
+        b.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(80);
+        b.setHealth(80);
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(14,()->{
+            h.assertTrue(BladeContact.embedded(b),"axe did not catch");
+            var wounds=b.getPersistentData().getList(Bleeding.KEY,10);
+            h.assertTrue(wounds.size()==1,"wrong entry wound count");
+            int part=wounds.getCompound(0).getInt("Part");
+            var body=BodyManager.ensure(b,h.getLevel()).body;
+            h.assertTrue(body.jointGive(part)>.1,"impact did not unload struck joint");
+            h.assertTrue(body.jointGive(Skeleton.L_SHIN)==0,"unrelated leg lost control");
+        });
+        h.runAfterDelay(21,()->{
+            h.assertTrue(!BladeContact.embedded(b),"axe remained pinned after extraction");
+            var wounds=b.getPersistentData().getList(Bleeding.KEY,10);
+            h.assertTrue(wounds.size()==1 && wounds.getCompound(0).getInt("Reopened")>0,"blade did not reopen same incision "+wounds);
+        });
+        h.runAfterDelay(27,()->{
+            var body=BodyManager.ensure(b,h.getLevel()).body;
+            h.assertTrue(body.finite() && body.jointGive(Skeleton.HEAD)==0,"joint never recovered");
             h.succeed();
         });
     }

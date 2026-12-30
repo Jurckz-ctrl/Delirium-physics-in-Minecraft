@@ -19,6 +19,14 @@ import java.util.WeakHashMap;
 /** Render the same fixed-length weapon and joint chain sampled on the server. */
 public final class BladePose implements PoseSource {
     private record Action(Net.Blade current, Net.Blade previous, Net.Impact impact) {}
+    private record Stop(Net.Blade previous,long tick) {}
+    private record Interrupted(PoseSource pose,Vec3 direction,float length) implements PoseSource {
+        @Override public BipedSize size() { return pose.size(); }
+        @Override public void lerpPart(int bone,float delta,double[] t,Quaternionf q) {
+            pose.lerpPart(bone,delta,t,q);
+        }
+    }
+    private static final WeakHashMap<LivingEntity,Stop> stopped=new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Net.Impact> reactions=new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity, Action> actions = new WeakHashMap<>();
     private final PoseSource base;
@@ -32,8 +40,11 @@ public final class BladePose implements PoseSource {
     public static void receive(Net.Blade msg) {
         var level=Minecraft.getInstance().level;
         if (level==null || !(level.getEntity(msg.attacker()) instanceof LivingEntity a)) return;
-        if (msg.path().move()==BladeMotion.STOP) actions.remove(a);
-        else {
+        if (msg.path().move()==BladeMotion.STOP) {
+            var old=actions.remove(a);
+            if (old!=null) stopped.put(a,new Stop(old.current,msg.start()));
+        } else {
+            stopped.remove(a);
             var old=actions.get(a);
             actions.put(a,new Action(msg,old==null ? null : old.current,null));
         }
@@ -53,9 +64,34 @@ public final class BladePose implements PoseSource {
         var impact=reactions.get(a);
         if (impact==null) return base;
         double age=a.level().getGameTime()-impact.tick()+delta;
-        if (age>=BladeHit.REACTION_TICKS || !a.isAlive() || ClientBodies.severed(a.getId())!=0) {
+        if (age>=impact.hit().duration() || !a.isAlive() || ClientBodies.severed(a.getId())!=0) {
             reactions.remove(a);
+            stopped.remove(a);
             return base;
+        }
+        // Damage cancels the victim's action before the impact packet arrives.
+        // Reconstruct that sub-tick from the old path instead of snapping to idle.
+        Stop stop=stopped.get(a);
+        if (stop!=null && stop.tick==impact.tick() && age>=0 && age<3) {
+            var old=stop.previous;
+            var hit=impact.hit();
+            double remainder=hit.phase()<0?0:Math.ceil(hit.phase())-hit.phase();
+            double time=stop.tick-old.start()-remainder;
+            Vec3 feet=a.getPosition(delta);
+            var frame=old.path().sample(feet,base.size(),time);
+            var held=new DuelPose(old.path(),frame,base.size(),feet);
+            var blended=BladeHit.handoff(held,base,age,frame.weight());
+            var reacted=hit.react(blended,delta,age);
+            int arm=old.path().left()?dev.ragdoll.physics.Skeleton.L_LARM:dev.ragdoll.physics.Skeleton.R_LARM;
+            Quaternionf before=new Quaternionf(), after=new Quaternionf();
+            held.lerpPart(arm,delta,new double[3],before);
+            reacted.lerpPart(arm,delta,new double[3],after);
+            Vector3f direction=frame.blade().tip().subtract(frame.blade().hand()).toVector3f().normalize();
+            direction.rotate(before.conjugate());
+            float blend=(float)Math.min(1,age/3);
+            var rotation=new Quaternionf().rotationTo(new Vector3f(0,0,-1),direction);
+            rotation.slerp(new Quaternionf(),blend*blend*(3-2*blend));
+            return new Interrupted(reacted,new Vec3(new Vector3f(0,0,-1).rotate(rotation).rotate(after)),old.path().length());
         }
         return impact.hit().react(base,delta,age);
     }
@@ -66,12 +102,12 @@ public final class BladePose implements PoseSource {
         if (impact!=null && age-impact.hit().phase()<impact.hit().release(path.move())
                 && a.level().getEntity(impact.victim()) instanceof LivingEntity victim
                 && victim.isAlive() && reactions.get(victim)==impact && ClientBodies.severed(victim.getId())==0
-                && a.distanceToSqr(victim)<9) {
+                && a.distanceToSqr(victim)<9 && a.hasLineOfSight(victim)) {
             var tracked=ClientBodies.get(victim.getId());
-            if (tracked!=null) {
-                var pose=recoil(victim,PoseSource.sized(tracked,HostTypes.size(victim)),delta);
-                return path.embedded(feet,size,age,impact.hit(),impact.hit().anchor(pose,delta));
-            }
+            PoseSource target=tracked==null ? AnimatedPose.base(victim,delta)
+                    : PoseSource.sized(tracked,HostTypes.size(victim));
+            var pose=recoil(victim,target,delta);
+            return path.embedded(feet,size,age,impact.hit(),impact.hit().anchor(pose,delta));
         }
         return path.sample(feet,size,age);
     }
@@ -113,6 +149,10 @@ public final class BladePose implements PoseSource {
     }
 
     static boolean place(PoseSource source, PoseStack matrices, Vector3f grip, net.minecraft.world.item.Item item) {
+        if (source instanceof Interrupted stopped) {
+            placeWeapon(matrices,grip,stopped.direction,stopped.length,DuelWeapon.of(item));
+            return true;
+        }
         if (!(source instanceof BladePose duel)) return false;
         var blade=duel.pose.frame.blade();
         Vec3 dir=blade.tip().subtract(blade.hand());

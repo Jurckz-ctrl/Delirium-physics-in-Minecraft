@@ -356,6 +356,7 @@ public final class BodyManager {
             if (event.getEntity() instanceof Player player) GravityGun.releaseBy(player);
             if (event.getEntity() instanceof Mob m) {
                 Duels.leave(m);
+                BladeContact.clear(m);
                 AnimationCombat.remove(m);
                 LAST_GAIT.remove(m);
                 GOLEM_CORPSES.remove(m);
@@ -508,6 +509,17 @@ public final class BodyManager {
     /** The mob's physical body, creating it if needed for the reaction. */
     static Host ensure(Mob mob, ServerLevel level) {
         return ensure(mob, level, false);
+    }
+
+    static void handImpulse(Mob mob,Vec3 force,double give) {
+        Host h=ACTIVE.get(mob);
+        if (h==null && give>0 && mob.level() instanceof ServerLevel level) h=ensure(mob,level,true);
+        if (h==null || h.body.phase!=NmBody.Phase.ACTIVE || !mob.isAlive()) return;
+        boolean left=mob.getMainArm()==net.minecraft.world.entity.HumanoidArm.LEFT;
+        int arm=left?Skeleton.L_LARM:Skeleton.R_LARM;
+        double[] hand=Bleeding.world(h.body.renderState(),arm,dev.ragdoll.pose.M.mul(
+                new double[]{left?-.375:.375,-.71,-.08},h.body.size().part(arm)));
+        h.body.weaponImpulse(arm,hand,HostEnvironment.xyz(force),give);
     }
 
     static NmBody gravityBody(Mob mob, ServerLevel level) {
@@ -1094,7 +1106,7 @@ public final class BodyManager {
         boolean idle = aim == null && face == null && h.locomotion && !h.walking && !lowStep && !landing && !followBalance && h.attackSwingUntil == 0
                 && h.handSupport == null && !h.burning && !h.bracing && h.air == Air.NONE && mob.onGround()
                 && movement.lengthSqr() < 1e-6 && vehicle == null;
-        if (idle && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) {
+        if (idle && !b.recoveringBalance() && !bodyContact && players.isEmpty() && b.idleArmsReady() && b.settledStanding()) {
             return canReturnToAnimation(h, bodyContact, vehicle != null) ? null : HostStep.KEEP_NO_STEP;
         }
         b.setHostMovers(players, vehicle == null ? null : vehicle.mover(), vehicle != null && vehicle.playerDriven());
@@ -2073,11 +2085,25 @@ public final class BodyManager {
             double[] state = contact == null ? b.renderState() : null;
             var blade = BladeContact.strike(owner, b, source, amount, contact, l);
             l = blade.direction();
+            BladeHit response=blade.reaction();
+            if (response!=null) {
+                // Spend part of the existing hit budget on the local body.
+                // A heavy hit still starts the native full-body reaction.
+                double[] point=Bleeding.world(b.renderState(),response.part(),HostEnvironment.xyz(response.local()));
+                double strength=Math.min(14,5+amount*1.2)*response.force().length();
+                if (!brace) strength=Math.min(strength,k*.25);
+                b.weaponImpulse(response.part(),point,dev.ragdoll.pose.M.mul(l,strength),.82*response.force().length());
+                k-=strength;
+                if (brace && response.steps() && owner instanceof Mob victim) {
+                    Host host=ACTIVE.get(victim);
+                    if (host!=null) host.attackBalanceUntil=b.ticks+response.interruptTicks();
+                }
+            }
             if (brace) {
-                b.lastHit = contact==null ? b.chestMc() : contact.world().clone();
-                b.shove(b.lastHit, dev.ragdoll.pose.M.mul(l, Math.min(17,6+amount*1.5)), null);
-            } else if (contact == null) b.meleeWithoutGuard(e, l, k);
-            else b.meleeAtRenderPart(contact.part(), contact.world(), e, l, k);
+                b.lastHit=contact==null ? b.chestMc() : contact.world().clone();
+                if (response==null) b.shove(b.lastHit,dev.ragdoll.pose.M.mul(l,Math.min(17,6+amount*1.5)),null);
+            } else if (contact==null) b.meleeWithoutGuard(e,l,k);
+            else b.meleeAtRenderPart(contact.part(),contact.world(),e,l,k);
             if (attacker instanceof LivingEntity living) {
                 int knockback = EnchantmentHelper.getKnockbackBonus(living);
                 if (knockback > 0) {
@@ -2093,8 +2119,9 @@ public final class BodyManager {
             } else Bleeding.impact(owner, b, wound, amount, BloodMarks.kind(source));
             if (contact == null) Wounds.bleedAt(owner, state, e, l, b.lastHit, 0.4, b.size());
             else Wounds.bleed(owner, contact.world(), l, 0.4);
-            if (blade.cut() >= 0 && owner instanceof Mob mob && Dismemberment.cut(mob, blade.cut(), source)
-                    && blade.cut() >= Skeleton.R_THIGH) b.catchFall();
+            if (blade.cut()>=0 && owner instanceof Mob mob && Dismemberment.cut(mob,blade.cut(),source,wound)) {
+                if (blade.cut()>=Skeleton.R_THIGH) b.catchFall();
+            }
         }
     }
 
@@ -2434,7 +2461,9 @@ public final class BodyManager {
     }
 
     private static boolean canReturnToAnimation(Host h,boolean contact,boolean vehicle) {
-        return animatedLocomotion() && !wantsPhysicalReach(h.mob) && h.body.severedMask() == 0 && h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
+        return animatedLocomotion() && !BladeContact.staggered(h.mob) && !BladeContact.embedded(h.mob)
+            && !h.body.recoveringBalance() && !wantsPhysicalReach(h.mob) && h.body.severedMask()==0
+            && h.locomotion && !h.burning && !h.bracing && h.air==Air.NONE
             && h.handSupport == null && !vehicle && !contact && h.mob.hurtTime == 0 && h.mob.onGround()
             && h.attackSwingUntil == 0 && !h.body.usingStepSupport() && !h.body.navigationLanding()
             && !h.mob.isInWater() && !h.mob.onClimbable() && h.body.uprightAt(h.mob.getY()) && !h.body.fallen();

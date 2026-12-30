@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "22";
+    private static final String VERSION = "23";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -227,12 +227,12 @@ public final class Net {
         void write(FriendlyByteBuf buf) {
             buf.writeVarInt(attacker).writeVarLong(start);
             buf.writeEnum(path.move());
-            buf.writeFloat(path.yaw()).writeFloat(path.slope()).writeFloat(path.length()).writeBoolean(path.left()).writeBoolean(path.support());
+            buf.writeFloat(path.yaw()).writeFloat(path.slope()).writeFloat(path.length()).writeBoolean(path.left()).writeBoolean(path.support()).writeFloat(path.loadRatio());
         }
         static Blade read(FriendlyByteBuf buf) {
             return new Blade(buf.readVarInt(), buf.readVarLong(), new dev.ragdoll.forge.body.DuelPose.Path(
                     buf.readEnum(dev.ragdoll.forge.body.BladeMotion.class), buf.readFloat(), buf.readFloat(),
-                    buf.readFloat(), buf.readBoolean(), buf.readBoolean()));
+                    buf.readFloat(), buf.readBoolean(), buf.readBoolean(), buf.readFloat()));
         }
         static void handle(Blade msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
@@ -249,11 +249,13 @@ public final class Net {
             buf.writeVector3f(hit.inset().toVector3f());
             buf.writeVector3f(hit.force().toVector3f());
             buf.writeFloat(hit.phase()).writeFloat(hit.fraction());
+            buf.writeEnum(hit.motion());
+            buf.writeFloat(hit.strain());
         }
         static Impact read(FriendlyByteBuf buf) {
             return new Impact(buf.readVarInt(),buf.readVarInt(),buf.readVarLong(),
                     new BladeHit(buf.readUnsignedByte(),new Vec3(buf.readVector3f()),new Vec3(buf.readVector3f()),
-                            new Vec3(buf.readVector3f()),buf.readFloat(),buf.readFloat()));
+                            new Vec3(buf.readVector3f()),buf.readFloat(),buf.readFloat(),buf.readEnum(dev.ragdoll.forge.body.BladeMotion.class),buf.readFloat()));
         }
         static void handle(Impact msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,

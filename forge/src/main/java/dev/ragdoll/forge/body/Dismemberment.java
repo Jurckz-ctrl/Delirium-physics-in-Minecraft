@@ -40,6 +40,10 @@ public final class Dismemberment {
    public static boolean cut(Mob mob,int part) { return cut(mob,part,null); }
 
    static boolean cut(Mob mob,int part,DamageSource ongoingHit) {
+      return cut(mob,part,ongoingHit,null);
+   }
+
+   static boolean cut(Mob mob,int part,DamageSource ongoingHit,Wounds.Entry incision) {
       if(!DismembermentOptions.enabled(Trigger.BLADE) || !BodyManager.detachedContactsSupported()
          || !HostTypes.eligible(mob) || mob.isRemoved() || ongoingHit == null && !mob.isAlive()
          || !(mob.level() instanceof ServerLevel level)) return false;
@@ -48,7 +52,7 @@ public final class Dismemberment {
       host.react();
       if(!(part==0?host.body.severHead():host.body.severLimb(part)))return false;
 
-      recordCut(mob, host.body, part);
+      recordCut(mob, host.body, part,incision);
       if(part==0) {
          mob.setHealth(0);
          // During hurt(), vanilla will run death with the original attacker/source.
@@ -109,12 +113,18 @@ public final class Dismemberment {
    }
 
    private static void recordCut(Entity owner, NmBody body, int part) {
+      recordCut(owner,body,part,null);
+   }
+
+   private static void recordCut(Entity owner,NmBody body,int part,Wounds.Entry incision) {
       owner.getPersistentData().putInt(KEY, body.severedMask());
       if (owner instanceof Mob mob) {
+         BladeContact.clear(mob);
+         Duels.interrupt(mob);
          applyToMob(mob, body, part);
          save(mob, body);
       }
-      Bleeding.sever(owner, body, part);
+      Bleeding.sever(owner,body,part,incision);
       if (owner.level() instanceof ServerLevel sl) PhysicsSounds.dismember(sl, owner.position());
       BodyIO.sendState(owner, body.renderState());
    }

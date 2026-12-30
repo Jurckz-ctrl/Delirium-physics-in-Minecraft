@@ -103,6 +103,10 @@ public final class Duels {
     }
 
     static void begin(Mob a, LivingEntity b, BladeMotion move) {
+        begin(a,b,move,1);
+    }
+
+    private static void begin(Mob a,LivingEntity b,BladeMotion move,float loadRatio) {
         Vec3 toward=b.position().subtract(a.position());
         double scale=HostTypes.size(a).body;
         double height=b.getY()+b.getBbHeight()*.62-a.getY()-1.19*scale;
@@ -111,7 +115,7 @@ public final class Duels {
         var weapon=DuelWeapon.of(a.getMainHandItem().getItem());
         boolean support=weapon.longGrip && a.getOffhandItem().isEmpty()
                 && !LimbInjuries.blocksHandUse(a,net.minecraft.world.InteractionHand.OFF_HAND);
-        var path=new DuelPose.Path(move,yaw,slope,(float)(weapon.length*scale),a.getMainArm()==HumanoidArm.LEFT,support);
+        var path=new DuelPose.Path(move,yaw,slope,(float)(weapon.length*scale),a.getMainArm()==HumanoidArm.LEFT,support,loadRatio);
         Turn turn=new Turn(a,b,path);
         turns.put(a,turn);
         Net.toTracking(a,turn.packet(a));
@@ -228,6 +232,7 @@ public final class Duels {
         if (other!=null && (!(b instanceof Mob defender) || !valid(defender,a,other) || other.opponent!=a.getId())) other=null;
         BipedSize size=HostTypes.size(a), targetSize=HostTypes.size(b);
         double[] base=BodyManager.bloodPose(b);
+        if (b instanceof Mob mob) base=BladeContact.reactingPose(mob,base);
         Vec3 start=turn.previous;
         var last=turn.path.sample(start,size,age-1).blade();
         // Subdivide the *elapsed* tick, never a future portion of the swing.
@@ -309,23 +314,45 @@ public final class Duels {
         return true;
     }
 
+    private static double pressure(LivingEntity actor,Vec3 at) {
+        var weapon=DuelWeapon.of(actor.getMainHandItem().getItem());
+        Turn turn=turns.get(actor);
+        if (turn==null) return weapon.inertia;
+        double age=actor.level().getGameTime()-turn.start;
+        var size=HostTypes.size(actor);
+        var blade=turn.path.sample(actor.position(),size,age).blade();
+        var before=turn.path.sample(turn.previous,size,age-.5).blade();
+        double fraction=Math.min(1,at.distanceTo(blade.hand())/turn.path.length());
+        double speed=blade.at(fraction).distanceTo(before.at(fraction))*40;
+        return weapon.inertia*(.65+Math.min(.95,speed/14))*(turn.path.support()?1.12:1);
+    }
+
+    private static void recoil(Mob mob,LivingEntity opponent,Vec3 away,double load,boolean answer) {
+        float ratio=(float)Math.max(.55,Math.min(1.45,load*(answer?.76:1.08)));
+        begin(mob,opponent,PARRY,ratio);
+        BodyManager.handImpulse(mob,away.scale(3.8*ratio).add(0,-1.4*ratio,0),.46*ratio);
+    }
+
     private static void parry(ServerLevel level,LivingEntity a,LivingEntity b,boolean guarded,Vec3 at) {
         level.sendParticles(ParticleTypes.CRIT,at.x,at.y,at.z,9,.08,.06,.08,.14);
         level.playSound(null,at.x,at.y,at.z,SoundEvents.ANVIL_LAND,SoundSource.PLAYERS,.32f,1.85f);
         Vec3 axis=b.position().subtract(a.position()).multiply(1,0,1).normalize();
         // Break the symmetry of simultaneous cuts. Only one fighter can take the opening.
         boolean bind=!guarded && a instanceof Mob && b instanceof Mob;
-        boolean answerA=bind && a.getRandom().nextBoolean();
+        double loadA=pressure(a,at), loadB=pressure(b,at);
+        double strengthA=DuelWeapon.of(a.getMainHandItem().getItem()).inertia;
+        double strengthB=DuelWeapon.of(b.getMainHandItem().getItem()).inertia;
+        boolean answerA=bind && a.getRandom().nextDouble()<loadA/(loadA+loadB);
         boolean answerB=guarded || (bind && !answerA);
         // For mobs PARRY already absorbs the blow through the arms and knees.
         if (a instanceof Player) a.knockback(.16,axis.x,axis.z);
         if (b instanceof Player) b.knockback(.16,-axis.x,-axis.z);
         if (a instanceof Mob attacker) {
-            begin(attacker,b,PARRY);
+            recoil(attacker,b,axis.scale(-1),loadB/strengthA,answerA);
             turns.get(attacker).riposte=answerA;
         } else if (a instanceof Player player) BladeContact.interrupt(player);
         if (b instanceof Mob defender) {
-            begin(defender,a,PARRY);
+            recoil(defender,a,axis,loadA/strengthB,answerB);
             turns.get(defender).riposte=answerB;
         } else if (b instanceof Player player) BladeContact.interrupt(player);
     }

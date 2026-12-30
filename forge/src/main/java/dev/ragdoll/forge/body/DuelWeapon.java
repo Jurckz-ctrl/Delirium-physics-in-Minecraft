@@ -9,13 +9,16 @@ import static dev.ragdoll.forge.body.BladeMotion.*;
 
 /** Length from the primary grip to the striking end in adult rig units. */
 public enum DuelWeapon {
-    NONE(0,false), SWORD(1.12,false), AXE(.92,false), TRIDENT(1.47,true),
-    PIKE(1.88,true), LANCE(1.82,true), GLAIVE(1.52,true), GREAT_AXE(1.25,true);
+    NONE(0,false,1), SWORD(1.12,false,1), AXE(.92,false,1.38), TRIDENT(1.47,true,1.08),
+    PIKE(1.88,true,1.17), LANCE(1.82,true,1.28), GLAIVE(1.52,true,1.34), GREAT_AXE(1.25,true,1.62);
 
     public final double length;
     public final boolean longGrip;
 
-    DuelWeapon(double length,boolean longGrip) {
+    final double inertia;
+
+    DuelWeapon(double length,boolean longGrip,double inertia) {
+        this.inertia=inertia;
         this.length=length;
         this.longGrip=longGrip;
     }

@@ -274,7 +274,7 @@ public final class NmBody {
             nm.check(L.nm_agent_follow(agent, "ua", 1), "guide the arm swing on stairs");
         }
         double[][] pose = stairGait.advance(this, feet, direction, speed, yaw, tread, obstacle);
-        nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(pose)), "guide stair foot placement");
+        nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(yieldingTargets(pose))), "guide stair foot placement");
     }
 
     boolean footPlanted(int leg, V3 landing) {
@@ -564,6 +564,9 @@ public final class NmBody {
 
     public void tick(boolean allowIdleArms, boolean allowRunning) {
         ticks++;
+        if (ticks<yieldingUntil) {
+            for (int i=0;i<compliance.length;i++) compliance[i]*=ticks+5<yieldingUntil?.91:.60;
+        }
         if (retractTicks > 0) {
             retractTicks--;
             readGripParts();
@@ -579,13 +582,13 @@ public final class NmBody {
             double[] aim = dirToNm(M.sub(aimMc, chestMc()));
             double[][] pose = reaching ? McRig.reachingArms(bones, aim)
                     : gunPose ? McRig.raisedGunArms(bones, aim, gunLeftMain) : McRig.aimingArms(bones, aim);
-            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(injuredPose(pose))), "set the aiming arm pose");
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(yieldingTargets(injuredPose(pose)))), "set the aiming arm pose");
             aimHeld = true;
         } else if (allowRunning && walkStick && !bodyContact && !fallen() && walkingPace > 1.5) {
             nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support running arms");
             nm.check(L.nm_agent_follow(agent, "ua", 1), "guide running arms");
             double blend = M.smoothstep(1.5, 2.4, walkingPace);
-            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(McRig.locomotionArms(bones, blend))), "follow running stride");
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(yieldingTargets(McRig.locomotionArms(bones, blend)))), "follow running stride");
             aimHeld = true;
         } else if (allowIdleArms && phase == Phase.ACTIVE && !bodyContact && stairGait == null
                 && landingFrom == null && leftGrip == null && settledStanding() && !taskRunning() && movingSlowly(0.30)) {
@@ -594,7 +597,7 @@ public final class NmBody {
                 nm.check(L.nm_agent_hold(agent, "ua", 6, 1, 0.9f), "support resting arms");
                 nm.check(L.nm_agent_follow(agent, "ua", 1), "guide resting arms");
             }
-            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(McRig.restingArms(bones))), "set the resting arm pose");
+            nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(yieldingTargets(McRig.restingArms(bones)))), "set the resting arm pose");
         } else {
             releaseIdleArms();
         }
@@ -694,6 +697,72 @@ public final class NmBody {
     private boolean coordinatedTurnActive;
     private double walkingPace;
     private final double[] limbInjury = new double[4];
+
+    // For an incoming pose the servo error is (target - measured). Move only
+    // the struck chain's targets toward their measured frames to unload it.
+    private final double[] compliance = new double[McRig.BONES];
+    private int yieldingUntil;
+    private int lastStrike=-1000;
+    private double imbalance;
+
+    private double[][] yieldingTargets(double[][] targets) {
+        if (ticks>=yieldingUntil || phase!=Phase.ACTIVE || bones==null) return targets;
+        double[][] result=targets.clone();
+        for (int i=0;i<McRig.BONES;i++) {
+            double give=compliance[i];
+            if (give<.001) continue;
+            double[] t=targets[i], actual=bones[i];
+            double[] rot=M.slerp(Arrays.copyOfRange(t,3,7),Arrays.copyOfRange(actual,3,7),give);
+            result[i]=new double[]{M.lerp(t[0],actual[0],give),M.lerp(t[1],actual[1],give),
+                    M.lerp(t[2],actual[2],give),rot[0],rot[1],rot[2],rot[3]};
+        }
+        return result;
+    }
+
+    public double jointGive(int renderPart) {
+        return ticks<yieldingUntil ? compliance[McRig.PART_BONE[renderPart]] : 0;
+    }
+
+    /** Point impulse in world coordinates. Preserve the running balance task during a bind. */
+    public void weaponImpulse(int renderPart,double[] point,double[] impulse,double give) {
+        int bone=McRig.PART_BONE[renderPart], part=nm.map[bone];
+        if (part<0 || phase==Phase.DEAD || (severedMask() & (1<<renderPart))!=0) return;
+        // The drawn arm can be extended much further than its physical counterpart.
+        // Bound the moment arm around the actual rigid body to avoid a spurious spin.
+        readGripParts();
+        double[] center=gripHand(bone);
+        double[] at=M.add(center,M.limit(M.sub(point,center),.24*size.body));
+        nm.check(L.nm_agent_apply_impulse(agent,part,f(toNm(at)),f(dirToNm(imp(impulse)))), "weapon contact");
+        if (give<=0 || phase!=Phase.ACTIVE) return;
+        if (ticks>=yieldingUntil) Arrays.fill(compliance,0);
+        yieldingUntil=ticks+10;
+        double weight=Math.min(.94,give);
+        compliance[bone]=Math.max(compliance[bone],weight);
+        int parent=McRig.PARENT[bone];
+        if (parent>McRig.HIPS) compliance[parent]=Math.max(compliance[parent],weight*.45);
+        for (int i=bone+1;i<McRig.BONES && McRig.PARENT[i]==i-1 && bone>=McRig.L_ARM;i++)
+            compliance[i]=Math.max(compliance[i],weight*.75);
+    }
+
+    public boolean recoveringBalance() {
+        return ticks<yieldingUntil || ticks-lastStrike<32;
+    }
+
+    /** Project the centre of mass 90 ms ahead and measure its distance from the support segment. */
+    public double recordStrike(double load) {
+        float[] c=new float[3], v=new float[3];
+        nm.check(L.nm_agent_get_com(agent,c,v),"combat balance");
+        double[] a=boneMc(McRig.L_FOOT), b=boneMc(McRig.R_FOOT);
+        double[] predicted=toMc(new double[]{c[0]+.09*v[0],c[1]+.09*v[1],c[2]});
+        double dx=b[0]-a[0], dz=b[2]-a[2];
+        double t=M.clamp(((predicted[0]-a[0])*dx+(predicted[2]-a[2])*dz)/Math.max(.0001,dx*dx+dz*dz),0,1);
+        if (Math.abs(a[1]-b[1])>.14*size.body) t=a[1]<b[1]?0:1;
+        double offset=Math.hypot(predicted[0]-a[0]-t*dx,predicted[2]-a[2]-t*dz)/size.body;
+        double carry=imbalance*Math.exp(-Math.max(0,ticks-lastStrike)/23.);
+        lastStrike=ticks;
+        imbalance=Math.min(1.65,carry+load+M.clamp((offset-.09)*1.4,0,.32));
+        return imbalance;
+    }
 
     public void setLimbInjury(int limb, double severity) {
         limbInjury[limb] = severity;
