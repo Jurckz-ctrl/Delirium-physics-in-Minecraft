@@ -9,6 +9,22 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class BladePoseTest {
+    @Test void axeEdgeLeadsTheDescendingStrokeWithoutMovingTheHaft() {
+        for (var weapon:new DuelWeapon[]{DuelWeapon.AXE,DuelWeapon.GREAT_AXE}) {
+            for (double pitch:new double[]{1.25,0,-.85}) {
+                var dir=new Vec3(0,Math.sin(pitch),-Math.cos(pitch));
+                var descent=new Vector3f(0,(float)-Math.cos(pitch),(float)-Math.sin(pitch));
+                var stack=new PoseStack();
+                BladePose.placeWeapon(stack,new Vector3f(),dir,(float)weapon.length,weapon);
+                var model=stack.last().pose();
+                var edge=model.transformDirection(new Vector3f(-1,1,0)).normalize();
+                var shaft=model.transformDirection(new Vector3f(1,1,0)).normalize();
+                assertEquals(1,edge.dot(descent),1e-5);
+                assertEquals(1,shaft.dot(dir.toVector3f()),1e-5);
+            }
+        }
+    }
+
     @Test void tridentTineTracksServerReachAfterBuiltinItemTransform() {
         var grip=new Vector3f(.25f,1.2f,-.4f);
         for (Vec3 dir:new Vec3[]{new Vec3(.2,.5,-1),new Vec3(-1,-.75,.25),new Vec3(0,1,0)}) {

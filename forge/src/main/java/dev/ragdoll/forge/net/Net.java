@@ -32,7 +32,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "21";
+    private static final String VERSION = "22";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,

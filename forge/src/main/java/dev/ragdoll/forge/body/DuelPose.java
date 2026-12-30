@@ -114,16 +114,17 @@ public final class DuelPose implements PoseSource {
                     dz=Math.cos(pitch);
                 } else {
                     boolean chop=move==CHOP;
-                    double width=chop?.28:1.38;
-                    double sweep=width*side*(1-2*across);
-                    double reach=width*side*(1-2*fist);
-                    double high=chop?1.32:.14, drop=chop?2.27:.18;
+                    double sweep=chop ? 0 : 1.38*side*(1-2*across);
+                    double reach=chop ? 0 : 1.38*side*(1-2*fist);
+                    double high=chop?1.32:.14, drop=chop?2.14:.18;
                     double pitch=high-drop*across;
                     double elbow=high-drop*fist;
-                    coil=side*(chop?.32:.66)*(2*turn-1)*power;
-                    x=.12+(chop?.38:.45)*Math.sin(reach);
+                    coil=side*(chop?.36:.66)*(2*turn-1)*power;
+                    // Draw the axe over the shoulder, then bring the haft inside
+                    // before contact so opposing chops meet on the center line.
+                    x=chop ? .045+.050*(1-turn) : .12+.45*Math.sin(reach);
                     y=1.18+.49*Math.sin(elbow);
-                    z=chop ? .34+.32*Math.cos(reach)*Math.cos(elbow) : .46+.23*Math.cos(reach);
+                    z=chop ? .26+.40*Math.cos(elbow) : .46+.23*Math.cos(reach);
                     dx=Math.sin(sweep)-.10;
                     dy=Math.sin(pitch)+slope;
                     dz=Math.cos(sweep)*Math.cos(pitch);
@@ -147,11 +148,14 @@ public final class DuelPose implements PoseSource {
                 dy = slope+.2*wind;
                 dz = 1;
             } else if (move.guards()) {
-                // Catch a descending blade above the brow. Keep the lower line for thrusts.
+                // Protect the brow against chops, stand the blade beside the
+                // shoulder for a horizontal sweep, or cross low against a thrust.
                 if (move==HIGH_GUARD) {
-                    x=.34; y=1.51; z=.49; dx=-.76; dy=.64; dz=.23;
+                    x=.34; y=1.54; z=.30; dx=-.76; dy=.64; dz=.30;
+                } else if (move==SIDE_GUARD) {
+                    x=.34; y=1; z=.30; dx=-.28; dy=.76; dz=.02;
                 } else {
-                    x=.32; y=.90; z=.49; dx=-.73; dy=.68; dz=.09;
+                    x=.34; y=.84; z=.51; dx=-.85; dy=.76; dz=.02;
                 }
                 coil=.15; lean=.08; shift=.02; step=0; crouch=.06*weight;
             } else if (move==PARRY) {

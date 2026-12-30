@@ -144,6 +144,10 @@ public final class BladePose implements PoseSource {
                 case GREAT_AXE -> .81f;
                 default -> 1.06f;
             };
+            // The axe edge sits above the sprite diagonal. Roll around the haft
+            // so the edge, not the poll, leads the descending arc.
+            if (weapon==DuelWeapon.AXE || weapon==DuelWeapon.GREAT_AXE)
+                matrices.mulPose(new Quaternionf().rotationX((float)Math.PI));
             matrices.translate(length*.32,0,0);
             matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/4));
             float scale=length/span;

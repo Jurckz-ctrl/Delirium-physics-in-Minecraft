@@ -90,6 +90,50 @@ public final class DuelGameTests {
         });
     }
 
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="axeBind")
+    public static void risingAxeCatchesFasterSword(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setPos(b.getX(),b.getY(),b.getZ()-.5);
+        b.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_AXE));
+        h.runAfterDelay(3,()->{
+            a.doHurtTarget(b);
+            b.doHurtTarget(a);
+        });
+        h.runAfterDelay(11,()->{
+            h.assertTrue(Duels.current(a)==BladeMotion.PARRY && Duels.current(b)==BladeMotion.PARRY,
+                    "sword passed through raised axe");
+            h.assertTrue(a.getHealth()==a.getMaxHealth() && b.getHealth()==b.getMaxHealth(),"early axe damage");
+            h.succeed();
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="axeReply")
+    public static void lateAxeRaisesGuardAndAnswersSword(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setPos(b.getX(),b.getY(),b.getZ()-.45);
+        b.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.IRON_AXE));
+        b.setItemSlot(EquipmentSlot.OFFHAND,new ItemStack(Items.SHIELD));
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(5,()->{
+            b.setNoAi(false);
+            b.setTarget(a);
+            b.setYRot(180);
+            b.setYHeadRot(180);
+            b.startUsingItem(net.minecraft.world.InteractionHand.OFF_HAND);
+            b.doHurtTarget(a);
+            h.assertTrue(Duels.current(b)==BladeMotion.HIGH_GUARD,"late axe ignored the incoming sword");
+        });
+        h.runAfterDelay(11,()->{
+            h.assertTrue(Duels.current(a)==BladeMotion.PARRY && Duels.current(b)==BladeMotion.PARRY,
+                    "weapons did not bind");
+            h.assertTrue(a.getHealth()==a.getMaxHealth() && b.getHealth()==b.getMaxHealth(),"bind did damage");
+        });
+        h.runAfterDelay(15,()->{
+            h.assertTrue(Duels.current(b)==BladeMotion.CHOP,"axe did not take the opening");
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty5x5",timeoutTicks=45)
     public static void losingWeaponCancelsAttack(GameTestHelper h) {
         Zombie a=fighter(h,1);

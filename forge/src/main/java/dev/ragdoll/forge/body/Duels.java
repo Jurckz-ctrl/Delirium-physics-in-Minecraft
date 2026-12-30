@@ -33,7 +33,7 @@ public final class Duels {
         final long start;
         final DuelPose.Path path;
         final boolean pursuing;
-        boolean spent, riposte, braced;
+        boolean spent, riposte, braced, counter;
         Vec3 previous;
         Turn(Mob a, LivingEntity b, DuelPose.Path path) {
             opponent=b.getId();
@@ -78,7 +78,10 @@ public final class Duels {
     private static boolean capable(Mob mob) {
         return mob.isAlive() && BodyManager.isHost(mob) && BladeContact.armed(mob)
                 && !BladeContact.staggered(mob)
-                && !mob.isSleeping() && !mob.isUsingItem() && !mob.isInWater() && !mob.onClimbable()
+                && !mob.isSleeping() && !mob.isInWater() && !mob.onClimbable()
+                // Shield infantry often keep the offhand raised while swinging.
+                && (!mob.isUsingItem() || (mob.getUsedItemHand()==net.minecraft.world.InteractionHand.OFF_HAND
+                    && mob.getUseItem().getUseAnimation()==net.minecraft.world.item.UseAnim.BLOCK))
                 && !BodyManager.isRecoveringFromHit(mob) && !LimbInjuries.blocksMelee(mob)
                 && mob.getPersistentData().getInt(Dismemberment.KEY)==0;
     }
@@ -122,14 +125,33 @@ public final class Duels {
         if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
         BladeMotion move=DuelWeapon.of(a.getMainHandItem().getItem()).attack(false);
-        begin(a,b,move);
-        if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
-                && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
-                && guard.getLookAngle().dot(a.position().subtract(guard.position()).normalize())>.25) {
-            // Leave the defender free to finish its own attack unless it commits to a block.
-            if (guard.getRandom().nextFloat()<.32f) begin(guard,a,move==SWING || move==CHOP ? HIGH_GUARD : GUARD);
+        // If the opposing blow is already ahead, raising the weapon is faster than
+        // starting another wind-up. Let simultaneous cuts collide on their own.
+        Turn incoming=turns.get(b);
+        if (incoming!=null && incoming.opponent==a.getId() && incoming.path.move().attacks()
+                && !incoming.spent && !incoming.counter && canGuard(a,b)) {
+            long until=incoming.start+incoming.path.move().windup-a.level().getGameTime();
+            // Do not flash a new wind-up into a descending blade. A miss
+            // still gives this fighter the normal opportunity to counter.
+            if (until<=0 && until>=incoming.path.move().windup-incoming.path.move().end) return true;
+            if (until>0 && until<move.windup-1) move=guardFor(incoming.path.move());
         }
+        begin(a,b,move);
         return true;
+    }
+
+    static BladeMotion guardFor(BladeMotion attack) {
+        return switch (attack) {
+            case SWING, RIPOSTE, CHOP -> HIGH_GUARD;
+            case SLASH -> SIDE_GUARD;
+            default -> GUARD;
+        };
+    }
+
+    private static boolean canGuard(Mob guard,LivingEntity attacker) {
+        return HundredYearsWar.target(guard)==attacker && !guard.isNoAi() && guard.onGround()
+                && guard.getLookAngle().dot(attacker.position().subtract(guard.position()).normalize())>.25
+                && capable(guard) && guard.hasLineOfSight(attacker);
     }
 
     static void leave(Mob a) { turns.remove(a); }
@@ -167,6 +189,12 @@ public final class Duels {
                 leave(a);
                 continue;
             }
+            // Give an idle opponent two ticks to read the wind-up. A counter
+            // already earned through a bind or miss gets a clean opening.
+            if (age==2 && move.attacks() && !turn.counter && b instanceof Mob guard
+                    && !turns.containsKey(guard) && canGuard(guard,a)
+                    && guard.getRandom().nextFloat()<.70f)
+                begin(guard,a,guardFor(move));
             if (move.attacks() && !turn.spent && age>move.windup && age<=move.end)
                 sweep(level,a,b,turn,age);
             if (turns.get(a)!=turn) continue;
@@ -185,6 +213,7 @@ public final class Duels {
         if (!a.isNoAi() && HundredYearsWar.target(a)==b && capable(a) && a.hasLineOfSight(b)
                 && a.distanceToSqr(b)<4.84 && a.canAttack(b)) {
             begin(a,b,DuelWeapon.of(a.getMainHandItem().getItem()).attack(true));
+            turns.get(a).counter=true;
         }
     }
 
@@ -220,7 +249,10 @@ public final class Duels {
                 var pose=other.path.sample(root,targetSize,phase);
                 if (pose.weight()>.5) boxes=new DuelPose(other.path,pose,targetSize,root).state();
                 var defense=other.path.move();
-                if ((defense.guards() || defense.attacks() && !other.spent) && defense.active(phase)) {
+                // A raised axe can catch a faster sword before its own damage
+                // window opens. Require actual contact with the sampled haft.
+                boolean raised=defense==CHOP && phase>=defense.windup-2 && phase<defense.windup;
+                if (!other.spent && (raised || (defense.guards() || defense.attacks()) && defense.active(phase))) {
                     var guard=pose.blade();
                     clash=BladeContact.crossing(from,to,guard.hand(),clearEnd(b,guard.hand(),guard.tip()));
                 }
@@ -311,6 +343,18 @@ public final class Duels {
         double stance=(1.38+Math.max(0,reach-1.12)*.72)*scale;
         if (distance<.01 || distance>Math.max(3,stance+1.6) || !mob.hasLineOfSight(target)) return;
         Vec3 ahead=delta.normalize();
+        // Brake the remaining forward momentum before the two grips overlap.
+        // Leave sideways motion, knockback and the airborne velocity untouched.
+        if (target instanceof Mob other && HundredYearsWar.target(other)==mob
+                && BladeContact.armed(other) && mob.hurtTime==0 && distance<stance) {
+            Vec3 velocity=mob.getDeltaMovement();
+            double forward=velocity.dot(ahead);
+            // If both arms already overlap, separate the grips gradually on
+            // solid ground. Do not push an actor off a ledge or damp a recoil.
+            double overlap=.98*scale-distance;
+            double limit=overlap>0 && safe(mob,ahead.scale(-1)) ? -Math.min(.035,overlap*.18) : 0;
+            if (forward>limit) mob.setDeltaMovement(velocity.subtract(ahead.scale(forward-limit)));
+        }
         Vec3 step=Vec3.ZERO;
         if (turn==null) {
             if (distance<2.2 && opening(mob,target)) {

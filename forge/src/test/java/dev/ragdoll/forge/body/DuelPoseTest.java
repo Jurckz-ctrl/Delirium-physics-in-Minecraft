@@ -41,11 +41,40 @@ class DuelPoseTest {
         }
     }
 
+    @Test void guardMeetsEachWeaponBeforeItCanReachTheBody() {
+        var size=BipedSize.ADULT;
+        for (var weapon:DuelWeapon.values()) {
+            if (weapon==DuelWeapon.NONE) continue;
+            var move=weapon.attack(false);
+            var a=new DuelPose.Path(move,0,0,(float)weapon.length,false,weapon.longGrip);
+            var b=new DuelPose.Path(Duels.guardFor(move),(float)Math.PI,0,(float)DuelWeapon.AXE.length,false);
+            for(double distance:new double[]{.75,.85,1.1,1.25,1.45,1.75,2}) {
+                var feet=new Vec3(0,0,-distance);
+                boolean met=false;
+                for(int tick=move.windup*10+1;tick<=move.end*10;tick++) {
+                    var attack=a.sample(Vec3.ZERO,size,tick*.1).blade();
+                    var target=b.sample(feet,size,tick*.1-2);
+                    var guard=target.blade();
+                    var clash=BladeContact.crossing(attack.hand(),attack.tip(),guard.hand(),guard.tip());
+                    var body=new DuelPose(b,target,size,feet).state();
+                    var hit=Wounds.entry(body,attack.hand(),attack.tip(),size);
+                    if (clash!=null && (hit==null || attack.hand().distanceTo(clash)
+                            <=attack.hand().distanceTo(HostEnvironment.vector(hit.world()))+.06)) {
+                        met=true;
+                        break;
+                    }
+                    if(hit!=null) break;
+                }
+                assertTrue(met,b.move()+" missed "+weapon+" at "+distance);
+            }
+        }
+    }
+
     @Test void longWeaponsKeepBothGripsOnTheShaft() {
         for (var weapon:DuelWeapon.values()) {
             if (!weapon.longGrip) continue;
             for (var move:new BladeMotion[]{weapon.attack(false),weapon.attack(true),
-                    BladeMotion.GUARD,BladeMotion.HIGH_GUARD,BladeMotion.PARRY}) for (boolean left:new boolean[]{false,true}) {
+                    BladeMotion.GUARD,BladeMotion.HIGH_GUARD,BladeMotion.SIDE_GUARD,BladeMotion.PARRY}) for (boolean left:new boolean[]{false,true}) {
                 var path=new DuelPose.Path(move,.73f,-.2f,(float)weapon.length,left,true);
                 for (double age=0;age<=move.total;age+=.25) {
                     var frame=path.sample(Vec3.ZERO,BipedSize.ADULT,age);
