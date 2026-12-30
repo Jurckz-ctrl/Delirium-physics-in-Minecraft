@@ -298,6 +298,7 @@ public final class BodyManager {
             Host host = ACTIVE.get(mob);
             if (host != null && mob.tickCount - host.lastGroundImpact < IMPACT_COOLDOWN) event.setCanceled(true);
         });
+        bus.addListener(BladeContact::clash);
         bus.addListener((AttackEntityEvent event) -> {
             if (!(event.getEntity() instanceof ServerPlayer player)) return;
             if (player.getMainHandItem().is(RagdollForge.GRAVITY_GUN.get())) {
@@ -1995,6 +1996,7 @@ public final class BodyManager {
             if (attacker instanceof Player p && p.isSprinting()) k += SPRINT_BONUS;
             double[] e = {eye.x, eye.y, eye.z}, l = {look.x, look.y, look.z};
             double[] state = contact == null ? b.renderState() : null;
+            BladeContact.strike(owner, b, source, amount, contact);
             if (contact == null) b.meleeWithoutGuard(e, l, k);
             else b.meleeAtRenderPart(contact.part(), contact.world(), e, l, k);
             if (attacker instanceof LivingEntity living) {

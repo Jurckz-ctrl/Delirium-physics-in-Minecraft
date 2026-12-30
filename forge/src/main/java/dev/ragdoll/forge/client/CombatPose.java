@@ -102,6 +102,8 @@ public final class CombatPose implements PoseSource {
         float pitch = (float) Math.toRadians(Mth.clamp(entity.getViewXRot(tickDelta), -50, 50));
         CombatMotion.Frame frame = CombatMotion.sample(action, progress, pitch, yaw);
         if (blendCarry) frame = CombatMotion.blend(CombatMotion.sample(carry, 0, pitch, yaw), frame, weight);
+        if (hand == InteractionHand.MAIN_HAND && (action == Action.SWORD || action == Action.AXE))
+            frame = BladePose.follow(entity, frame, action == Action.AXE, tickDelta);
         return new CombatPose(physics, frame, leftMain, (blendCarry ? 1 : weight) * CLIP_WEIGHT,
                 tickDelta, chestPosition, chestRotation);
     }
