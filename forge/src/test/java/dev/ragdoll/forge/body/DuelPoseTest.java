@@ -41,6 +41,24 @@ class DuelPoseTest {
         }
     }
 
+    @Test void longWeaponsKeepBothGripsOnTheShaft() {
+        for (var weapon:DuelWeapon.values()) {
+            if (!weapon.longGrip) continue;
+            for (var move:new BladeMotion[]{weapon.attack(.1f,false),weapon.attack(.9f,false),
+                    BladeMotion.GUARD,BladeMotion.PARRY}) for (boolean left:new boolean[]{false,true}) {
+                var path=new DuelPose.Path(move,.73f,-.2f,(float)weapon.length,left,true);
+                for (double age=0;age<=move.total;age+=.25) {
+                    var frame=path.sample(Vec3.ZERO,BipedSize.ADULT,age);
+                    var pose=new DuelPose(path,frame,BipedSize.ADULT,Vec3.ZERO);
+                    var grip=point(pose,left?Skeleton.L_LARM:Skeleton.R_LARM,left?-6:6,-12,-2);
+                    var lead=point(pose,left?Skeleton.R_LARM:Skeleton.L_LARM,left?6:-6,-12,-2);
+                    assertEquals(0,frame.blade().hand().distanceTo(grip),1e-5,weapon+" main "+age);
+                    assertEquals(0,frame.blade().at(.17).distanceTo(lead),1e-5,weapon+" support "+age);
+                }
+            }
+        }
+    }
+
     @Test void recoilKeepsBothFeetDownAndTheBladeForward() {
         for(boolean left:new boolean[]{false,true}) {
             var path=new DuelPose.Path(BladeMotion.PARRY,0,0,1.12f,left);

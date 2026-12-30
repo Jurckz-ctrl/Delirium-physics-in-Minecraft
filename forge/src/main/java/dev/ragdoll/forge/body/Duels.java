@@ -13,9 +13,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.AxeItem;
 import net.minecraft.world.item.Item;
-import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.*;
 import java.util.List;
@@ -85,12 +83,6 @@ public final class Duels {
                 && mob.getPersistentData().getInt(Dismemberment.KEY)==0;
     }
 
-    static BladeMotion choose(Item item, float roll) {
-        if (item instanceof TridentItem) return SPEAR;
-        if (item instanceof AxeItem) return CHOP;
-        return roll<.45f ? SLASH : SWING;
-    }
-
     static boolean continuing(Mob attacker, Mob target, long started) {
         Turn turn=turns.get(attacker);
         return turn!=null && turn.spent && turn.start==started && turn.opponent==target.getId();
@@ -113,9 +105,10 @@ public final class Duels {
         double height=b.getY()+b.getBbHeight()*.62-a.getY()-1.19*scale;
         float slope=(float)Math.max(-.95,Math.min(.65,height/Math.max(.7,toward.horizontalDistance())));
         float yaw=(float)Math.atan2(-toward.x,-toward.z);
-        var item=a.getMainHandItem().getItem();
-        float length=(float)((item instanceof TridentItem ? 1.47 : item instanceof AxeItem ? .92 : 1.12)*scale);
-        var path=new DuelPose.Path(move,yaw,slope,length,a.getMainArm()==HumanoidArm.LEFT);
+        var weapon=DuelWeapon.of(a.getMainHandItem().getItem());
+        boolean support=weapon.longGrip && a.getOffhandItem().isEmpty()
+                && !LimbInjuries.blocksHandUse(a,net.minecraft.world.InteractionHand.OFF_HAND);
+        var path=new DuelPose.Path(move,yaw,slope,(float)(weapon.length*scale),a.getMainArm()==HumanoidArm.LEFT,support);
         Turn turn=new Turn(a,b,path);
         turns.put(a,turn);
         Net.toTracking(a,turn.packet(a));
@@ -128,7 +121,7 @@ public final class Duels {
         if (!(target instanceof LivingEntity b) || !BodyManager.isHost(a) || !BladeContact.armed(a)) return false;
         if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
-        BladeMotion move=choose(a.getMainHandItem().getItem(),a.getRandom().nextFloat());
+        BladeMotion move=DuelWeapon.of(a.getMainHandItem().getItem()).attack(a.getRandom().nextFloat(),false);
         begin(a,b,move);
         if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
                 && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
@@ -191,8 +184,7 @@ public final class Duels {
     private static void counter(Mob a, LivingEntity b) {
         if (!a.isNoAi() && HundredYearsWar.target(a)==b && capable(a) && a.hasLineOfSight(b)
                 && a.distanceToSqr(b)<4.84 && a.canAttack(b)) {
-            Item item=a.getMainHandItem().getItem();
-            begin(a,b,item instanceof AxeItem ? CHOP : item instanceof TridentItem ? SPEAR : RIPOSTE);
+            begin(a,b,DuelWeapon.of(a.getMainHandItem().getItem()).attack(0,true));
         }
     }
 
@@ -314,7 +306,10 @@ public final class Duels {
         Turn turn=turns.get(mob);
         Vec3 delta=target.position().subtract(mob.position()).multiply(1,0,1);
         double distance=delta.length();
-        if (distance<.01 || distance>3 || !mob.hasLineOfSight(target)) return;
+        double scale=HostTypes.size(mob).body;
+        double reach=DuelWeapon.of(mob.getMainHandItem().getItem()).length;
+        double stance=(1.38+Math.max(0,reach-1.12)*.72)*scale;
+        if (distance<.01 || distance>Math.max(3,stance+1.6) || !mob.hasLineOfSight(target)) return;
         Vec3 ahead=delta.normalize();
         Vec3 step=Vec3.ZERO;
         if (turn==null) {
@@ -329,12 +324,12 @@ public final class Duels {
                 return;
             }
             // Hold the line between blows. Only impact impulses move a fighter backwards.
-            if (distance>1.38) return;
+            if (distance>Math.min(1.38,stance)) return;
         } else {
             BladeMotion move=turn.path.move();
             long age=mob.level().getGameTime()-turn.start;
             // Close the gap during the wind-up. Stop feeding movement once the blade lands.
-            double gap=distance-1.38*HostTypes.size(mob).body;
+            double gap=distance-stance;
             if (!turn.spent && move.attacks() && age<=move.windup+1 && gap>0
                     && turn.path.forward().dot(ahead)>.8)
                 step=turn.path.forward().scale(Math.min(.78,gap*1.4));

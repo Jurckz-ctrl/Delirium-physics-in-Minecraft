@@ -12,7 +12,6 @@ import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ArmorMaterials;
@@ -205,8 +204,7 @@ public final class PhysicsSounds {
     }
 
     private static boolean isSkeleton(Entity owner) {
-        if (owner instanceof AbstractSkeleton) return true;
-        return owner instanceof RagdollEntity corpse && corpse.skeletonSkin();
+        return ImpactMaterial.skeletonModel(owner);
     }
 
     private static SoundEvent armorSound(Entity owner) {

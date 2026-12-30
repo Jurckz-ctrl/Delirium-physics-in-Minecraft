@@ -10,9 +10,6 @@ import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.item.AxeItem;
-import net.minecraft.world.item.SwordItem;
-import net.minecraft.world.item.TridentItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.entity.player.Player;
 import java.util.WeakHashMap;
@@ -25,7 +22,7 @@ final class BladeContact {
 
     static boolean armed(LivingEntity entity) {
         var item = entity.getMainHandItem().getItem();
-        return item instanceof SwordItem || item instanceof AxeItem || item instanceof TridentItem;
+        return DuelWeapon.of(item)!=DuelWeapon.NONE;
     }
 
     private static LivingEntity attacker(DamageSource source) {
@@ -47,8 +44,8 @@ final class BladeContact {
 
     private static BladeMotion motion(LivingEntity a) {
         Item item = a.getMainHandItem().getItem();
-        if (item instanceof TridentItem) return SPEAR;
-        if (item instanceof AxeItem) return CHOP;
+        var weapon=DuelWeapon.of(item);
+        if (weapon!=DuelWeapon.SWORD) return weapon.attack(.5f,false);
         if (a instanceof Player) return a.isSprinting() ? THRUST : a.isShiftKeyDown() ? SLASH : SWING;
         return (swings.getOrDefault(a,0)&1)==0 ? SWING : SLASH;
     }
@@ -75,7 +72,7 @@ final class BladeContact {
 
     private static Vec3 tip(LivingEntity a, Vec3 grip, BladeMotion move, double phase) {
         Vec3 look=a.getLookAngle();
-        double reach=move==SPEAR?1.48:move==CHOP?.85:1.06;
+        double reach=DuelWeapon.of(a.getMainHandItem().getItem()).length;
         Vec3 center=a.getEyePosition().add(0,-a.getBbHeight()*.2,0).add(look.scale(1.4));
         return grip.add(center.subtract(grip).add(move.offset(look,phase)).normalize().scale(reach));
     }
@@ -134,7 +131,8 @@ final class BladeContact {
         int part=hit.part();
         double scale=body.size().part(part);
         double distance=origin.distanceTo(point);
-        double depth=depth(move==CHOP,damage,distance-(move==SPEAR?.45:0));
+        double reach=DuelWeapon.of(a.getMainHandItem().getItem()).length;
+        double depth=depth(move==CHOP,damage,distance-Math.max(0,reach-1.12));
         if (depth<=.01) return new Impact(incoming,-1,null);
         double[] state=body.renderState();
         int i=part*7+3;
@@ -205,7 +203,7 @@ final class BladeContact {
         double[] state=body.renderState();
         Vec3 point=HostEnvironment.vector(Bleeding.world(state,hit.part(),HostEnvironment.xyz(hit.local())));
         Vec3 hand=grip(a);
-        if(point.distanceTo(hand)>(link.motion==SPEAR?2.2:1.75)) return;
+        if(point.distanceTo(hand)>DuelWeapon.of(link.item).length+.75) return;
         double t=elapsed/duration;
         double travel=link.motion==CHOP ? -.24*clamp((t-.48)*2.5) : (link.motion==SPEAR?.44:.19)*BladeMotion.ease(t*3)*BladeMotion.ease((1-t)*3);
         Vec3 goal=hand.add(link.relative).add(a.getLookAngle().scale(travel));

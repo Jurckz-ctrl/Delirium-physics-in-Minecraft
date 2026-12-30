@@ -35,7 +35,6 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.animal.IronGolem;
-import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.BowItem;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -293,7 +292,7 @@ public final class BodyManager {
 
     private static boolean slimProjectileBody(Entity target) {
         return RagdollOptions.skeletonHitbox() == RagdollOptions.SkeletonHitbox.SLIM
-                && (target instanceof AbstractSkeleton || target instanceof RagdollEntity ragdoll && ragdoll.skeletonSkin());
+                && ImpactMaterial.skeletonModel(target);
     }
 
     public static void register(IEventBus bus) {
@@ -2424,7 +2423,8 @@ public final class BodyManager {
     }
 
     public static boolean unarmedZombie(LivingEntity entity) {
-        return entity instanceof Zombie && entity.getMainHandItem().isEmpty() && entity.getOffhandItem().isEmpty();
+        return (entity instanceof Zombie || dev.ragdoll.forge.compat.HundredYearsWar.undeadModel(entity)==net.minecraft.world.entity.EntityType.ZOMBIE)
+                && entity.getMainHandItem().isEmpty() && entity.getOffhandItem().isEmpty();
     }
 
     private static boolean wantsPhysicalReach(Mob mob) {

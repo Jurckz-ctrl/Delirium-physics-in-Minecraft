@@ -213,6 +213,17 @@ public final class HundredYearsWar {
         return mob.getTarget();
     }
 
+    // These two use the vanilla undead skins, outside the soldier skin catalogue.
+    public static net.minecraft.world.entity.EntityType<?> undeadModel(net.minecraft.world.entity.Entity entity) {
+        return switch (entity.getClass().getName()) {
+            case "ydmsama.hundred_years_war.main.entity.entities.HywSkeletonEntity" ->
+                    net.minecraft.world.entity.EntityType.SKELETON;
+            case "ydmsama.hundred_years_war.main.entity.entities.HywZombieEntity" ->
+                    net.minecraft.world.entity.EntityType.ZOMBIE;
+            default -> null;
+        };
+    }
+
     public static HostTypes.Profile profile(Mob mob) {
         var catalog = CATALOG.get(mob.getClass());
         if (catalog.isEmpty()) return null;

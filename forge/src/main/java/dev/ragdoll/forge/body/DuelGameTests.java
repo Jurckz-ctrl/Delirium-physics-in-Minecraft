@@ -239,6 +239,34 @@ public final class DuelGameTests {
         });
     }
 
+    @GameTest(template="empty5x5",timeoutTicks=40,batch="weapons")
+    public static void drownedDrivesTridentFromRange(GameTestHelper h) {
+        checkWeapon(h,EntityType.DROWNED,Items.TRIDENT,1.80,BladeMotion.SPEAR);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40,batch="weapons")
+    public static void vindicatorChopsAtCloseRange(GameTestHelper h) {
+        checkWeapon(h,EntityType.VINDICATOR,Items.IRON_AXE,1.30,BladeMotion.CHOP);
+    }
+
+    private static void checkWeapon(GameTestHelper h,EntityType<? extends net.minecraft.world.entity.Mob> type,
+                                    net.minecraft.world.item.Item item,double distance,BladeMotion expected) {
+        var target=fighter(h,3);
+        var attacker=h.spawn(type,new BlockPos(2,1,1));
+        attacker.setNoAi(true);
+        attacker.setOnGround(true);
+        attacker.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(item));
+        target.setPos(target.getX(),target.getY(),attacker.getZ()+distance);
+        h.runAfterDelay(4,()->{
+            attacker.doHurtTarget(target);
+            h.assertTrue(Duels.current(attacker)==expected,"incorrect attack for "+item);
+        });
+        h.runAfterDelay(19,()->{
+            h.assertTrue(target.getHealth()<target.getMaxHealth(),item+" did not connect");
+            h.succeed();
+        });
+    }
+
     @GameTest(template="empty5x5",timeoutTicks=120,batch="combatBalance")
     public static void crossbowStrafeCanReverseWhileShooting(GameTestHelper h) {
         strafe(h,false);

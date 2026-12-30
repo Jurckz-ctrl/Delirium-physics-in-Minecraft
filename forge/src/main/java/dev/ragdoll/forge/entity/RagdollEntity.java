@@ -28,7 +28,6 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.HumanoidArm;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.entity.monster.AbstractSkeleton;
 import net.minecraft.world.entity.projectile.AbstractArrow;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -151,7 +150,7 @@ public class RagdollEntity extends Entity implements PoseSource {
     public void captureEquipment(LivingEntity host) {
         getPersistentData().putUUID("RagdollSource",host.getUUID());
         entityData.set(LEFT_HANDED, host.getMainArm() == HumanoidArm.LEFT);
-        entityData.set(SKELETON_SKIN, host instanceof AbstractSkeleton);
+        entityData.set(SKELETON_SKIN, dev.ragdoll.forge.body.ImpactMaterial.skeletonModel(host));
         entityData.set(PIGLIN_SKIN, HostTypes.piglinModel(host));
         for (var entry : EQUIPMENT.entrySet()) {
             EquipmentSlot slot = entry.getKey();

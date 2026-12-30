@@ -6,6 +6,7 @@ import dev.ragdoll.forge.body.BladeMotion;
 import dev.ragdoll.forge.body.BladeHit;
 import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.body.DuelPose;
+import dev.ragdoll.forge.body.DuelWeapon;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.physics.BipedSize;
 import net.minecraft.client.Minecraft;
@@ -111,7 +112,7 @@ public final class BladePose implements PoseSource {
         q.slerp(rotation,(float)mix);
     }
 
-    static boolean place(PoseSource source, PoseStack matrices, Vector3f grip) {
+    static boolean place(PoseSource source, PoseStack matrices, Vector3f grip, net.minecraft.world.item.Item item) {
         if (!(source instanceof BladePose duel)) return false;
         var blade=duel.pose.frame.blade();
         Vec3 dir=blade.tip().subtract(blade.hand());
@@ -120,15 +121,33 @@ public final class BladePose implements PoseSource {
             Vec3 old=held.frame.blade().tip().subtract(held.frame.blade().hand());
             dir=old.lerp(dir,duel.pose.frame.weight());
         }
+        placeWeapon(matrices,grip,dir,length,DuelWeapon.of(item));
+        return true;
+    }
+
+    static void placeWeapon(PoseStack matrices,Vector3f grip,Vec3 dir,float length,DuelWeapon weapon) {
         matrices.translate(grip.x,grip.y,grip.z);
         // Face the broad side of the sprite across the swing plane, even for vertical cuts.
         float yaw=(float)Math.atan2(-dir.x,-dir.z);
         float pitch=(float)Math.atan2(dir.y,dir.horizontalDistance());
         matrices.mulPose(new Quaternionf().rotationY(yaw).rotateX(pitch).rotateY((float)Math.PI/2));
-        matrices.translate(length*.32,0,0);
-        matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/4));
-        float scale=length/1.06f;
-        matrices.scale(scale,scale,scale);
-        return true;
+        if (weapon==DuelWeapon.TRIDENT) {
+            // The built-in trident model runs along Y, with its center tine at -4 px.
+            // Undo ItemRenderer's half-block offset and grip it at +19 px.
+            matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/2));
+            float scale=length*16/23;
+            matrices.scale(scale,scale,scale);
+            matrices.translate(.5,.5+19.0/16,.5);
+        } else {
+            float span=switch (weapon) {
+                case PIKE, LANCE, GLAIVE -> .89f;
+                case GREAT_AXE -> .81f;
+                default -> 1.06f;
+            };
+            matrices.translate(length*.32,0,0);
+            matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/4));
+            float scale=length/span;
+            matrices.scale(scale,scale,scale);
+        }
     }
 }

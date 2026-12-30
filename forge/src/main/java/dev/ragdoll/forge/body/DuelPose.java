@@ -16,7 +16,33 @@ public final class DuelPose implements PoseSource {
     public record Blade(Vec3 hand, Vec3 tip) {
         public Vec3 at(double t) { return hand.lerp(tip,t); }
     }
-    public record Path(BladeMotion move, float yaw, float slope, float length, boolean left) {
+    public record Path(BladeMotion move, float yaw, float slope, float length, boolean left, boolean support) {
+        public Path(BladeMotion move,float yaw,float slope,float length,boolean left) {
+            this(move,yaw,slope,length,left,move==SPEAR);
+        }
+
+        // Solve both grips as one rigid shaft. The rear grip must be inside the main
+        // shoulder sphere and the support shoulder sphere translated along the shaft.
+        private Blade weapon(Vec3 neck, Quaternionf chest, double scale, Vec3 wrist, Vec3 direction) {
+            if (support) {
+                int hand=left ? -1 : 1;
+                Vec3 main=neck.add(rotate(chest,new Vec3(hand*.3125,-.125,0).scale(scale)));
+                Vec3 other=neck.add(rotate(chest,new Vec3(-hand*.3125,-.125,0).scale(scale)))
+                        .subtract(direction.scale(length*.17));
+                double arm=.65*scale;
+                Vec3 candidate=limit(other,wrist,arm);
+                if (candidate.distanceToSqr(main)>arm*arm) {
+                    Vec3 center=main.lerp(other,.5), axis=other.subtract(main).normalize();
+                    Vec3 radial=wrist.subtract(center);
+                    radial=radial.subtract(axis.scale(axis.dot(radial)));
+                    double radius=Math.sqrt(Math.max(0,arm*arm-center.distanceToSqr(main)));
+                    candidate=center.add(radial.normalize().scale(radius));
+                }
+                wrist=candidate;
+            }
+            return new Blade(wrist,wrist.add(direction.scale(length)));
+        }
+
         public Vec3 forward() { return new Vec3(-Math.sin(yaw),0,-Math.cos(yaw)); }
 
         /** Keep a fixed-length edge at the moving wound, then let the arm finish its stroke.
@@ -39,7 +65,7 @@ public final class DuelPose implements PoseSource {
             Vec3 hand=limit(shoulder,grip.lerp(goal,mix),.65*size.body);
             Vec3 direction=ray.lerp(anchor.subtract(hand).normalize(),mix).normalize();
             if (direction.lengthSqr()<.5) direction=ray;
-            Blade blade=new Blade(hand,hand.add(direction.scale(length)));
+            Blade blade=weapon(held.neck,held.chest,size.body,hand,direction);
             return new Frame(held.hip,held.neck,held.chest,held.facing,blade,held.step,held.weight,held.hand);
         }
 
@@ -89,7 +115,17 @@ public final class DuelPose implements PoseSource {
                 dx = Math.sin(sweep)-.10;
                 dy = Math.sin(pitch)+slope;
                 dz = Math.cos(sweep)*Math.cos(pitch);
-            } else if (move.pierces()) {
+            } else if (move==SPEAR) {
+                // The rear hand drives from the hip while the lead shoulder guides the point.
+                coil=.18*wind-.38*drive;
+                shift=.10*drive-.025*wind;
+                x=.12+.09*wind-.08*drive;
+                y=1.07+.12*drive;
+                z=.24-.16*wind+.29*drive;
+                dx=-.09-.12*wind;
+                dy=slope+.12*wind;
+                dz=1;
+            } else if (move==THRUST) {
                 // Bring both points onto the centre line before extending the elbow.
                 x = .055+.075*wind;
                 y = 1.17+.09*drive;
@@ -120,7 +156,7 @@ public final class DuelPose implements PoseSource {
             double extend = move.attacks() ? load*(1-recover) : weight;
             direction = ready.lerp(direction,extend).normalize();
             wrist = limit(shoulder,feet.add(rotate(facing,new Vec3(hand*.26,1.14,-.33).scale(scale))).lerp(wrist,extend),.65*scale);
-            return new Frame(hip,neck,chest,facing,new Blade(wrist,wrist.add(direction.scale(length))),step,weight,hand);
+            return new Frame(hip,neck,chest,facing,weapon(neck,chest,scale,wrist,direction),step,weight,hand);
         }
     }
 
@@ -140,7 +176,7 @@ public final class DuelPose implements PoseSource {
         for(int sign : new int[]{1,-1}) {
             boolean main = sign==frame.hand;
             Vec3 shoulder=frame.neck.add(rotate(frame.chest,new Vec3(sign*.3125,-.125,0).scale(s)));
-            Vec3 target=main ? frame.blade.hand : path.move==SPEAR ? frame.blade.at(.17)
+            Vec3 target=main ? frame.blade.hand : path.support ? frame.blade.at(.17)
                     : frame.hip.add(rotate(frame.facing,new Vec3(sign*.27,.43,-.34+.16*frame.step).scale(s)));
             int arm=sign==1 ? R_UARM : L_UARM;
             chain(arm,shoulder,target,rotate(frame.facing,new Vec3(sign*.54,-1,.42)),
