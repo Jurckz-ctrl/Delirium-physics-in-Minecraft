@@ -146,4 +146,58 @@ public final class DuelGameTests {
             h.succeed();
         });
     }
+
+    @GameTest(template="empty5x5",timeoutTicks=70,batch="combatBalance")
+    public static void ordinaryBladeHitKeepsFooting(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setItemSlot(EquipmentSlot.CHEST,new ItemStack(Items.IRON_CHESTPLATE));
+        h.runAfterDelay(3,()->a.doHurtTarget(b));
+        h.runAfterDelay(14,()->h.assertTrue(b.getHealth()<b.getMaxHealth(),"test missed the defender"));
+        for (int i=13;i<=41;i++) h.runAfterDelay(i,()->{
+            h.assertTrue(!BodyManager.isRecoveringFromHit(b),"ordinary sword strike disabled locomotion at "+b.tickCount);
+            h.assertTrue(BodyManager.drawnChest(b).y>b.getY()+.75,"defender collapsed");
+        });
+        h.runAfterDelay(43,h::succeed);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=120,batch="combatBalance")
+    public static void crossbowStrafeCanReverseWhileShooting(GameTestHelper h) {
+        strafe(h,false);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=120,batch="combatBalance")
+    public static void crossbowCanFinishStepWhenTargetChanges(GameTestHelper h) {
+        strafe(h,true);
+    }
+
+    private static void strafe(GameTestHelper h, boolean dropTarget) {
+        Zombie archer=fighter(h,1);
+        var target=h.spawn(EntityType.COW,new BlockPos(2,1,4));
+        target.setNoAi(true);
+        archer.setItemSlot(EquipmentSlot.MAINHAND,new ItemStack(Items.CROSSBOW));
+        target.setInvulnerable(dropTarget);
+        archer.setTarget(target);
+        archer.setAggressive(true);
+        double start=archer.getX();
+        for(int i=4;i<90;i++) {
+            int tick=i;
+            h.runAfterDelay(i,()->{
+                archer.setOnGround(true);
+                archer.setPos(archer.getX()+(tick%20<10?.11:-.11),archer.getY(),archer.getZ());
+                if(dropTarget && tick==74) archer.setTarget(null);
+                if((!dropTarget || tick<74) && tick%20==6) {
+                    var arrow=new net.minecraft.world.entity.projectile.Arrow(h.getLevel(),archer);
+                    arrow.setShotFromCrossbow(true);
+                    arrow.setDeltaMovement(0,.02,3);
+                    h.getLevel().addFreshEntity(arrow);
+                }
+                h.assertTrue(!BodyManager.isRecoveringFromHit(archer),"shooter fell on tick "+tick);
+                h.assertTrue(BodyManager.drawnChest(archer).y>archer.getY()+.75,"shooter collapsed");
+            });
+        }
+        h.runAfterDelay(90,()->{
+            h.assertTrue(Math.abs(archer.getX()-start)<3,"uncontrolled strafe drift");
+            h.succeed();
+        });
+    }
 }

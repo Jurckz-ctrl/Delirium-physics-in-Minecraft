@@ -1,6 +1,7 @@
 package dev.ragdoll.forge.body;
 
 import dev.ragdoll.forge.net.Net;
+import dev.ragdoll.forge.compat.HundredYearsWar;
 import dev.ragdoll.physics.BipedSize;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
@@ -39,7 +40,7 @@ public final class Duels {
             opponent=b.getId();
             weapon=a.getMainHandItem().getItem();
             start=a.level().getGameTime();
-            pursuing=a.getTarget()==b;
+            pursuing=HundredYearsWar.target(a)==b;
             previous=a.position();
             this.path=path;
         }
@@ -98,7 +99,7 @@ public final class Duels {
         double range=a.distanceTo(b)/HostTypes.size(a).body;
         BladeMotion move=choose(a.getMainHandItem().getItem(),range,a.getRandom().nextFloat());
         begin(a,b,move);
-        if (b instanceof Mob guard && guard.getTarget()==a && !guard.isNoAi() && !turns.containsKey(guard)
+        if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
                 && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
                 && guard.getLookAngle().dot(a.position().subtract(guard.position()).normalize())>.25) {
             float roll=guard.getRandom().nextFloat();
@@ -121,7 +122,7 @@ public final class Duels {
 
     private static boolean valid(Mob a, LivingEntity b, Turn t) {
         return capable(a) && b.isAlive() && !b.isSpectator() && !a.isAlliedTo(b)
-                && (!t.pursuing || a.getTarget()==b) && a.getMainHandItem().getItem()==t.weapon
+                && (!t.pursuing || HundredYearsWar.target(a)==b) && a.getMainHandItem().getItem()==t.weapon
                 && a.distanceToSqr(b)<25 && a.position().distanceToSqr(t.previous)<4;
     }
 
@@ -159,7 +160,7 @@ public final class Duels {
     }
 
     private static void counter(Mob a, LivingEntity b) {
-        if (!a.isNoAi() && a.getTarget()==b && capable(a) && a.hasLineOfSight(b)
+        if (!a.isNoAi() && HundredYearsWar.target(a)==b && capable(a) && a.hasLineOfSight(b)
                 && a.distanceToSqr(b)<4.84 && a.canAttack(b)) {
             begin(a,b,a.getMainHandItem().getItem() instanceof AxeItem ? CHOP : RIPOSTE);
         }
@@ -256,8 +257,8 @@ public final class Duels {
         level.sendParticles(ParticleTypes.CRIT,at.x,at.y,at.z,9,.08,.06,.08,.14);
         level.playSound(null,at.x,at.y,at.z,SoundEvents.ANVIL_LAND,SoundSource.PLAYERS,.32f,1.85f);
         Vec3 axis=b.position().subtract(a.position()).multiply(1,0,1).normalize();
-        a.knockback(.28,axis.x,axis.z);
-        b.knockback(guarded?.07:.24,-axis.x,-axis.z);
+        recoil(a,axis,.28);
+        recoil(b,axis.scale(-1),guarded?.07:.24);
         if (a instanceof Mob attacker) begin(attacker,b,PARRY);
         else if (a instanceof Player player) BladeContact.interrupt(player);
         if (b instanceof Mob defender) {
@@ -266,9 +267,21 @@ public final class Duels {
         } else if (b instanceof Player player) BladeContact.interrupt(player);
     }
 
+    private static void recoil(LivingEntity fighter, Vec3 toward, double strength) {
+        if (!(fighter instanceof Mob) || !fighter.onGround()) {
+            fighter.knockback(strength,toward.x,toward.z);
+            return;
+        }
+        // A blade bind should shift the stance, not launch both fighters off their feet.
+        double resistance=fighter.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE);
+        Vec3 push=toward.scale(-strength*.38*(1-resistance));
+        fighter.push(push.x,0,push.z);
+    }
+
     /** Only steer within weapon range, leaving pathfinding and target acquisition to vanilla. */
     public static void steer(Mob mob) {
-        LivingEntity target=mob.getTarget();
+        if (!BladeContact.armed(mob)) return;
+        LivingEntity target=HundredYearsWar.target(mob);
         if (target==null || !target.isAlive() || mob.isNoAi() || !mob.onGround() || !capable(mob)) return;
         Turn turn=turns.get(mob);
         Vec3 delta=target.position().subtract(mob.position()).multiply(1,0,1);

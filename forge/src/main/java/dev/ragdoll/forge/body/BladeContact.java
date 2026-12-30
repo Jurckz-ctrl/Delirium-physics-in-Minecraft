@@ -171,7 +171,7 @@ final class BladeContact {
         }
         if (move.pierces() || move==CHOP) {
             if(depth>.04) links.put(mob,new Link(a.getId(),a.getMainHandItem().getItem(),a.level().getGameTime(),
-                    move,part,M.mul(hit.local(),scale),point.subtract(origin),point));
+                    move,part,M.mul(hit.local(),scale),point.subtract(grip(a)),point));
         }
         return new Impact(HostEnvironment.xyz(forward.scale(.68).add(edge.scale(.78)).normalize()),cut);
     }
@@ -192,7 +192,9 @@ final class BladeContact {
         Vec3 error=goal.subtract(point);
         if(error.lengthSqr()>.85) return;
         Vec3 impulse=error.scale(48).subtract(point.subtract(link.previous).scale(20));
-        if(impulse.length()>14) impulse=impulse.normalize().scale(14);
+        // The pin acts on every tick. Keep its cumulative tug below a heavy impact on an upright defender.
+        double limit=body.uprightAt(mob.getY()) ? 3.5 : 14;
+        if(impulse.length()>limit) impulse=impulse.normalize().scale(limit);
         if(impulse.lengthSqr()>.01) body.shove(HostEnvironment.xyz(point),HostEnvironment.xyz(impulse),null);
         links.put(mob,new Link(link.id,link.item,link.start,link.motion,link.part,link.local,link.relative,point));
     }
