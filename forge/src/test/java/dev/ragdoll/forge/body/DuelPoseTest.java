@@ -44,8 +44,8 @@ class DuelPoseTest {
     @Test void longWeaponsKeepBothGripsOnTheShaft() {
         for (var weapon:DuelWeapon.values()) {
             if (!weapon.longGrip) continue;
-            for (var move:new BladeMotion[]{weapon.attack(.1f,false),weapon.attack(.9f,false),
-                    BladeMotion.GUARD,BladeMotion.PARRY}) for (boolean left:new boolean[]{false,true}) {
+            for (var move:new BladeMotion[]{weapon.attack(false),weapon.attack(true),
+                    BladeMotion.GUARD,BladeMotion.HIGH_GUARD,BladeMotion.PARRY}) for (boolean left:new boolean[]{false,true}) {
                 var path=new DuelPose.Path(move,.73f,-.2f,(float)weapon.length,left,true);
                 for (double age=0;age<=move.total;age+=.25) {
                     var frame=path.sample(Vec3.ZERO,BipedSize.ADULT,age);
@@ -76,18 +76,26 @@ class DuelPoseTest {
         }
     }
 
-    @Test void returnCutTravelsAcrossTheTargetAfterPlanting() {
-        var move=BladeMotion.RIPOSTE;
-        assertTrue(move.cuts());
-        assertFalse(move.pierces());
-        var path=new DuelPose.Path(move,0,0,1.12f,false);
-        var wind=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup);
-        var hit=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup+2);
-        var finish=path.sample(Vec3.ZERO,BipedSize.ADULT,move.end);
-        assertTrue(wind.blade().tip().x>.6 && finish.blade().tip().x<-.6);
-        assertTrue(hit.blade().tip().z< -1.6);
-        assertEquals(1,hit.step(),1e-6);
-        assertTrue(hit.hip().z<wind.hip().z);
+    @Test void swordDropsFromAboveTheHeadOnBothAttackAndCounter() {
+        for (boolean left:new boolean[]{false,true}) for (boolean counter:new boolean[]{false,true}) {
+            var move=DuelWeapon.SWORD.attack(counter);
+            assertTrue(move.cuts());
+            var path=new DuelPose.Path(move,0,0,1.12f,left);
+            var wind=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup);
+            var hit=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup+2);
+            var finish=path.sample(Vec3.ZERO,BipedSize.ADULT,move.end);
+            assertTrue(wind.blade().tip().y>2.55);
+            assertTrue(finish.blade().tip().y>.08 && finish.blade().tip().y<.4);
+            assertTrue(hit.blade().tip().z< -1.6);
+            assertEquals(1,hit.step(),1e-6);
+            assertTrue(hit.hip().z<wind.hip().z);
+            double last=Double.POSITIVE_INFINITY;
+            for(double t=move.windup;t<=move.end;t+=.1) {
+                var tip=path.sample(Vec3.ZERO,BipedSize.ADULT,t).blade().tip();
+                assertTrue(Math.abs(tip.x)<.15 && tip.y<=last);
+                last=tip.y;
+            }
+        }
     }
 
     @Test void edgeFollowsMovingWoundAndReleasesWithoutStretchingTheGrip() {

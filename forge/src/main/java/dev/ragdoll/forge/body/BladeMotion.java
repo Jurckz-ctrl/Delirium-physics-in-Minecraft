@@ -5,7 +5,7 @@ import net.minecraft.world.phys.Vec3;
 /** All times in server ticks. The blade travels from the loaded pose to follow-through only in the active interval. */
 public enum BladeMotion {
     SWING(5, 4, 7), SLASH(4, 4, 7), CHOP(7, 5, 9), THRUST(4, 3, 7), SPEAR(5, 4, 8),
-    RIPOSTE(3, 4, 6), GUARD(2, 10, 3), PARRY(2, 2, 4), STOP(0, 0, 0);
+    RIPOSTE(3, 4, 6), GUARD(2, 10, 3), HIGH_GUARD(2, 10, 3), PARRY(2, 2, 4), STOP(0, 0, 0);
 
     public final int windup, end, total;
     BladeMotion(int load, int active, int recover) {
@@ -13,6 +13,7 @@ public enum BladeMotion {
         end = load + active;
         total = end + recover;
     }
+    public boolean guards() { return this==GUARD || this==HIGH_GUARD; }
     public boolean pierces() { return this == THRUST || this == SPEAR; }
     public boolean cuts() { return this == SWING || this == SLASH || this == CHOP || this == RIPOSTE; }
     public boolean attacks() { return pierces() || cuts(); }
@@ -28,7 +29,7 @@ public enum BladeMotion {
     public Vec3 offset(Vec3 forward, double phase) {
         Vec3 side = new Vec3(-forward.z,0,forward.x).normalize();
         return switch(this) {
-            case SWING, RIPOSTE -> side.scale(-.59*phase).add(0,-.45*phase,0);
+            case SWING, RIPOSTE -> new Vec3(0,-.86*phase,0);
             case SLASH -> side.scale(.83*phase);
             case CHOP -> side.scale(-.42*phase).add(0,-.87*phase,0);
             case THRUST, SPEAR -> forward.scale(.68*phase);

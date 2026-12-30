@@ -121,13 +121,13 @@ public final class Duels {
         if (!(target instanceof LivingEntity b) || !BodyManager.isHost(a) || !BladeContact.armed(a)) return false;
         if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
-        BladeMotion move=DuelWeapon.of(a.getMainHandItem().getItem()).attack(a.getRandom().nextFloat(),false);
+        BladeMotion move=DuelWeapon.of(a.getMainHandItem().getItem()).attack(false);
         begin(a,b,move);
         if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
                 && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
                 && guard.getLookAngle().dot(a.position().subtract(guard.position()).normalize())>.25) {
             // Leave the defender free to finish its own attack unless it commits to a block.
-            if (guard.getRandom().nextFloat()<.32f) begin(guard,a,GUARD);
+            if (guard.getRandom().nextFloat()<.32f) begin(guard,a,move==SWING || move==CHOP ? HIGH_GUARD : GUARD);
         }
         return true;
     }
@@ -184,7 +184,7 @@ public final class Duels {
     private static void counter(Mob a, LivingEntity b) {
         if (!a.isNoAi() && HundredYearsWar.target(a)==b && capable(a) && a.hasLineOfSight(b)
                 && a.distanceToSqr(b)<4.84 && a.canAttack(b)) {
-            begin(a,b,DuelWeapon.of(a.getMainHandItem().getItem()).attack(0,true));
+            begin(a,b,DuelWeapon.of(a.getMainHandItem().getItem()).attack(true));
         }
     }
 
@@ -220,7 +220,7 @@ public final class Duels {
                 var pose=other.path.sample(root,targetSize,phase);
                 if (pose.weight()>.5) boxes=new DuelPose(other.path,pose,targetSize,root).state();
                 var defense=other.path.move();
-                if ((defense==GUARD || defense.attacks() && !other.spent) && defense.active(phase)) {
+                if ((defense.guards() || defense.attacks() && !other.spent) && defense.active(phase)) {
                     var guard=pose.blade();
                     clash=BladeContact.crossing(from,to,guard.hand(),clearEnd(b,guard.hand(),guard.tip()));
                 }
@@ -235,7 +235,7 @@ public final class Duels {
             Vec3 point=boxes==null ? boxHit(b.getBoundingBox(),from,to)
                     : entry==null ? null : HostEnvironment.vector(entry.world());
             if (clash!=null && (point==null || from.distanceTo(clash)<=from.distanceTo(point)+.06)) {
-                parry(level,a,b,other!=null && other.path.move()==GUARD,clash);
+                parry(level,a,b,other!=null && other.path.move().guards(),clash);
                 return;
             }
             if (point!=null) {
@@ -267,13 +267,13 @@ public final class Duels {
                 || !player.hasLineOfSight(defender)) return false;
         long age=level.getGameTime()-other.start;
         BladeMotion move=other.path.move();
-        if (!(move==GUARD || move.attacks()) || !move.active(age)) return false;
+        if (!(move.guards() || move.attacks()) || !move.active(age)) return false;
         var guard=other.path.sample(defender.position(),HostTypes.size(defender),age).blade();
         var blade=BladeContact.playerBlade(player,0);
         Vec3 point=BladeContact.crossing(blade.hand(),clearEnd(player,blade.hand(),blade.tip()),
                 guard.hand(),clearEnd(defender,guard.hand(),guard.tip()));
         if (point==null) return false;
-        parry(level,player,defender,move==GUARD,point);
+        parry(level,player,defender,move.guards(),point);
         return true;
     }
 

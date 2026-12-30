@@ -32,13 +32,13 @@ public enum DuelWeapon {
         };
     }
 
-    BladeMotion attack(float roll,boolean counter) {
+    BladeMotion attack(boolean counter) {
         return switch (this) {
             case NONE -> STOP;
             case AXE, GREAT_AXE -> CHOP;
             case PIKE, LANCE, TRIDENT -> SPEAR;
-            case GLAIVE -> counter || roll<.7f ? SLASH : SWING;
-            case SWORD -> counter ? RIPOSTE : roll<.45f ? SLASH : SWING;
+            case GLAIVE -> SLASH;
+            case SWORD -> counter ? RIPOSTE : SWING;
         };
     }
 }

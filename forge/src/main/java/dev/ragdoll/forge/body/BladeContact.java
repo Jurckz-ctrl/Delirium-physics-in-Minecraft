@@ -35,7 +35,6 @@ final class BladeContact {
                         Vec3 relative, Vec3 previous) {}
     private static final WeakHashMap<Mob,Link> links = new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Long> interrupted = new WeakHashMap<>();
-    private static final WeakHashMap<LivingEntity,Integer> swings = new WeakHashMap<>();
 
     static boolean staggered(Mob mob) {
         Link link=links.get(mob);
@@ -45,9 +44,9 @@ final class BladeContact {
     private static BladeMotion motion(LivingEntity a) {
         Item item = a.getMainHandItem().getItem();
         var weapon=DuelWeapon.of(item);
-        if (weapon!=DuelWeapon.SWORD) return weapon.attack(.5f,false);
+        if (weapon!=DuelWeapon.SWORD) return weapon.attack(false);
         if (a instanceof Player) return a.isSprinting() ? THRUST : a.isShiftKeyDown() ? SLASH : SWING;
-        return (swings.getOrDefault(a,0)&1)==0 ? SWING : SLASH;
+        return SWING;
     }
 
     private static Vec3 grip(LivingEntity a) {
@@ -124,7 +123,6 @@ final class BladeContact {
         if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1,null);
         var strike=Duels.contact(a,target);
         BladeMotion move=strike==null ? motion(a) : strike.motion();
-        swings.merge(a,1,Integer::sum);
         links.remove(mob);
         Vec3 point=HostEnvironment.vector(hit.world()), origin=strike==null ? grip(a) : strike.blade().hand();
         Vec3 forward=HostEnvironment.vector(incoming).normalize();

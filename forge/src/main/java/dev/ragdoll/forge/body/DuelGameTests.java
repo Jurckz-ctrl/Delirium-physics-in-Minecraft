@@ -81,7 +81,7 @@ public final class DuelGameTests {
         h.runAfterDelay(3,()->{
             b.setNoAi(false);
             b.setTarget(a);
-            Duels.begin(b,a,BladeMotion.GUARD);
+            Duels.begin(b,a,BladeMotion.HIGH_GUARD);
             Duels.begin(a,b,BladeMotion.SWING);
         });
         h.succeedWhen(()->{
@@ -225,7 +225,8 @@ public final class DuelGameTests {
             for(int i=0;i<2;i++) {
                 Zombie mob=fighters[i];
                 var move=Duels.current(mob);
-                h.assertTrue(!move.pierces(),"sword switched to a thrust");
+                h.assertTrue(!move.attacks() || move==BladeMotion.SWING || move==BladeMotion.RIPOSTE,
+                        "sword switched away from overhead cuts");
                 if (move.cuts() && move!=last[i]) cuts[i]++;
                 last[i]=move;
                 h.assertTrue(mob.getY()<floor+.12,"fighter hopped during exchange at "+mob.tickCount);

@@ -51,7 +51,7 @@ public final class DuelPose implements PoseSource {
             double elapsed=age-hit.phase(), release=hit.release(move);
             if (elapsed<0 || elapsed>=release || release<=0) return sample(feet,size,age);
             double enter=ease(elapsed/.85);
-            // The edge checks briefly, then continues sideways through the cut.
+            // The edge checks briefly, then continues along the cut.
             double hold=move.cuts() && move!=CHOP ? .34 : .52;
             double exit=ease((elapsed/release-hold)/(1-hold));
             Frame held=sample(feet,size,hit.phase()+elapsed*exit);
@@ -88,33 +88,46 @@ public final class DuelPose implements PoseSource {
             // Weapon aim and wrist path are independent of the torso twist.
             double x = .23, y = 1.19, z = .37, dx = -.28, dy = .58, dz = .8;
             if (move.cuts()) {
-                // The lead foot plants before the cut. Bring the diagonal grip across early
-                // so opposing blades can meet before the tips reach the other fighter.
                 double span = move.end-move.windup;
                 double turn = ease((age-move.windup+.85)/span);
-                double fist = ease((age-move.windup+(move==SWING?.83:.35))/span);
+                double fist = ease((age-move.windup+.35)/span);
                 double power = load*(1-recover);
-                boolean chop = move==CHOP, quick = move==RIPOSTE;
-                double width = chop?.28:quick?1.16:1.38;
-                double sweep = width*side*(1-2*across);
-                double reach = width*side*(1-2*fist);
-                double high = chop?1.32:move==SLASH?.14:quick?.56:.77;
-                double drop = chop?2.27:move==SLASH?.18:quick?.97:1.38;
-                double pitch = high-drop*across;
-                double elbow = high-drop*fist;
-                coil = side*(chop?.32:quick?.48:.66)*(2*turn-1)*power;
                 step = ease((age-move.windup+2.5)/3.5)*(1-recover);
                 lateral = hand*.042*(2*turn-1)*power;
                 shift = (.13*turn-.015)*power;
-                lean = .055+((chop?.32:.235)*turn-.055)*power;
+                lean = .055+((move==CHOP?.32:.235)*turn-.055)*power;
                 crouch = (.046+.046*turn)*power;
-                x = (move==SWING?.055:.12) + (chop?.38:.45)*Math.sin(reach);
-                y = 1.18 + .49*Math.sin(elbow);
-                // Keep the wrist out to the side during load and follow-through.
-                z = chop ? .34+.32*Math.cos(reach)*Math.cos(elbow) : .46+.23*Math.cos(reach);
-                dx = Math.sin(sweep)-.10;
-                dy = Math.sin(pitch)+slope;
-                dz = Math.cos(sweep)*Math.cos(pitch);
+                if (move==SWING || move==RIPOSTE) {
+                    // Raise the grip above the brow, then bring the edge down in the
+                    // opponent's sagittal plane. The wrist leads the tip into the cut.
+                    boolean quick=move==RIPOSTE;
+                    double high=quick ? 1.17 : 1.48;
+                    double arc=high+.72;
+                    double pitch=high-arc*across;
+                    double elbow=high-arc*fist;
+                    coil=(quick?.23:.32)*(2*turn-1)*power;
+                    x=.055+.12*(1-turn);
+                    y=1.21+.50*Math.sin(elbow);
+                    z=.32+.40*Math.cos(elbow);
+                    dx=-.08;
+                    dy=Math.sin(pitch)+slope;
+                    dz=Math.cos(pitch);
+                } else {
+                    boolean chop=move==CHOP;
+                    double width=chop?.28:1.38;
+                    double sweep=width*side*(1-2*across);
+                    double reach=width*side*(1-2*fist);
+                    double high=chop?1.32:.14, drop=chop?2.27:.18;
+                    double pitch=high-drop*across;
+                    double elbow=high-drop*fist;
+                    coil=side*(chop?.32:.66)*(2*turn-1)*power;
+                    x=.12+(chop?.38:.45)*Math.sin(reach);
+                    y=1.18+.49*Math.sin(elbow);
+                    z=chop ? .34+.32*Math.cos(reach)*Math.cos(elbow) : .46+.23*Math.cos(reach);
+                    dx=Math.sin(sweep)-.10;
+                    dy=Math.sin(pitch)+slope;
+                    dz=Math.cos(sweep)*Math.cos(pitch);
+                }
             } else if (move==SPEAR) {
                 // The rear hand drives from the hip while the lead shoulder guides the point.
                 coil=.18*wind-.38*drive;
@@ -133,8 +146,13 @@ public final class DuelPose implements PoseSource {
                 dx = -.13-.05*wind;
                 dy = slope+.2*wind;
                 dz = 1;
-            } else if (move==GUARD) {
-                x=.32; y=.90; z=.49; dx=-.73; dy=.68; dz=.09;
+            } else if (move.guards()) {
+                // Catch a descending blade above the brow. Keep the lower line for thrusts.
+                if (move==HIGH_GUARD) {
+                    x=.34; y=1.51; z=.49; dx=-.76; dy=.64; dz=.23;
+                } else {
+                    x=.32; y=.90; z=.49; dx=-.73; dy=.68; dz=.09;
+                }
                 coil=.15; lean=.08; shift=.02; step=0; crouch=.06*weight;
             } else if (move==PARRY) {
                 // Absorb the bind through the elbow and knees, keeping the feet down.
