@@ -1,5 +1,6 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.NmBody;
 import dev.ragdoll.physics.Skeleton;
 import dev.ragdoll.pose.M;
@@ -33,11 +34,16 @@ final class BladeContact {
         return source.getDirectEntity() instanceof LivingEntity a && a == source.getEntity() && armed(a) ? a : null;
     }
 
-    private record Link(int id, Item item, long start, BladeMotion motion, int part,
-                        double[] local, Vec3 relative, Vec3 previous) {}
+    private record Link(int id, Item item, long start, BladeMotion motion, BladeHit hit,
+                        Vec3 relative, Vec3 previous) {}
     private static final WeakHashMap<Mob,Link> links = new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Long> interrupted = new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Integer> swings = new WeakHashMap<>();
+
+    static boolean staggered(Mob mob) {
+        Link link=links.get(mob);
+        return link!=null && mob.level().getGameTime()-link.start<4;
+    }
 
     private static BladeMotion motion(LivingEntity a) {
         Item item = a.getMainHandItem().getItem();
@@ -119,10 +125,10 @@ final class BladeContact {
         return part & ~1;
     }
 
-    record Impact(double[] direction, int cut) {}
+    record Impact(double[] direction, int cut, Vec3 incision) {}
     static Impact strike(Entity target, NmBody body, DamageSource source, float damage, Wounds.Entry hit, double[] incoming) {
         LivingEntity a=attacker(source);
-        if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1);
+        if (a==null || hit==null || !(target instanceof Mob mob) || !(target.level() instanceof ServerLevel)) return new Impact(incoming,-1,null);
         var strike=Duels.contact(a,target);
         BladeMotion move=strike==null ? motion(a) : strike.motion();
         swings.merge(a,1,Integer::sum);
@@ -133,22 +139,29 @@ final class BladeContact {
         double scale=body.size().part(part);
         double distance=origin.distanceTo(point);
         double depth=depth(move==CHOP,damage,distance-(move==SPEAR?.45:0));
-        if (depth<=.01) return new Impact(incoming,-1);
+        if (depth<=.01) return new Impact(incoming,-1,null);
         double[] state=body.renderState();
         int i=part*7+3;
-        double[] q={state[i],state[i+1],state[i+2],state[i+3]};
+        double[] q=strike!=null ? strike.rotation() : new double[]{state[i],state[i+1],state[i+2],state[i+3]};
         double length=thickness(hit.local(),hit.localDir(),Skeleton.LMIN[part],Skeleton.LMAX[part],scale);
-        if (move.cuts()) depth=Math.min(depth,Math.min(.16,length));
+        // First contact of a transverse cut has almost no length along the blade ray.
+        // Measure its bite along the sweep, independently of axial thrust penetration.
+        if (move.cuts()) depth=Math.min(depth,.16*scale);
         if (move.pierces() && length>.015 && depth>length+.025) {
             double[] exit=M.add(hit.world(),M.mul(M.rot(q,hit.localDir()),length));
             Wounds.bleed(target,exit,incoming,.32);
-            Bleeding.trauma(target,body,new Wounds.Entry(part,exit,M.add(hit.local(),
-                    M.mul(hit.localDir(),length/scale)),hit.localDir()),damage,"blade",1.1f);
+            Bleeding.blade(target,body,part,M.add(hit.local(),M.mul(hit.localDir(),length/scale)),
+                    damage,Vec3.ZERO);
         }
         Vec3 velocity=strike!=null ? strike.velocity()
                 : move.offset(forward,1).scale(20.0/(move.duration()*.30)).add(a.getDeltaMovement().scale(20));
         Vec3 edge=velocity.normalize();
+        Vec3 local=HostEnvironment.vector(hit.local()).scale(scale);
+        Vec3 inset=move.cuts() ? BladeHit.cutInset(part,local,scale,
+                HostEnvironment.vector(M.rot(M.qConj(q),HostEnvironment.xyz(edge))),depth)
+                : HostEnvironment.vector(hit.localDir()).scale(depth);
         int cut=-1;
+        Vec3 incision=Vec3.ZERO;
         if (move.cuts()) {
             double[] tangent=M.rot(M.qConj(q),HostEnvironment.xyz(edge));
             int normal=0;
@@ -158,37 +171,56 @@ final class BladeContact {
                 if(gap<nearest) { nearest=gap; normal=k; }
             }
             tangent[normal]=0;
-            for(int j=-2;j<=2;j++) {
-                if(j==0) continue;
-                double[] local=M.add(hit.local(),M.mul(tangent,j*.045/scale));
-                boolean inside=true;
-                for(int k=0;k<3;k++) inside &= local[k]>=Skeleton.LMIN[part][k]-1e-5 && local[k]<=Skeleton.LMAX[part][k]+1e-5;
-                if(inside) BloodMarks.addSource(target,part,M.mul(local,scale),scale,false,"slash",0,.78f);
-            }
+            // Store one oriented wound in model pixels, with a single bleeding source.
+            incision=HostEnvironment.vector(tangent).normalize().scale(Math.min(5,1.6+inset.length()*20/scale));
+            if (incision.lengthSqr()<1e-6) incision=normal==1 ? new Vec3(1.6,0,0) : new Vec3(0,1.6,0);
             double across=Math.hypot(tangent[0],tangent[2]);
-            cut=cutPart(part,hit.local()[1],depth,velocity.length(),across,damage);
+            cut=cutPart(part,hit.local()[1],inset.length(),velocity.length(),across,damage);
 
         }
-        if (move.pierces() || move==CHOP) {
-            if(depth>.04) links.put(mob,new Link(a.getId(),a.getMainHandItem().getItem(),a.level().getGameTime(),
-                    move,part,M.mul(hit.local(),scale),point.subtract(grip(a)),point));
+        Vec3 impulse=forward.scale(.68).add(edge.scale(.78)).normalize();
+        if (inset.length()>.02) {
+            float phase=strike==null ? -1 : (float)strike.phase();
+            float fraction=strike==null ? 1 : (float)Math.min(1,distance/strike.blade().hand().distanceTo(strike.blade().tip()));
+            double power=Math.min(1.2,.48+.055*damage+.015*Math.min(15,velocity.length()));
+            BladeHit hitData=new BladeHit(part,local,inset,impulse.scale(power),phase,fraction);
+            long now=a.level().getGameTime();
+            Net.toTracking(mob,new Net.Impact(a.getId(),mob.getId(),now,hitData));
+            if (strike!=null || move.pierces() || move==CHOP) {
+                links.put(mob,new Link(a.getId(),a.getMainHandItem().getItem(),now,
+                        move,hitData,point.subtract(grip(a)),point));
+            }
         }
-        return new Impact(HostEnvironment.xyz(forward.scale(.68).add(edge.scale(.78)).normalize()),cut);
+        return new Impact(HostEnvironment.xyz(impulse),cut,incision);
     }
 
     static void tick(Mob mob,NmBody body) {
         Link link=links.remove(mob);
         if(link==null) return;
         long age=mob.level().getGameTime()-link.start;
-        if(!mob.isAlive() || age<0 || age>=link.motion.duration() || (body.severedMask() & (1<<link.part))!=0
+        BladeHit hit=link.hit;
+        boolean duel=hit.phase()>=0;
+        double elapsed=age+(duel ? Math.ceil(hit.phase())-hit.phase() : 0);
+        double duration=duel ? hit.release(link.motion) : link.motion.duration();
+        if(!mob.isAlive() || age<0 || elapsed>=duration || (body.severedMask() & (1<<hit.part()))!=0
                 || !(mob.level().getEntity(link.id) instanceof LivingEntity a) || !a.isAlive()
                 || a.getMainHandItem().getItem()!=link.item || !a.hasLineOfSight(mob)) return;
-        Vec3 point=HostEnvironment.vector(Bleeding.world(body.renderState(),link.part,link.local));
+        if (duel && (!(a instanceof Mob attacker) || !Duels.continuing(attacker,mob,link.start-(long)Math.ceil(hit.phase())))) return;
+        double[] state=body.renderState();
+        Vec3 point=HostEnvironment.vector(Bleeding.world(state,hit.part(),HostEnvironment.xyz(hit.local())));
         Vec3 hand=grip(a);
         if(point.distanceTo(hand)>(link.motion==SPEAR?2.2:1.75)) return;
-        double t=(double)age/link.motion.duration();
-        double travel=link.motion==CHOP ? -.36*clamp((t-.4)*2.5) : (link.motion==SPEAR?.44:.19)*BladeMotion.ease(t*3)*BladeMotion.ease((1-t)*3);
+        double t=elapsed/duration;
+        double travel=link.motion==CHOP ? -.24*clamp((t-.48)*2.5) : (link.motion==SPEAR?.44:.19)*BladeMotion.ease(t*3)*BladeMotion.ease((1-t)*3);
         Vec3 goal=hand.add(link.relative).add(a.getLookAngle().scale(travel));
+        if (duel) {
+            Vec3 anchor=HostEnvironment.vector(Bleeding.world(state,hit.part(),HostEnvironment.xyz(hit.local().add(hit.inset()))));
+            var frame=Duels.embedded((Mob)a,hit,anchor);
+            goal=point.add(frame.blade().at(hit.fraction()).subtract(anchor));
+            goal=goal.add(hit.force().scale(.10*BladeMotion.ease(t*4)*(1-BladeMotion.ease((t-.45)*2))));
+            if (link.motion==SPEAR) goal=goal.add(a.getLookAngle().scale(travel));
+            if (link.motion==CHOP) goal=goal.add(a.getLookAngle().scale(travel));
+        }
         Vec3 error=goal.subtract(point);
         if(error.lengthSqr()>.85) return;
         Vec3 impulse=error.scale(48).subtract(point.subtract(link.previous).scale(20));
@@ -196,6 +228,6 @@ final class BladeContact {
         double limit=body.uprightAt(mob.getY()) ? 3.5 : 14;
         if(impulse.length()>limit) impulse=impulse.normalize().scale(limit);
         if(impulse.lengthSqr()>.01) body.shove(HostEnvironment.xyz(point),HostEnvironment.xyz(impulse),null);
-        links.put(mob,new Link(link.id,link.item,link.start,link.motion,link.part,link.local,link.relative,point));
+        links.put(mob,new Link(link.id,link.item,link.start,link.motion,hit,link.relative,point));
     }
 }

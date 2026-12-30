@@ -3,6 +3,8 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.entity.PoseSource;
 import dev.ragdoll.forge.body.BladeMotion;
+import dev.ragdoll.forge.body.BladeHit;
+import dev.ragdoll.forge.body.HostTypes;
 import dev.ragdoll.forge.body.DuelPose;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.physics.BipedSize;
@@ -15,7 +17,8 @@ import java.util.WeakHashMap;
 
 /** Render the same fixed-length weapon and joint chain sampled on the server. */
 public final class BladePose implements PoseSource {
-    private record Action(Net.Blade current, Net.Blade previous) {}
+    private record Action(Net.Blade current, Net.Blade previous, Net.Impact impact) {}
+    private static final WeakHashMap<LivingEntity,Net.Impact> reactions=new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity, Action> actions = new WeakHashMap<>();
     private final PoseSource base;
     private final DuelPose pose;
@@ -31,11 +34,49 @@ public final class BladePose implements PoseSource {
         if (msg.path().move()==BladeMotion.STOP) actions.remove(a);
         else {
             var old=actions.get(a);
-            actions.put(a,new Action(msg,old==null ? null : old.current));
+            actions.put(a,new Action(msg,old==null ? null : old.current,null));
         }
     }
 
+    public static void receive(Net.Impact msg) {
+        var level=Minecraft.getInstance().level;
+        if (level==null || !(level.getEntity(msg.victim()) instanceof LivingEntity victim)) return;
+        reactions.put(victim,msg);
+        if (msg.hit().phase()<0 || !(level.getEntity(msg.attacker()) instanceof LivingEntity a)) return;
+        var action=actions.get(a);
+        if (action!=null && msg.tick()-action.current.start()==Math.ceil(msg.hit().phase()))
+            actions.put(a,new Action(action.current,action.previous,msg));
+    }
+
+    private static PoseSource recoil(LivingEntity a,PoseSource base,float delta) {
+        var impact=reactions.get(a);
+        if (impact==null) return base;
+        double age=a.level().getGameTime()-impact.tick()+delta;
+        if (age>=BladeHit.REACTION_TICKS || !a.isAlive() || ClientBodies.severed(a.getId())!=0) {
+            reactions.remove(a);
+            return base;
+        }
+        return impact.hit().react(base,delta,age);
+    }
+
+    private static DuelPose.Frame sample(LivingEntity a,Action action,Vec3 feet,BipedSize size,double age,float delta) {
+        var path=action.current.path();
+        var impact=action.impact;
+        if (impact!=null && age-impact.hit().phase()<impact.hit().release(path.move())
+                && a.level().getEntity(impact.victim()) instanceof LivingEntity victim
+                && victim.isAlive() && reactions.get(victim)==impact && ClientBodies.severed(victim.getId())==0
+                && a.distanceToSqr(victim)<9) {
+            var tracked=ClientBodies.get(victim.getId());
+            if (tracked!=null) {
+                var pose=recoil(victim,PoseSource.sized(tracked,HostTypes.size(victim)),delta);
+                return path.embedded(feet,size,age,impact.hit(),impact.hit().anchor(pose,delta));
+            }
+        }
+        return path.sample(feet,size,age);
+    }
+
     public static PoseSource apply(LivingEntity a, PoseSource base, float delta) {
+        base=recoil(a,base,delta);
         var action=actions.get(a);
         if (action==null) return base;
         var msg=action.current;
@@ -53,7 +94,7 @@ public final class BladePose implements PoseSource {
             var held=old.path().sample(feet,base.size(),msg.start()-old.start());
             base=new DuelPose(old.path(),held,base.size(),feet);
         }
-        var frame=path.sample(feet,base.size(),age);
+        var frame=sample(a,action,feet,base.size(),age,delta);
         return new BladePose(base,new DuelPose(path,frame,base.size(),feet));
     }
 

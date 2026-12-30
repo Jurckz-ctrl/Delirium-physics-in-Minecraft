@@ -19,6 +19,28 @@ public final class DuelPose implements PoseSource {
     public record Path(BladeMotion move, float yaw, float slope, float length, boolean left) {
         public Vec3 forward() { return new Vec3(-Math.sin(yaw),0,-Math.cos(yaw)); }
 
+        /** Keep a fixed-length edge at the moving wound, then let the arm finish its stroke.
+         * The same reach limit as the ordinary swing prevents stretching a disconnected hand. */
+        public Frame embedded(Vec3 feet, BipedSize size, double age, BladeHit hit, Vec3 anchor) {
+            double elapsed=age-hit.phase(), release=hit.release(move);
+            if (elapsed<0 || elapsed>=release || release<=0) return sample(feet,size,age);
+            double enter=ease(elapsed/.85);
+            double exit=ease((elapsed/release-.52)/.48);
+            Frame held=sample(feet,size,hit.phase()+elapsed*exit);
+            Vec3 grip=held.blade.hand();
+            Vec3 ray=held.blade.tip().subtract(grip).normalize();
+            Vec3 error=anchor.subtract(held.blade.at(hit.fraction()));
+            double mix=enter*(1-exit)*(1-ease((error.length()/size.body-.48)/.48));
+            if (mix<=0) return held;
+            Vec3 shoulder=held.neck.add(rotate(held.chest,new Vec3(held.hand*.3125,-.125,0).scale(size.body)));
+            Vec3 goal=limit(grip,grip.add(error),.32*size.body);
+            Vec3 hand=limit(shoulder,grip.lerp(goal,mix),.65*size.body);
+            Vec3 direction=ray.lerp(anchor.subtract(hand).normalize(),mix).normalize();
+            if (direction.lengthSqr()<.5) direction=ray;
+            Blade blade=new Blade(hand,hand.add(direction.scale(length)));
+            return new Frame(held.hip,held.neck,held.chest,held.facing,blade,held.step,held.weight,held.hand);
+        }
+
         public Frame sample(Vec3 feet, BipedSize size, double age) {
             double scale = size.body;
             int hand = left ? -1 : 1;

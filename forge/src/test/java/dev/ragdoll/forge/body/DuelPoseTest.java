@@ -72,6 +72,37 @@ class DuelPoseTest {
         assertTrue(hit.hip().z<wind.hip().z);
     }
 
+    @Test void edgeFollowsMovingWoundAndReleasesWithoutStretchingTheGrip() {
+        for(boolean left:new boolean[]{false,true}) {
+            var path=new DuelPose.Path(BladeMotion.SLASH,0,0,1.12f,left);
+            var size=BipedSize.ADULT;
+            var start=path.sample(Vec3.ZERO,size,6);
+            var hit=new BladeHit(Skeleton.BODY,Vec3.ZERO,new Vec3(.1,0,0),new Vec3(1,0,0),6,.7f);
+            var anchor=start.blade().at(.7).add(left?-.08:.08,0,.07);
+            var held=path.embedded(Vec3.ZERO,size,7.5,hit,anchor);
+            assertEquals(0,held.blade().at(.7).distanceTo(anchor),1e-5);
+            assertEquals(path.length(),held.blade().hand().distanceTo(held.blade().tip()),1e-5);
+            var pose=new DuelPose(path,held,size,Vec3.ZERO);
+            var grip=point(pose,left?Skeleton.L_LARM:Skeleton.R_LARM,left?-6:6,-12,-2);
+            assertEquals(0,held.blade().hand().distanceTo(grip),1e-5);
+            var free=path.embedded(Vec3.ZERO,size,11,hit,anchor);
+            assertEquals(path.sample(Vec3.ZERO,size,11).blade(),free.blade());
+        }
+    }
+
+    @Test void hitMovesTheChestButKeepsBothLegsPlanted() {
+        var path=new DuelPose.Path(BladeMotion.GUARD,0,0,1.12f,false);
+        var base=new DuelPose(path,path.sample(Vec3.ZERO,BipedSize.ADULT,3),BipedSize.ADULT,Vec3.ZERO);
+        var hit=new BladeHit(Skeleton.BODY,Vec3.ZERO,Vec3.ZERO,new Vec3(1,0,0),5,.8f);
+        var shifted=hit.react(base,0,2);
+        assertTrue(hit.anchor(shifted,0).x-hit.anchor(base,0).x>.15);
+        for(int leg=Skeleton.R_THIGH;leg<Skeleton.PARTS;leg++) {
+            var probe=new BladeHit(leg,Vec3.ZERO,Vec3.ZERO,Vec3.ZERO,0,0);
+            assertEquals(probe.anchor(base,0),probe.anchor(shifted,0));
+        }
+        assertSame(base,hit.react(base,0,BladeHit.REACTION_TICKS));
+    }
+
     @Test void bladeDoesNotTeleportWithOpponent() {
         var path=new DuelPose.Path(BladeMotion.SLASH,0,0,1.12f,false);
         var start=path.sample(Vec3.ZERO,BipedSize.ADULT,4);

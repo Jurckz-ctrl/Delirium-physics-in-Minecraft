@@ -9,6 +9,7 @@ import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.phys.Vec3;
 import dev.ragdoll.forge.BloodOptions;
 import dev.ragdoll.forge.net.Net;
 
@@ -76,6 +77,19 @@ public final class Bleeding {
         double[] state=body.renderState(); int o=part*7;
         double[] q={state[o+3],state[o+4],state[o+5],state[o+6]};
         double[] local=M.rot(M.qConj(q),M.sub(point,new double[]{state[o],state[o+1],state[o+2]}));
+        addLocal(owner,body,part,local,ticks,cut,kind,traumaRadius,null);
+    }
+
+    // A duel can hit the drawn guard pose before the physical body has followed it.
+    // Preserve the ray's bone coordinates instead of projecting the world point a second time.
+    static void blade(Entity owner,NmBody body,int part,double[] local,float damage,Vec3 incision) {
+        boolean puncture=incision.lengthSqr()==0;
+        addLocal(owner,body,part,M.mul(local,body.size().part(part)),hitDuration(damage),false,
+                puncture ? "stab" : "slash",puncture ? 1.1f : 1.65f,incision);
+    }
+
+    private static void addLocal(Entity owner,NmBody body,int part,double[] local,int ticks,boolean cut,
+                                 String kind,float traumaRadius,Vec3 incision) {
         if (!Double.isFinite(local[0] + local[1] + local[2])) return;
         if (ImpactMaterial.of(owner).isBone()) {
             BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,0,traumaRadius);
@@ -88,11 +102,11 @@ public final class Bleeding {
         wound.putDouble("X",local[0]);wound.putDouble("Y",local[1]);wound.putDouble("Z",local[2]);
         appendSource(wounds,wound);owner.getPersistentData().put(KEY,wounds);
         if(!owner.getPersistentData().contains(RESERVE))owner.getPersistentData().putDouble(RESERVE,1);
-        long seed=BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,continuous ? ticks : 0,traumaRadius);
+        long seed=BloodMarks.addSource(owner,part,local,body.size().part(part),cut,kind,continuous ? ticks : 0,traumaRadius,incision);
         if (!continuous) return;
         wound.putInt("Total", ticks);
         wound.putLong("Until", owner.level().getGameTime() + ticks);
-        wound.putInt("NextDrop", 8);
+        wound.putInt("NextDrop", incision==null ? 8 : 3);
         wound.putLong("Source",seed);
         double scale=16/body.size().part(part);
         wound.put("Flow",BloodRunoff.start(part,new double[]{-local[0]*scale,-local[1]*scale,local[2]*scale}).save());

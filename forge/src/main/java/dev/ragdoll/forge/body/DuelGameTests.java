@@ -150,6 +150,16 @@ public final class DuelGameTests {
         h.runAfterDelay(14,()->{
             h.assertTrue(Math.abs(b.getX()-x)<.05 && b.getZ()-z<.06,"attacker dodged during recovery");
             h.assertTrue(a.getHealth()<a.getMaxHealth(),"close swing missed");
+            var marks=BloodMarks.data(a).getList("Marks",10);
+            var wounds=a.getPersistentData().getList(Bleeding.KEY,10);
+            h.assertTrue(!marks.isEmpty() && !wounds.isEmpty(),"cut left no bleeding wound");
+            var mark=marks.getCompound(0);
+            var wound=wounds.getCompound(0);
+            h.assertTrue(mark.getString("Kind").equals("slash") && mark.contains("CutX"),"missing oriented cut");
+            h.assertTrue(mark.getInt("Part")==wound.getInt("Part")
+                    && Math.abs(mark.getDouble("X")+16*wound.getDouble("X"))<1e-5
+                    && Math.abs(mark.getDouble("Y")+16*wound.getDouble("Y"))<1e-5
+                    && Math.abs(mark.getDouble("Z")-16*wound.getDouble("Z"))<1e-5,"blood source moved off the cut");
             h.succeed();
         });
     }
@@ -162,7 +172,9 @@ public final class DuelGameTests {
         h.runAfterDelay(13,()->{
             h.assertTrue(b.getHealth()<b.getMaxHealth(),"host never received delayed damage");
             h.assertTrue(BodyManager.hasBody(b),"no native reaction");
-            h.assertTrue(!BloodMarks.data(b).getList("Marks",10).isEmpty(),"no localized wound");
+            var marks=BloodMarks.data(b).getList("Marks",10);
+            h.assertTrue(!marks.isEmpty() && marks.getCompound(0).getString("Kind").equals("stab"),"missing puncture");
+            h.assertTrue(!b.getPersistentData().getList(Bleeding.KEY,10).isEmpty(),"puncture did not bleed");
             h.succeed();
         });
     }

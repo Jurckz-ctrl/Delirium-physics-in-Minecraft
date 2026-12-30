@@ -2087,7 +2087,10 @@ public final class BodyManager {
                 }
             }
             Wounds.Entry wound = contact == null ? Wounds.entry(state, e, l, 6, b.size()) : contact;
-            Bleeding.impact(owner, b, wound, amount, BloodMarks.kind(source));
+            if (wound!=null && blade.incision()!=null) {
+                LimbInjuries.hit(owner,wound.part(),amount);
+                Bleeding.blade(owner,b,wound.part(),wound.local(),amount,blade.incision());
+            } else Bleeding.impact(owner, b, wound, amount, BloodMarks.kind(source));
             if (contact == null) Wounds.bleedAt(owner, state, e, l, b.lastHit, 0.4, b.size());
             else Wounds.bleed(owner, contact.world(), l, 0.4);
             if (blade.cut() >= 0 && owner instanceof Mob mob && Dismemberment.cut(mob, blade.cut(), source)

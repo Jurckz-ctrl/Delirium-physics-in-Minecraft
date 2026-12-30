@@ -110,6 +110,12 @@ public final class BodyBlood {
                 // The wound keeps soaking cloth after the leading tip moves on.
                 drawSoakedPatch(surface,buffers,seed,1.25f+2.15f*absorption(mark,age),fresh,pixelStyle,true);
             }
+            if (mark.contains("CutX") && !mark.getBoolean("Armor")) {
+                var vertices=buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
+                drawIncision(surface,vertices,mark,age,fresh,showWounds,pixelStyle);
+                if (!mark.contains("BleedFor")) drawFlow(surface,waist,vertices,kind,seed,age,fresh,true);
+                continue;
+            }
             if (pixelStyle) {
                 var vertices = buffers.getBuffer(BloodRenderLayer.layer(WHITE_TEXTURE));
                 float spread = mark.getBoolean("Trauma") ? Mth.clamp(mark.getFloat("Radius") / 1.45f, .55f, 2.2f) : 1;
@@ -122,6 +128,30 @@ public final class BodyBlood {
                     drawFlow(surface, waist, buffers.getBuffer(BloodRenderLayer.layer(BLOOD_TEXTURE)), kind, seed, age, fresh, false);
                 }
             }
+        }
+    }
+
+    /** A tapered slit or a single puncture on the contacted face. Surface clips at the joint. */
+    private static void drawIncision(Surface s,VertexConsumer vertices,CompoundTag mark,long age,
+                                     float fresh,boolean wound,boolean pixel) {
+        double[] cut={mark.getFloat("CutX"),mark.getFloat("CutY"),mark.getFloat("CutZ")};
+        double du=cut[s.u], dv=cut[s.v];
+        double extent=Math.min(6,Math.hypot(du,dv));
+        if (!Double.isFinite(extent)) return;
+        boolean stab=extent<.1;
+        double sweep=Math.min(1,(age+1)/3.0);
+        int steps=stab ? 0 : (int)Math.ceil(extent*(pixel ? 2 : 4));
+        double wet=Math.min(1,age/12.0)*fresh;
+        for (int k=0;k<=steps;k++) {
+            double t=stab ? 0 : (double)k/steps;
+            double along=(t-.2)*sweep;
+            double u=s.point[s.u]+du*along, v=s.point[s.v]+dv*along;
+            if (pixel) { u=s.texelU(u)+.5; v=s.texelV(v)+.5; }
+            double taper=stab ? 1 : .42+.58*Math.sin(Math.PI*t);
+            double width=(pixel ? .5 : stab ? .48 : .29)*taper;
+            double rim=width+.25+.38*wet*taper;
+            s.quad(vertices,u-rim,v-rim,u+rim,v+rim,.031,.24f+.35f*fresh,.012f,.014f,.78f);
+            if (wound) s.quad(vertices,u-width,v-width,u+width,v+width,.042,.105f,.004f,.009f,.98f);
         }
     }
 

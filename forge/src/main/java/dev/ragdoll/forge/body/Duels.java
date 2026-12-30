@@ -49,7 +49,7 @@ public final class Duels {
 
     // Valid only during the synchronous vanilla hit. Never reuse a contact for thorns or another victim.
     record Contact(Mob attacker, LivingEntity victim, BladeMotion motion, DuelPose.Blade blade,
-                   Vec3 velocity, Wounds.Entry entry) {}
+                   Vec3 velocity, Wounds.Entry entry, double phase, double[] rotation) {}
     private static Contact resolving;
     static Contact contact(Entity a, Entity b) {
         return resolving!=null && resolving.attacker==a && resolving.victim==b ? resolving : null;
@@ -58,6 +58,7 @@ public final class Duels {
 
     private static boolean capable(Mob mob) {
         return mob.isAlive() && BodyManager.isHost(mob) && BladeContact.armed(mob)
+                && !BladeContact.staggered(mob)
                 && !mob.isSleeping() && !mob.isUsingItem() && !mob.isInWater() && !mob.onClimbable()
                 && !BodyManager.isRecoveringFromHit(mob) && !LimbInjuries.blocksMelee(mob)
                 && mob.getPersistentData().getInt(Dismemberment.KEY)==0;
@@ -68,6 +69,17 @@ public final class Duels {
         if (item instanceof AxeItem) return CHOP;
         if (range>(armedTarget ? 1.85 : 1.65)) return THRUST;
         return roll<.45f ? SLASH : SWING;
+    }
+
+    static boolean continuing(Mob attacker, Mob target, long started) {
+        Turn turn=turns.get(attacker);
+        return turn!=null && turn.spent && turn.start==started && turn.opponent==target.getId();
+    }
+
+    static DuelPose.Frame embedded(Mob attacker, BladeHit hit, Vec3 anchor) {
+        Turn turn=turns.get(attacker);
+        return turn.path.embedded(attacker.position(),HostTypes.size(attacker),
+                attacker.level().getGameTime()-turn.start,hit,anchor);
     }
 
     static BladeMotion current(Mob mob) {
@@ -94,7 +106,7 @@ public final class Duels {
         if (a.level().isClientSide || applying(a,target)) return false;
         if (turns.containsKey(a)) return true;
         if (!(target instanceof LivingEntity b) || !BodyManager.isHost(a) || !BladeContact.armed(a)) return false;
-        if (!capable(a)) return BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
+        if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
         double range=a.distanceTo(b)/HostTypes.size(a).body;
         BladeMotion move=choose(a.getMainHandItem().getItem(),range,BladeContact.armed(b),a.getRandom().nextFloat());
@@ -220,7 +232,9 @@ public final class Duels {
                 Vec3 velocity=weapon.at(fraction).subtract(last.at(fraction)).scale(20*samples);
                 turn.spent=true;
                 Contact previous=resolving;
-                resolving=new Contact(a,b,turn.path.move(),weapon,velocity,entry);
+                int offset=entry==null ? 0 : entry.part()*7+3;
+                double[] rotation=entry==null ? null : java.util.Arrays.copyOfRange(boxes,offset,offset+4);
+                resolving=new Contact(a,b,turn.path.move(),weapon,velocity,entry,age-1+t,rotation);
                 try {
                     a.doHurtTarget(b);
                 } finally {
