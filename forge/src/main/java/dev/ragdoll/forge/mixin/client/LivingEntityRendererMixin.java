@@ -42,7 +42,7 @@ public abstract class LivingEntityRendererMixin {
         if (entity.isInvisible()) return;
         PoseSource physical = animated ? AnimatedPose.base(entity, partialTick)
                 : PoseSource.sized(tracked, HostTypes.size(entity));
-        PoseSource pose = animated ? physical
+        PoseSource pose = animated && !dev.ragdoll.forge.client.BladePose.active(entity, partialTick) ? physical
                 : CombatPose.apply(physical, tracked, entity, partialTick);
         if (experimental) pose = AnimatedPose.transition(entity, pose, !animated, partialTick);
         @SuppressWarnings("unchecked")

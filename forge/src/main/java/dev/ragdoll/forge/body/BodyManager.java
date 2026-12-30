@@ -961,6 +961,7 @@ public final class BodyManager {
         boolean injured = LimbInjuries.update(mob, b);
         // A cancelled equipment drop may have synchronously transferred this body to a corpse.
         if (ACTIVE.get(mob) != h || !mob.isAlive()) return null;
+        BladeContact.tick(mob,b);
         Bleeding.tick(mob,b);
         if (!injured && h.locomotion && b.severedMask() == 0 && (HostTypes.usesNativePose(mob) || HostTypes.swimming(mob))) return null;
         if(mob.tickCount%20==0) Dismemberment.save(mob,b);
@@ -1724,6 +1725,13 @@ public final class BodyManager {
         return Wounds.entry(body.renderState(), from, end, body.size());
     }
 
+    static void parry(Mob mob, Vec3 toward) {
+        Host host = ACTIVE.get(mob);
+        if (host == null) return;
+        host.react();
+        host.body.shove(null, HostEnvironment.xyz(toward.scale(-13)), null);
+    }
+
     private static Vec3 meleeOrigin(Entity attacker) {
         if (!(attacker instanceof Mob)) return attacker.getEyePosition();
         NmBody body = projectileBody(attacker);
@@ -1871,7 +1879,6 @@ public final class BodyManager {
                 h.lethalArrow = arrowImpact(mob, h.body, arrow);
             } else if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob), contact);
-                Dismemberment.hit(mob, source, amount, contact);
             } else {
                 Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
                         : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();
@@ -1996,7 +2003,8 @@ public final class BodyManager {
             if (attacker instanceof Player p && p.isSprinting()) k += SPRINT_BONUS;
             double[] e = {eye.x, eye.y, eye.z}, l = {look.x, look.y, look.z};
             double[] state = contact == null ? b.renderState() : null;
-            BladeContact.strike(owner, b, source, amount, contact);
+            var blade = BladeContact.strike(owner, b, source, amount, contact, l);
+            l = blade.direction();
             if (contact == null) b.meleeWithoutGuard(e, l, k);
             else b.meleeAtRenderPart(contact.part(), contact.world(), e, l, k);
             if (attacker instanceof LivingEntity living) {
@@ -2011,6 +2019,8 @@ public final class BodyManager {
             Bleeding.impact(owner, b, wound, amount, BloodMarks.kind(source));
             if (contact == null) Wounds.bleedAt(owner, state, e, l, b.lastHit, 0.4, b.size());
             else Wounds.bleed(owner, contact.world(), l, 0.4);
+            if (blade.cut() >= 0 && owner instanceof Mob mob && Dismemberment.cut(mob, blade.cut(), source)
+                    && blade.cut() >= Skeleton.R_THIGH) b.catchFall();
         }
     }
 

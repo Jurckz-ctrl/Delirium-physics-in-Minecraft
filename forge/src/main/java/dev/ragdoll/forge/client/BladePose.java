@@ -3,6 +3,7 @@ package dev.ragdoll.forge.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.forge.body.CombatMotion;
+import dev.ragdoll.forge.body.BladeMotion;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.Entity;
@@ -27,16 +28,19 @@ public final class BladePose {
         if (a != null) hits.put(a, new Strike(packet, a.tickCount));
     }
 
-    static CombatMotion.Frame follow(Entity a, CombatMotion.Frame base, boolean axe, float delta) {
+    public static boolean active(Entity entity, float delta) {
+        return twist(entity,delta) != 0;
+    }
+
+    static float twist(Entity a, float delta) {
         Strike strike = hits.get(a);
-        if (strike == null || ClientBodies.get(strike.packet.victim()) == null) return base;
-        float age = a.tickCount - strike.start + delta;
-        if (age < 0 || age >= 6) return base;
-        float drive = Math.min(1, age / 1.5f) * Math.min(1, (6-age)/3);
-        CombatMotion.Arm arm = axe
-                ? new CombatMotion.Arm(-1.75f + .65f*drive, -.18f, -.14f, -.55f + .4f*drive)
-                : new CombatMotion.Arm(-.88f - .53f*drive, -.24f, .03f, -.98f + .92f*drive);
-        return CombatMotion.blend(base, new CombatMotion.Frame(arm,base.support()), Math.min(1, drive*2));
+        return strike == null ? 0 : strike.packet.motion().twist(a.tickCount - strike.start + delta);
+    }
+
+    static CombatMotion.Frame follow(Entity a, CombatMotion.Frame base, float delta) {
+        Strike strike = hits.get(a);
+        if (strike == null) return base;
+        return strike.packet.motion().pose(base, a.tickCount - strike.start + delta);
     }
 
     static boolean place(Entity a, ItemStack stack, float delta, double x, double y, double z,
@@ -46,8 +50,9 @@ public final class BladePose {
         float age = a.tickCount - strike.start + delta;
         boolean axe = stack.getItem() instanceof AxeItem;
         Net.Blade packet = strike.packet;
+        if (packet.motion() == BladeMotion.PARRY || (packet.motion().cuts() && !axe)) return false;
         var target = ClientBodies.get(packet.victim());
-        if (age >= 6 || target == null || (!axe && !(stack.getItem() instanceof SwordItem))) {
+        if (a.level().getEntity(packet.victim()) == null || age >= packet.motion().duration() || target == null || (!axe && !(stack.getItem() instanceof SwordItem) && !(stack.getItem() instanceof net.minecraft.world.item.TridentItem))) {
             hits.remove(a);
             return false;
         }
@@ -55,17 +60,18 @@ public final class BladePose {
         Quaternionf q = new Quaternionf();
         target.lerpPart(packet.part(), delta, t, q);
         Vector3f axis = new Vector3f(packet.x(),packet.y(),packet.z())
-                .mul((float)target.size().part(packet.part())).rotate(q)
+                .mul((float)dev.ragdoll.forge.body.HostTypes.size(a.level().getEntity(packet.victim())).part(packet.part())).rotate(q)
                 .add((float)(t[0]-x),(float)(t[1]-y),(float)(t[2]-z)).sub(grip);
         float reach = axis.length();
-        if (reach < .15f || reach > 1.65f) return false;
+        if (reach < .15f || reach > (packet.motion()==BladeMotion.SPEAR ? 2.1f : 1.65f)) return false;
         axis.normalize();
 
-        float length = Math.max(.58f, Math.min(axe ? .93f : 1.18f, reach));
+        float length = Math.max(.58f, Math.min(axe ? .93f : packet.motion()==BladeMotion.SPEAR ? 1.65f : 1.18f, reach));
         // Vanilla handheld sprites run from lower left (grip) to upper right (tip).
         matrices.translate(grip.x,grip.y,grip.z);
         matrices.mulPose(new Quaternionf().rotationTo(1,0,0,axis.x,axis.y,axis.z));
-        matrices.translate(length * .32f,0,0);
+        float drive = packet.motion().drive(age);
+        matrices.translate(length * .32f - .24f * (1-drive),0,0);
         matrices.mulPose(new Quaternionf().rotateZ(-(float)Math.PI/4));
         float scale = length / 1.06f;
         matrices.scale(scale,scale,scale);

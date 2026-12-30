@@ -31,7 +31,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "15";
+    private static final String VERSION = "16";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -221,13 +221,14 @@ public final class Net {
         }
     }
 
-    public record Blade(int attacker, int victim, int part, float x, float y, float z) {
+    public record Blade(dev.ragdoll.forge.body.BladeMotion motion, int attacker, int victim, int part, float x, float y, float z) {
         void write(FriendlyByteBuf buf) {
+            buf.writeEnum(motion);
             buf.writeVarInt(attacker).writeVarInt(victim).writeVarInt(part);
             buf.writeFloat(x).writeFloat(y).writeFloat(z);
         }
         static Blade read(FriendlyByteBuf buf) {
-            return new Blade(buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readFloat(), buf.readFloat(), buf.readFloat());
+            return new Blade(buf.readEnum(dev.ragdoll.forge.body.BladeMotion.class), buf.readVarInt(), buf.readVarInt(), buf.readVarInt(), buf.readFloat(), buf.readFloat(), buf.readFloat());
         }
         static void handle(Blade msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
