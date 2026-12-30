@@ -64,8 +64,8 @@ public final class DuelGameTests {
     public static void simultaneousThrustsBind(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
         h.runAfterDelay(3,()->{
-            a.doHurtTarget(b);
-            b.doHurtTarget(a);
+            Duels.begin(a,b,BladeMotion.THRUST);
+            Duels.begin(b,a,BladeMotion.THRUST);
         });
         h.runAfterDelay(11,()->{
             h.assertTrue(a.getHealth()==a.getMaxHealth() && b.getHealth()==b.getMaxHealth(),"clash dealt damage");
@@ -82,7 +82,7 @@ public final class DuelGameTests {
             b.setNoAi(false);
             b.setTarget(a);
             Duels.begin(b,a,BladeMotion.GUARD);
-            a.doHurtTarget(b);
+            Duels.begin(a,b,BladeMotion.SWING);
         });
         h.succeedWhen(()->{
             h.assertTrue(b.getHealth()==b.getMaxHealth(),"guard failed");
@@ -118,18 +118,38 @@ public final class DuelGameTests {
     }
 
     @GameTest(template="empty5x5",timeoutTicks=45,batch="duelGuard")
-    public static void sidestepMovesTheActualDefender(GameTestHelper h) {
+    public static void opposingCutsBindWithoutDodging(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
+        b.setPos(b.getX(),b.getY(),b.getZ()-.45);
         double start=b.getX();
         h.runAfterDelay(3,()->{
             b.setNoAi(false);
             b.setTarget(a);
-            Duels.begin(b,a,BladeMotion.EVADE);
-            a.doHurtTarget(b);
+            Duels.begin(b,a,BladeMotion.SWING);
+            Duels.begin(a,b,BladeMotion.SWING);
         });
-        h.runAfterDelay(11,()->{
-            h.assertTrue(Math.abs(b.getX()-start)>.23,"sidestep moved only the render pose");
-            h.assertTrue(b.getHealth()==b.getMaxHealth(),"sidestep failed to evade the point");
+        h.succeedWhen(()->{
+            h.assertTrue(Duels.current(a)==BladeMotion.PARRY && Duels.current(b)==BladeMotion.PARRY,
+                    "opposing swings never made blade contact");
+            h.assertTrue(Math.abs(b.getX()-start)<.05,"defender strafed out of the exchange");
+            h.assertTrue(b.getHealth()==b.getMaxHealth() && a.getHealth()==a.getMaxHealth(),"bind dealt damage");
+        });
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelGuard")
+    public static void closeFightersHoldTheirLine(GameTestHelper h) {
+        Zombie a=fighter(h,1), b=fighter(h,2);
+        double x=b.getX(), z=b.getZ();
+        h.runAfterDelay(3,()->{
+            b.setNoAi(false);
+            b.setTarget(a);
+            Duels.steer(b);
+            h.assertTrue(b.xxa==0 && b.zza==0,"idle fighter circled or retreated");
+            Duels.begin(b,a,BladeMotion.SLASH);
+        });
+        h.runAfterDelay(14,()->{
+            h.assertTrue(Math.abs(b.getX()-x)<.05 && b.getZ()-z<.06,"attacker dodged during recovery");
+            h.assertTrue(a.getHealth()<a.getMaxHealth(),"close swing missed");
             h.succeed();
         });
     }

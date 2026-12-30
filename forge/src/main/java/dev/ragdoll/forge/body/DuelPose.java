@@ -30,20 +30,38 @@ public final class DuelPose implements PoseSource {
             double wind = load*(1-across);
             double follow = across*(1-recover);
             double side = move == SLASH ? -1 : 1;
-            double coil = -(move.cuts() ? side*(move==CHOP?.32:.66) : .29)*(wind-follow);
+            double coil = -.29*(wind-follow);
             double step = drive, lean = .06 + drive*.21 - wind*.1;
             double shift = drive*.105 - wind*.065;
             double lateral = 0;
+            double crouch = .058*load*(1-recover)+.025*drive;
             // Weapon aim and wrist path are independent of the torso twist.
             double x = .23, y = 1.19, z = .37, dx = -.28, dy = .58, dz = .8;
             if (move.cuts()) {
-                double arc = (1-2*across)*side;
-                double sweep = (move==CHOP?.28:1.25)*arc;
-                double pitch = move==CHOP ? 1.32-2.27*across : move==SWING ? .77-1.38*across : .06;
-                x = .12 + .38*Math.sin(sweep);
-                y = 1.18 + .49*Math.sin(pitch);
-                z = .34 + .32*Math.cos(sweep)*Math.cos(pitch);
-                dx = Math.sin(sweep)-.15;
+                // The lead foot plants before the cut. Bring the diagonal grip across early
+                // so opposing blades can meet before the tips reach the other fighter.
+                double span = move.end-move.windup;
+                double turn = ease((age-move.windup+.85)/span);
+                double fist = ease((age-move.windup+(move==SWING?.83:.35))/span);
+                double power = load*(1-recover);
+                boolean chop = move==CHOP, quick = move==RIPOSTE;
+                double width = chop?.28:quick?.96:1.25;
+                double sweep = width*side*(1-2*across);
+                double reach = width*side*(1-2*fist);
+                double high = chop?1.32:move==SLASH?.14:quick?.56:.77;
+                double drop = chop?2.27:move==SLASH?.18:quick?.97:1.38;
+                double pitch = high-drop*across;
+                double elbow = high-drop*fist;
+                coil = side*(chop?.32:quick?.48:.66)*(2*turn-1)*power;
+                step = ease((age-move.windup+2.5)/3.5)*(1-recover);
+                lateral = hand*.042*(2*turn-1)*power;
+                shift = (.18*turn-.06)*power;
+                lean = .055+((chop?.32:.235)*turn-.055)*power;
+                crouch = (.046+.046*turn)*power;
+                x = (move==SWING?.055:.12) + .38*Math.sin(reach);
+                y = 1.18 + .49*Math.sin(elbow);
+                z = .34 + .32*Math.cos(reach)*Math.cos(elbow);
+                dx = Math.sin(sweep)-.10;
                 dy = Math.sin(pitch)+slope;
                 dz = Math.cos(sweep)*Math.cos(pitch);
             } else if (move.pierces()) {
@@ -56,18 +74,18 @@ public final class DuelPose implements PoseSource {
                 dz = 1;
             } else if (move==GUARD) {
                 x=.32; y=.90; z=.49; dx=-.73; dy=.68; dz=.09;
-                coil=.15; lean=.08; shift=-.04; step=.25;
-            } else if (move==EVADE || move==PARRY) {
-                double retreat = Math.sin(Math.PI*Math.min(1,age/move.total));
-                step=-retreat; shift=-.10*retreat; lean=-.21*retreat;
-                lateral = move==EVADE ? -.13*hand*retreat : 0;
-                coil=-.4*retreat;
-                x=.28+.13*retreat; y=1.24+.23*retreat; z=.29;
-                dx=.34; dy=.94; dz=.15;
+                coil=.15; lean=.08; shift=.02; step=0; crouch=.06*weight;
+            } else if (move==PARRY) {
+                // Absorb the bind through the elbow and knees, keeping the feet down.
+                double kick = load*(1-ease((age-2)/4));
+                step=0; shift=.025-.052*kick; lean=.09-.08*kick;
+                coil=.08-.34*kick; crouch=.045*weight+.045*kick;
+                x=.24+.14*kick; y=1.13+.19*kick; z=.48-.16*kick;
+                dx=-.38+.67*kick; dy=.52+.21*kick; dz=.74-.21*kick;
             }
             Quaternionf facing = new Quaternionf().rotationY(yaw);
             Quaternionf chest = new Quaternionf(facing).rotateY((float)(hand*coil)).rotateX((float)-lean);
-            Vec3 hip = feet.add(rotate(facing, new Vec3(lateral,.70-.058*load*(1-recover)-.025*drive,-shift).scale(scale)));
+            Vec3 hip = feet.add(rotate(facing, new Vec3(lateral,.70-crouch,-shift).scale(scale)));
             Vec3 neck = hip.add(rotate(chest,new Vec3(0,.75*scale,0)));
             Vec3 shoulder = neck.add(rotate(chest,new Vec3(hand*.3125,-.125,0).scale(scale)));
             Vec3 wrist = feet.add(rotate(facing,new Vec3(hand*x,y+Math.max(-.33,Math.min(.21,slope*.46)),-z).scale(scale)));
@@ -104,9 +122,9 @@ public final class DuelPose implements PoseSource {
                     new Vec3(sign*.375,-.75,-.125).scale(s));
             int leg=sign==1 ? R_THIGH : L_THIGH;
             Vec3 socket=frame.hip.add(rotate(frame.chest,new Vec3(sign*1.9/16,0,0).scale(s)));
-            double lead=main ? 1 : -1;
-            double lift=main ? .065*Math.sin(Math.PI*Math.abs(frame.step)) : 0;
-            Vec3 foot=feet.add(rotate(frame.facing,new Vec3(sign*.18,lift,-lead*(.11+.17*frame.step)).scale(s)));
+            double lift=main ? .048*Math.sin(Math.PI*frame.step) : 0;
+            double stance=main ? -.13-.16*frame.step : .14;
+            Vec3 foot=feet.add(rotate(frame.facing,new Vec3(sign*.18,lift,stance).scale(s)));
             chain(leg,socket,foot,rotate(frame.facing,new Vec3(sign*.13,0,-1)),
                     new Vec3(sign*1.9/16,-1.5,0).scale(s));
         }

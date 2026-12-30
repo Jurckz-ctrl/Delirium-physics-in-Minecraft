@@ -41,6 +41,37 @@ class DuelPoseTest {
         }
     }
 
+    @Test void recoilKeepsBothFeetDownAndTheBladeForward() {
+        for(boolean left:new boolean[]{false,true}) {
+            var path=new DuelPose.Path(BladeMotion.PARRY,0,0,1.12f,left);
+            for(double age=0;age<=BladeMotion.PARRY.total;age+=.25) {
+                var frame=path.sample(Vec3.ZERO,BipedSize.ADULT,age);
+                var pose=new DuelPose(path,frame,BipedSize.ADULT,Vec3.ZERO);
+                assertEquals(0,frame.hip().x,1e-6);
+                assertTrue(frame.blade().tip().z<frame.blade().hand().z-.5);
+                for(int sign:new int[]{1,-1}) {
+                    var foot=point(pose,sign==1?Skeleton.R_THIGH+1:Skeleton.L_THIGH+1,sign*1.9,-24,0);
+                    assertEquals(0,foot.y,1e-5);
+                    assertEquals(sign*.18,foot.x,1e-5);
+                }
+            }
+        }
+    }
+
+    @Test void returnCutTravelsAcrossTheTargetAfterPlanting() {
+        var move=BladeMotion.RIPOSTE;
+        assertTrue(move.cuts());
+        assertFalse(move.pierces());
+        var path=new DuelPose.Path(move,0,0,1.12f,false);
+        var wind=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup);
+        var hit=path.sample(Vec3.ZERO,BipedSize.ADULT,move.windup+2);
+        var finish=path.sample(Vec3.ZERO,BipedSize.ADULT,move.end);
+        assertTrue(wind.blade().tip().x>.6 && finish.blade().tip().x<-.6);
+        assertTrue(hit.blade().tip().z< -1.6);
+        assertEquals(1,hit.step(),1e-6);
+        assertTrue(hit.hip().z<wind.hip().z);
+    }
+
     @Test void bladeDoesNotTeleportWithOpponent() {
         var path=new DuelPose.Path(BladeMotion.SLASH,0,0,1.12f,false);
         var start=path.sample(Vec3.ZERO,BipedSize.ADULT,4);

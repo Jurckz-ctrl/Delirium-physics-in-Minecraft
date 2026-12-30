@@ -63,11 +63,11 @@ public final class Duels {
                 && mob.getPersistentData().getInt(Dismemberment.KEY)==0;
     }
 
-    static BladeMotion choose(Item item, double range, float roll) {
+    static BladeMotion choose(Item item, double range, boolean armedTarget, float roll) {
         if (item instanceof TridentItem) return SPEAR;
         if (item instanceof AxeItem) return CHOP;
-        if (range>1.61 || roll<.23f) return THRUST;
-        return roll<.62f ? SLASH : SWING;
+        if (range>(armedTarget ? 1.85 : 1.65)) return THRUST;
+        return roll<.45f ? SLASH : SWING;
     }
 
     static BladeMotion current(Mob mob) {
@@ -97,14 +97,13 @@ public final class Duels {
         if (!capable(a)) return BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
         if (!b.isAlive() || b.isSpectator() || !a.hasLineOfSight(b)) return true;
         double range=a.distanceTo(b)/HostTypes.size(a).body;
-        BladeMotion move=choose(a.getMainHandItem().getItem(),range,a.getRandom().nextFloat());
+        BladeMotion move=choose(a.getMainHandItem().getItem(),range,BladeContact.armed(b),a.getRandom().nextFloat());
         begin(a,b,move);
         if (b instanceof Mob guard && HundredYearsWar.target(guard)==a && !guard.isNoAi() && !turns.containsKey(guard)
                 && capable(guard) && guard.onGround() && guard.hasLineOfSight(a)
                 && guard.getLookAngle().dot(a.position().subtract(guard.position()).normalize())>.25) {
-            float roll=guard.getRandom().nextFloat();
-            if (roll < (move==CHOP ? .48 : .22)) begin(guard,a,EVADE);
-            else if (roll < .65) begin(guard,a,GUARD);
+            // Leave the defender free to finish its own attack unless it commits to a block.
+            if (guard.getRandom().nextFloat()<.32f) begin(guard,a,GUARD);
         }
         return true;
     }
@@ -148,8 +147,7 @@ public final class Duels {
                 sweep(level,a,b,turn,age);
             if (turns.get(a)!=turn) continue;
             turn.previous=a.position();
-            // A sidestep only earns a counter if the other blade really missed.
-            if ((turn.riposte && age==3) || (move==EVADE && age>=move.end && opening(a,b))) counter(a,b);
+            if (turn.riposte && age==3) counter(a,b);
         }
     }
 
@@ -162,7 +160,8 @@ public final class Duels {
     private static void counter(Mob a, LivingEntity b) {
         if (!a.isNoAi() && HundredYearsWar.target(a)==b && capable(a) && a.hasLineOfSight(b)
                 && a.distanceToSqr(b)<4.84 && a.canAttack(b)) {
-            begin(a,b,a.getMainHandItem().getItem() instanceof AxeItem ? CHOP : RIPOSTE);
+            Item item=a.getMainHandItem().getItem();
+            begin(a,b,item instanceof AxeItem ? CHOP : item instanceof TridentItem ? SPEAR : RIPOSTE);
         }
     }
 
@@ -257,13 +256,19 @@ public final class Duels {
         level.sendParticles(ParticleTypes.CRIT,at.x,at.y,at.z,9,.08,.06,.08,.14);
         level.playSound(null,at.x,at.y,at.z,SoundEvents.ANVIL_LAND,SoundSource.PLAYERS,.32f,1.85f);
         Vec3 axis=b.position().subtract(a.position()).multiply(1,0,1).normalize();
-        recoil(a,axis,.28);
-        recoil(b,axis.scale(-1),guarded?.07:.24);
-        if (a instanceof Mob attacker) begin(attacker,b,PARRY);
-        else if (a instanceof Player player) BladeContact.interrupt(player);
+        // Break the symmetry of simultaneous cuts. Only one fighter can take the opening.
+        boolean bind=!guarded && a instanceof Mob && b instanceof Mob;
+        boolean answerA=bind && a.getRandom().nextBoolean();
+        boolean answerB=guarded || (bind && !answerA);
+        recoil(a,axis,answerA?.07:.16);
+        recoil(b,axis.scale(-1),answerB?.07:.16);
+        if (a instanceof Mob attacker) {
+            begin(attacker,b,PARRY);
+            turns.get(attacker).riposte=answerA;
+        } else if (a instanceof Player player) BladeContact.interrupt(player);
         if (b instanceof Mob defender) {
             begin(defender,a,PARRY);
-            turns.get(defender).riposte=guarded;
+            turns.get(defender).riposte=answerB;
         } else if (b instanceof Player player) BladeContact.interrupt(player);
     }
 
@@ -288,8 +293,6 @@ public final class Duels {
         double distance=delta.length();
         if (distance<.01 || distance>2.65 || !mob.hasLineOfSight(target)) return;
         Vec3 ahead=delta.normalize();
-        Vec3 side=new Vec3(-ahead.z,0,ahead.x);
-        int direction=(mob.getId()&1)==0 ? 1 : -1;
         Vec3 step=Vec3.ZERO;
         if (turn==null) {
             if (distance<2.2 && opening(mob,target)) {
@@ -302,27 +305,20 @@ public final class Duels {
                 begin(mob,player,GUARD);
                 return;
             }
+            // Hold the line between blows. Only impact impulses move a fighter backwards.
             if (distance>1.38) return;
-            step=distance<1.05 ? ahead.scale(-.75) : side.scale(.34*direction);
         } else {
             BladeMotion move=turn.path.move();
             long age=mob.level().getGameTime()-turn.start;
-            if (move==EVADE && age<6) step=side.scale(.86*direction).add(ahead.scale(-.52));
-            else if (move==PARRY && age<3 && !turn.riposte) step=ahead.scale(-.52);
-            else if (move.attacks() && age>=move.windup-1 && age<=move.windup+1 && distance>1.26)
-                step=turn.path.forward().scale(move.pierces()?.85:.53);
-            else if (age>move.end && distance<1.2) step=ahead.scale(-.46);
+            if (move.attacks() && age>=move.windup-2 && age<=move.windup+1 && distance>1.36
+                    && turn.path.forward().dot(ahead)>.8)
+                step=turn.path.forward().scale(Math.min(move.pierces()?.85:.62,(distance-1.36)*1.6));
         }
         mob.getNavigation().stop();
         mob.getLookControl().setLookAt(target,35,30);
         mob.setXxa(0);
         mob.setZza(0);
-        if (step.lengthSqr()<.001) return;
-        if (!safe(mob,step)) {
-            if (turn==null || turn.path.move()!=EVADE) return;
-            step=side.scale(-.86*direction).add(ahead.scale(-.52));
-            if (!safe(mob,step)) return;
-        }
+        if (step.lengthSqr()<.001 || !safe(mob,step)) return;
         double yaw=Math.toRadians(mob.getYRot());
         mob.setSpeed((float)mob.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED));
         mob.setXxa((float)(step.x*Math.cos(yaw)+step.z*Math.sin(yaw)));
