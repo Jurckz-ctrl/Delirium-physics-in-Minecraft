@@ -21,6 +21,7 @@ final class BladeContact {
     private BladeContact() {}
 
     static boolean armed(LivingEntity entity) {
+        if (!dev.ragdoll.forge.AnimationOptions.meleeContact()) return false;
         var item = entity.getMainHandItem().getItem();
         return DuelWeapon.of(item)!=DuelWeapon.NONE;
     }
@@ -42,6 +43,12 @@ final class BladeContact {
     static boolean staggered(Mob mob) {
         Reaction r=reactions.get(mob);
         return r!=null && mob.level().getGameTime()-r.tick<r.hit.interruptTicks();
+    }
+
+    static void clearAll() {
+        if (!links.isEmpty()) links.clear();
+        if (!reactions.isEmpty()) reactions.clear();
+        if (!interrupted.isEmpty()) interrupted.clear();
     }
 
     static void clear(Mob mob) {

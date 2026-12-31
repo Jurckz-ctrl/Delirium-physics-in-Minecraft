@@ -1,20 +1,33 @@
 package dev.ragdoll.forge.mixin;
 
 import dev.ragdoll.forge.body.BodyManager;
+import dev.ragdoll.forge.body.Duels;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.MeleeAttackGoal;
+import org.spongepowered.asm.mixin.Dynamic;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MeleeAttackGoal.class)
 abstract class MeleeAttackGoalMixin {
     @Shadow @Final protected PathfinderMob mob;
     @Shadow protected abstract double getAttackReachSqr(LivingEntity target);
+
+    // Better Mob Combat otherwise queues a second wind-up before we can start a swing.
+    // Let the regular goal supply a single attack request, keeping its cooldown and range checks.
+    @Dynamic("Optional Better Mob Combat attack check")
+    @Inject(method = "bettermobcombat$useBetterCombatAttackCheck(Lnet/minecraft/world/entity/LivingEntity;)Z",
+            at = @At("HEAD"), remap = false, require = 0, cancellable = true)
+    private void activeragdoll$useContactTiming(LivingEntity target, CallbackInfoReturnable<Boolean> cir) {
+        if (Duels.closeMelee(mob, target)) cir.setReturnValue(false);
+    }
 
     @Redirect(method = "canUse", at = @At(value = "INVOKE",
             target = "Lnet/minecraft/world/entity/ai/goal/MeleeAttackGoal;getAttackReachSqr(Lnet/minecraft/world/entity/LivingEntity;)D"))

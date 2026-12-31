@@ -10,6 +10,9 @@ import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.AxeItem;
+import net.minecraft.world.item.SwordItem;
+import net.minecraft.world.damagesource.DamageTypes;
 import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
@@ -37,6 +40,18 @@ public final class Dismemberment {
       double[] saved=new double[values.size()];for(int i=0;i<saved.length;i++)saved[i]=values.getDouble(i);
       body.restoreDetachedState(mob.getPersistentData().getInt(KEY),saved);
    }
+   /** Classic melee uses the confirmed hit part when experimental blade contact is off. */
+   static void hit(Mob mob,DamageSource source,float damage,Wounds.Entry contact) {
+      if(!DismembermentOptions.enabled(Trigger.BLADE) || damage<6
+         || !(source.is(DamageTypes.PLAYER_ATTACK) || source.is(DamageTypes.MOB_ATTACK)
+              || source.is(DamageTypes.MOB_ATTACK_NO_AGGRO))
+         || !(source.getDirectEntity() instanceof LivingEntity attacker)
+         || !(attacker.getMainHandItem().getItem() instanceof SwordItem || attacker.getMainHandItem().getItem() instanceof AxeItem)) return;
+      if (contact != null && contact.part() != Skeleton.BODY) {
+         cut(mob, contact.part() == Skeleton.HEAD ? Skeleton.HEAD : contact.part() & ~1, source);
+      }
+   }
+
    public static boolean cut(Mob mob,int part) { return cut(mob,part,null); }
 
    static boolean cut(Mob mob,int part,DamageSource ongoingHit) {

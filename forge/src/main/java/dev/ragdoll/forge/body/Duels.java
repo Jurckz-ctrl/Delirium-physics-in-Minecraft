@@ -1,5 +1,6 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.forge.compat.HundredYearsWar;
 import dev.ragdoll.physics.BipedSize;
@@ -123,7 +124,7 @@ public final class Duels {
 
     /** Return true when the original call must not apply damage now. */
     public static boolean request(Mob a, Entity target) {
-        if (a.level().isClientSide || applying(a,target)) return false;
+        if (a.level().isClientSide || !AnimationOptions.meleeContact() || applying(a,target)) return false;
         if (turns.containsKey(a)) return true;
         if (!(target instanceof LivingEntity b) || !BodyManager.isHost(a) || !BladeContact.armed(a)) return false;
         if (!capable(a)) return BladeContact.staggered(a) || BodyManager.isRecoveringFromHit(a) || LimbInjuries.blocksMelee(a);
@@ -165,6 +166,7 @@ public final class Duels {
             Net.toTracking(a,new Net.Blade(a.getId(),a.level().getGameTime(),new DuelPose.Path(STOP,0,0,0,false)));
     }
     static void track(Mob a, net.minecraft.server.level.ServerPlayer viewer) {
+        if (!AnimationOptions.meleeContact()) return;
         Turn turn=turns.get(a);
         if (turn!=null) Net.toPlayer(viewer,turn.packet(a));
     }
@@ -177,6 +179,15 @@ public final class Duels {
 
     /** Called once, outside the parallel native step. Replacements (parry, counter) start next tick. */
     static void tick(ServerLevel level) {
+        if (!AnimationOptions.meleeContact()) {
+            // One server setting covers every dimension. Cancel pending hits as well as
+            // visible wind-ups, so toggling off and back on cannot resume an old duel.
+            if (!turns.isEmpty()) {
+                for (Mob mob : List.copyOf(turns.keySet())) interrupt(mob);
+            }
+            BladeContact.clearAll();
+            return;
+        }
         long now=level.getGameTime();
         for (Mob a : List.copyOf(turns.keySet())) {
             if (a.level()!=level) continue;

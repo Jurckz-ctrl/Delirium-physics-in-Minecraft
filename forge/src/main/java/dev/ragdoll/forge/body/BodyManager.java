@@ -1966,6 +1966,9 @@ public final class BodyManager {
                 h.lethalArrow = arrowImpact(mob, h.body, arrow);
             } else if (physical) {
                 applyHit(mob, h.body, source, amount, nmHealth(mob), contact, brace);
+                if (!AnimationOptions.meleeContact()) {
+                    Dismemberment.hit(mob, source, amount, contact);
+                }
             } else {
                 Vec3 direction = source.getSourcePosition() == null ? mob.getLookAngle().multiply(-1, 0, -1)
                         : mob.position().subtract(source.getSourcePosition()).multiply(1, 0, 1).normalize();

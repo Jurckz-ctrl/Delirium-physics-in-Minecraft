@@ -1,6 +1,10 @@
 package dev.ragdoll.forge.body;
 
+import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.forge.DismembermentOptions;
+import net.minecraft.gametest.framework.BeforeBatch;
+import net.minecraft.gametest.framework.AfterBatch;
+import net.minecraft.server.level.ServerLevel;
 import dev.ragdoll.physics.Skeleton;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -17,6 +21,74 @@ import net.minecraftforge.gametest.PrefixGameTestTemplate;
 @GameTestHolder("activeragdoll_duel")
 @PrefixGameTestTemplate(false)
 public final class DuelGameTests {
+    // Scope the experimental setting to these fixtures. Other suites use the normal server default.
+    private static boolean previous;
+    private static void enable() {
+        previous = AnimationOptions.MELEE_CONTACT.get();
+        AnimationOptions.MELEE_CONTACT.set(true);
+    }
+    private static void restore() { AnimationOptions.MELEE_CONTACT.set(previous); }
+
+    @BeforeBatch(batch="axeBind") public static void startAxeBind(ServerLevel level) { enable(); }
+    @AfterBatch(batch="axeBind") public static void endAxeBind(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="axeReply") public static void startAxeReply(ServerLevel level) { enable(); }
+    @AfterBatch(batch="axeReply") public static void endAxeReply(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="bladeResistance") public static void startBladeResistance(ServerLevel level) { enable(); }
+    @AfterBatch(batch="bladeResistance") public static void endBladeResistance(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="bladeSeparation") public static void startBladeSeparation(ServerLevel level) { enable(); }
+    @AfterBatch(batch="bladeSeparation") public static void endBladeSeparation(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="combatBalance") public static void startCombatBalance(ServerLevel level) { enable(); }
+    @AfterBatch(batch="combatBalance") public static void endCombatBalance(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="duelGuard") public static void startDuelGuard(ServerLevel level) { enable(); }
+    @AfterBatch(batch="duelGuard") public static void endDuelGuard(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="duelMoves") public static void startDuelMoves(ServerLevel level) { enable(); }
+    @AfterBatch(batch="duelMoves") public static void endDuelMoves(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="exchange") public static void startExchange(ServerLevel level) { enable(); }
+    @AfterBatch(batch="exchange") public static void endExchange(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="jointRecovery") public static void startJointRecovery(ServerLevel level) { enable(); }
+    @AfterBatch(batch="jointRecovery") public static void endJointRecovery(ServerLevel level) { restore(); }
+    @BeforeBatch(batch="weapons") public static void startWeapons(ServerLevel level) { enable(); }
+    @AfterBatch(batch="weapons") public static void endWeapons(ServerLevel level) { restore(); }
+
+    @GameTest(template="empty5x5", timeoutTicks=30, batch="duelOff")
+    public static void disabledKeepsImmediateAttack(GameTestHelper h) {
+        h.assertTrue(!AnimationOptions.MELEE_CONTACT.getDefault(), "contact must be opt-in");
+        boolean saved = AnimationOptions.meleeContact();
+        try {
+            AnimationOptions.MELEE_CONTACT.set(false);
+            Zombie a = fighter(h, 1), b = fighter(h, 2);
+            float health = b.getHealth();
+            h.assertTrue(!Duels.closeMelee(a, b), "disabled mode changed soldier AI");
+            h.assertTrue(a.doHurtTarget(b) && b.getHealth() < health, "disabled mode delayed damage");
+            h.assertTrue(Duels.current(a) == BladeMotion.STOP && !BladeContact.embedded(b)
+                    && !BladeContact.staggered(b), "contact state created while disabled");
+        } finally {
+            AnimationOptions.MELEE_CONTACT.set(saved);
+        }
+        h.succeed();
+    }
+
+    @BeforeBatch(batch="cancelDuel") public static void startCancel(ServerLevel level) { enable(); }
+    @AfterBatch(batch="cancelDuel") public static void endCancel(ServerLevel level) { restore(); }
+    @GameTest(template="empty5x5", timeoutTicks=35, batch="cancelDuel")
+    public static void disablingMidSwingCancelsPendingDamage(GameTestHelper h) {
+        Zombie a = fighter(h, 1), b = fighter(h, 3);
+        float health = b.getHealth();
+        h.runAfterDelay(3, () -> {
+            a.doHurtTarget(b);
+            h.assertTrue(Duels.current(a).attacks(), "no wind-up to cancel");
+            AnimationOptions.MELEE_CONTACT.set(false);
+        });
+        h.runAfterDelay(5, () -> {
+            h.assertTrue(Duels.current(a) == BladeMotion.STOP, "wind-up survived disabling");
+            AnimationOptions.MELEE_CONTACT.set(true);
+        });
+        h.runAfterDelay(18, () -> {
+            h.assertTrue(b.getHealth() == health, "cancelled hit resumed after re-enabling");
+            h.succeed();
+        });
+    }
+
     private static Zombie fighter(GameTestHelper h, int z) {
         for(int x=0;x<5;x++) for(int k=0;k<5;k++) h.setBlock(new BlockPos(x,0,k),Blocks.STONE);
         Zombie a=h.spawn(EntityType.ZOMBIE,new BlockPos(2,1,z));
@@ -31,7 +103,7 @@ public final class DuelGameTests {
         return a;
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void contactOccursAfterWindup(GameTestHelper h) {
         Zombie a=fighter(h,1);
         var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
@@ -48,21 +120,24 @@ public final class DuelGameTests {
         });
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void retreatAvoidsCommittedSwing(GameTestHelper h) {
         Zombie a=fighter(h,1);
-        var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
+        // A mooshroom has the cow's dimensions but no physical controller to undo the sidestep.
+        var b=h.spawn(EntityType.MOOSHROOM,new BlockPos(2,1,3));
         b.setNoAi(true);
         float initial=b.getHealth();
+        double side=b.getX()+1.55;
         h.runAfterDelay(3,()->a.doHurtTarget(b));
-        h.runAfterDelay(5,()->b.setPos(b.getX()+1.55,b.getY(),b.getZ()));
+        h.runAfterDelay(5,()->b.setPos(side,b.getY(),b.getZ()));
+        h.runAfterDelay(9,()->h.assertTrue(Math.abs(b.getX()-side)<.05,"target did not hold sidestep"));
         h.runAfterDelay(18,()->{
             h.assertTrue(b.getHealth()==initial,"committed swing tracked a sidestep");
             h.succeed();
         });
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void simultaneousThrustsBind(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
         h.runAfterDelay(3,()->{
@@ -141,7 +216,7 @@ public final class DuelGameTests {
         });
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void losingWeaponCancelsAttack(GameTestHelper h) {
         Zombie a=fighter(h,1);
         var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
@@ -155,7 +230,7 @@ public final class DuelGameTests {
         });
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void wallClipsCommittedStrike(GameTestHelper h) {
         Zombie a=fighter(h,1);
         var b=h.spawn(EntityType.COW,new BlockPos(2,1,3));
@@ -215,7 +290,7 @@ public final class DuelGameTests {
         });
     }
 
-    @GameTest(template="empty5x5",timeoutTicks=45)
+    @GameTest(template="empty5x5",timeoutTicks=45,batch="duelMoves")
     public static void delayedStrikeReachesNativeBody(GameTestHelper h) {
         Zombie a=fighter(h,1), b=fighter(h,3);
         b.setItemSlot(EquipmentSlot.MAINHAND,ItemStack.EMPTY);

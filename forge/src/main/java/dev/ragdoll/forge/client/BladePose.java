@@ -2,6 +2,7 @@ package dev.ragdoll.forge.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.entity.PoseSource;
+import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.forge.body.BladeMotion;
 import dev.ragdoll.forge.body.BladeHit;
 import dev.ragdoll.forge.body.HostTypes;
@@ -11,9 +12,11 @@ import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.physics.BipedSize;
 import net.minecraft.client.Minecraft;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import java.lang.ref.WeakReference;
 import java.util.WeakHashMap;
 
 /** Render the same fixed-length weapon and joint chain sampled on the server. */
@@ -29,6 +32,8 @@ public final class BladePose implements PoseSource {
     private static final WeakHashMap<LivingEntity,Stop> stopped=new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity,Net.Impact> reactions=new WeakHashMap<>();
     private static final WeakHashMap<LivingEntity, Action> actions = new WeakHashMap<>();
+    private static WeakReference<Level> world = new WeakReference<>(null);
+    private static boolean enabled;
     private final PoseSource base;
     private final DuelPose pose;
 
@@ -37,13 +42,31 @@ public final class BladePose implements PoseSource {
         this.pose=pose;
     }
 
+    private static boolean acceptActions(Level level) {
+        boolean configured = AnimationOptions.meleeContact();
+        if (world.get() != level || (enabled && !configured)) {
+            actions.clear();
+            stopped.clear();
+            reactions.clear();
+            world = new WeakReference<>(level);
+        }
+        enabled = configured;
+        // A remote server can send a motion before its configuration reaches us.
+        // Only server packets create actions. The integrated server shares our live setting.
+        return configured || Minecraft.getInstance().getSingleplayerServer() == null;
+    }
+
     public static void receive(Net.Blade msg) {
         var level=Minecraft.getInstance().level;
         if (level==null || !(level.getEntity(msg.attacker()) instanceof LivingEntity a)) return;
+        boolean accept = acceptActions(level);
         if (msg.path().move()==BladeMotion.STOP) {
             var old=actions.remove(a);
-            if (old!=null) stopped.put(a,new Stop(old.current,msg.start()));
-        } else {
+            reactions.remove(a);
+            stopped.remove(a);
+            // An impact following this stop in the same tick may need the last pose.
+            if (accept && old!=null) stopped.put(a,new Stop(old.current,msg.start()));
+        } else if (accept) {
             stopped.remove(a);
             var old=actions.get(a);
             actions.put(a,new Action(msg,old==null ? null : old.current,null));
@@ -53,6 +76,7 @@ public final class BladePose implements PoseSource {
     public static void receive(Net.Impact msg) {
         var level=Minecraft.getInstance().level;
         if (level==null || !(level.getEntity(msg.victim()) instanceof LivingEntity victim)) return;
+        if (!acceptActions(level)) return;
         reactions.put(victim,msg);
         if (msg.hit().phase()<0 || !(level.getEntity(msg.attacker()) instanceof LivingEntity a)) return;
         var action=actions.get(a);
@@ -62,7 +86,11 @@ public final class BladePose implements PoseSource {
 
     private static PoseSource recoil(LivingEntity a,PoseSource base,float delta) {
         var impact=reactions.get(a);
-        if (impact==null) return base;
+        if (impact==null) {
+            var old = stopped.get(a);
+            if (old != null && a.level().getGameTime() - old.tick >= 3) stopped.remove(a);
+            return base;
+        }
         double age=a.level().getGameTime()-impact.tick()+delta;
         if (age>=impact.hit().duration() || !a.isAlive() || ClientBodies.severed(a.getId())!=0) {
             reactions.remove(a);
@@ -113,6 +141,8 @@ public final class BladePose implements PoseSource {
     }
 
     public static PoseSource apply(LivingEntity a, PoseSource base, float delta) {
+        if (actions.isEmpty() && reactions.isEmpty() && stopped.isEmpty()) return base;
+        if (!acceptActions(a.level())) return base;
         base=recoil(a,base,delta);
         var action=actions.get(a);
         if (action==null) return base;
@@ -148,9 +178,15 @@ public final class BladePose implements PoseSource {
         q.slerp(rotation,(float)mix);
     }
 
+    static boolean controlsWeapon(PoseSource source) {
+        return source instanceof BladePose || source instanceof Interrupted;
+    }
+
     static boolean place(PoseSource source, PoseStack matrices, Vector3f grip, net.minecraft.world.item.Item item) {
+        DuelWeapon weapon = DuelWeapon.of(item);
+        if (weapon == DuelWeapon.NONE) return false;
         if (source instanceof Interrupted stopped) {
-            placeWeapon(matrices,grip,stopped.direction,stopped.length,DuelWeapon.of(item));
+            placeWeapon(matrices,grip,stopped.direction,stopped.length,weapon);
             return true;
         }
         if (!(source instanceof BladePose duel)) return false;
@@ -161,7 +197,7 @@ public final class BladePose implements PoseSource {
             Vec3 old=held.frame.blade().tip().subtract(held.frame.blade().hand());
             dir=old.lerp(dir,duel.pose.frame.weight());
         }
-        placeWeapon(matrices,grip,dir,length,DuelWeapon.of(item));
+        placeWeapon(matrices,grip,dir,length,weapon);
         return true;
     }
 

@@ -74,6 +74,7 @@ final class RagdollOptionsScreen extends Screen {
     private Integer simulationDistance;
     private Boolean walkThroughCorpses;
     private Boolean animatedLocomotion;
+    private Boolean meleeContact;
     private TurnStyle turnStyle;
     private final Map<Trigger, Boolean> dismemberment = new EnumMap<>(Trigger.class);
     private Boolean hurtRedTint;
@@ -158,6 +159,9 @@ final class RagdollOptionsScreen extends Screen {
         if (walkThroughCorpses == null) walkThroughCorpses = RagdollOptions.walkThroughCorpses();
         if (animatedLocomotion == null && AnimationOptions.SERVER.isLoaded()) {
             animatedLocomotion = AnimationOptions.ENABLED.get();
+        }
+        if (meleeContact == null && AnimationOptions.SERVER.isLoaded()) {
+            meleeContact = AnimationOptions.meleeContact();
         }
         if (turnStyle == null && AnimationOptions.SERVER.isLoaded()) {
             turnStyle = AnimationOptions.TURN_STYLE.get();
@@ -247,6 +251,21 @@ final class RagdollOptionsScreen extends Screen {
                                 (button, value) -> turnStyle = value);
                 configureServerWidget(turns, animationEditable, AnimationOptions.SERVER.isLoaded(), "turn_style_hint");
                 addContentWidget(turns, y);
+                y += ROW_HEIGHT;
+
+                int resetWidth = 56;
+                var contact = CycleButton.onOffBuilder(Boolean.TRUE.equals(meleeContact))
+                        .withTooltip(value -> Tooltip.create(label("melee_contact_hint")))
+                        .create(left, 0, innerWidth - COL_GAP - resetWidth, 20, label("melee_contact"),
+                                (button, value) -> meleeContact = value);
+                configureServerWidget(contact, animationEditable, AnimationOptions.SERVER.isLoaded(), "melee_contact_hint");
+                addContentWidget(contact, y);
+                var reset = Button.builder(Component.translatable("controls.reset"), button -> {
+                    meleeContact = AnimationOptions.MELEE_CONTACT.getDefault();
+                    contact.setValue(meleeContact);
+                }).bounds(left + innerWidth - resetWidth, 0, resetWidth, 20).build();
+                configureServerWidget(reset, animationEditable, AnimationOptions.SERVER.isLoaded(), "melee_contact_reset_hint");
+                addContentWidget(reset, y);
                 y += ROW_HEIGHT;
             }
             case GORE -> {
@@ -413,9 +432,11 @@ final class RagdollOptionsScreen extends Screen {
         if (animationEditable && AnimationOptions.SERVER.isLoaded()) {
             boolean animationChanged = animatedLocomotion != null && AnimationOptions.ENABLED.get() != animatedLocomotion;
             boolean turnsChanged = turnStyle != null && AnimationOptions.TURN_STYLE.get() != turnStyle;
+            boolean contactChanged = meleeContact != null && meleeContact != AnimationOptions.meleeContact();
             if (animationChanged) AnimationOptions.ENABLED.set(animatedLocomotion);
             if (turnsChanged) AnimationOptions.TURN_STYLE.set(turnStyle);
-            if (animationChanged || turnsChanged) AnimationOptions.SERVER.save();
+            if (contactChanged) AnimationOptions.MELEE_CONTACT.set(meleeContact);
+            if (animationChanged || turnsChanged || contactChanged) AnimationOptions.SERVER.save();
         }
         if (cutsEditable && DismembermentOptions.SERVER.isLoaded()) {
             boolean changed = false;

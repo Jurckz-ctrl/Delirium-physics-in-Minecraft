@@ -1,5 +1,6 @@
 package dev.ragdoll.forge.test;
 
+import dev.ragdoll.forge.AnimationOptions;
 import dev.ragdoll.forge.DismembermentOptions;
 import dev.ragdoll.forge.DismembermentOptions.Mode;
 import dev.ragdoll.forge.RagdollForge;
@@ -138,30 +139,80 @@ public final class DismembermentGameTests {
         helper.succeed();
     }
 
-    @GameTest(template = "empty5x5", batch = SETTINGS_BATCH, timeoutTicks = 60)
+    private static final String SWORD_BATCH = "dismemberment_swords";
+    private static Mode previousSwordMode;
+    private static DismembermentOptions.Override previousBladeSetting;
+    private static boolean previousContact;
+
+    @BeforeBatch(batch = SWORD_BATCH)
+    public static void prepareSwordSettings(ServerLevel level) {
+        previousSwordMode = DismembermentOptions.mode();
+        previousContact = AnimationOptions.MELEE_CONTACT.get();
+        var blades = DismembermentOptions.setting(DismembermentOptions.Trigger.BLADE);
+        previousBladeSetting = blades.get();
+        blades.set(DismembermentOptions.Override.DEFAULT);
+    }
+
+    @AfterBatch(batch = SWORD_BATCH)
+    public static void restoreSwordSettings(ServerLevel level) {
+        DismembermentOptions.MODE.set(previousSwordMode);
+        DismembermentOptions.setting(DismembermentOptions.Trigger.BLADE).set(previousBladeSetting);
+        AnimationOptions.MELEE_CONTACT.set(previousContact);
+    }
+
+    @GameTest(template = "empty5x5", batch = SWORD_BATCH, timeoutTicks = 60)
     public static void swordCutsOnlyInOnMode(GameTestHelper helper) {
         if (skipWithoutSdk(helper)) return;
+        AnimationOptions.MELEE_CONTACT.set(false);
         var attacker = helper.spawn(EntityType.ARMOR_STAND, new BlockPos(2, 1, 0));
         attacker.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
-        Mode original = DismembermentOptions.mode();
-        try {
-            for (Mode mode : new Mode[]{Mode.EXPLOSION_ONLY, Mode.ON}) {
-                DismembermentOptions.MODE.set(mode);
-                var zombie = RagdollGameTests.zombieOnFloor(helper);
-                zombie.setBaby(false);
-                Vec3 head = zombie.position().add(0, 1.75, 0);
-                attacker.lookAt(EntityAnchorArgument.Anchor.EYES, head);
-                helper.assertTrue(zombie.hurt(helper.getLevel().damageSources().mobAttack(attacker), 25),
-                        "the sword did not deal damage");
-                RagdollEntity corpse = corpse(helper, zombie.getUUID());
-                helper.assertTrue(corpse != null, "the sword victim left no corpse");
-                helper.assertTrue(mask(corpse) == (mode == Mode.ON ? 1 : 0), "unexpected sword cut in " + mode);
-                corpse.discard();
-            }
-        } finally {
-            DismembermentOptions.MODE.set(original);
+        for (Mode mode : Mode.values()) {
+            DismembermentOptions.MODE.set(mode);
+            var zombie = RagdollGameTests.zombieOnFloor(helper);
+            zombie.setBaby(false);
+            Vec3 head = zombie.position().add(0, 1.75, 0);
+            attacker.lookAt(EntityAnchorArgument.Anchor.EYES, head);
+            helper.assertTrue(zombie.hurt(helper.getLevel().damageSources().mobAttack(attacker), 25),
+                    "the sword did not deal damage");
+            checkSwordCorpse(helper, zombie.getUUID(), mode == Mode.ON, "classic sword in " + mode);
         }
         helper.succeed();
+    }
+
+    @GameTest(template = "empty5x5", batch = SWORD_BATCH, timeoutTicks = 60)
+    public static void bladeContactRequiresTransverseNeckCut(GameTestHelper helper) {
+        if (skipWithoutSdk(helper)) return;
+        AnimationOptions.MELEE_CONTACT.set(true);
+        var player = helper.makeMockPlayer();
+        player.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.DIAMOND_SWORD));
+        for (Mode mode : Mode.values()) {
+            DismembermentOptions.MODE.set(mode);
+            for (boolean slash : new boolean[]{false, true}) {
+                var zombie = RagdollGameTests.zombieOnFloor(helper);
+                zombie.setBaby(false);
+                zombie.setYBodyRot(0);
+                // Same neck hit for both swings. Only the crouched sword travels across the neck.
+                var neck = zombie.position().add(0, 1.54, 0);
+                player.setShiftKeyDown(slash);
+                player.setPos(neck.x, neck.y - player.getEyeHeight(), neck.z - 1.5);
+                player.lookAt(EntityAnchorArgument.Anchor.EYES, neck);
+                helper.assertTrue(zombie.hurt(helper.getLevel().damageSources().playerAttack(player), 25),
+                        "player sword did not deal damage");
+                checkSwordCorpse(helper, zombie.getUUID(), mode == Mode.ON && slash,
+                        (slash ? "horizontal" : "vertical") + " sword in " + mode);
+            }
+        }
+        helper.succeed();
+    }
+
+    private static void checkSwordCorpse(GameTestHelper helper, UUID source, boolean decapitated, String hit) {
+        RagdollEntity corpse = corpse(helper, source);
+        helper.assertTrue(corpse != null, hit + " left no corpse");
+        int expected = decapitated ? 1 : 0;
+        helper.assertTrue(mask(corpse) == expected, hit + " yielded severed mask " + mask(corpse));
+        helper.assertTrue(corpse.physicsBody() != null && corpse.physicsBody().severedMask() == expected,
+                hit + " did not preserve the detached parts on the physical corpse");
+        corpse.discard();
     }
 
     private static boolean skipWithoutSdk(GameTestHelper helper) {

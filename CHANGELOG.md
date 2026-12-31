@@ -1,5 +1,10 @@
 # Changelog / 更新记录
 
+## Forge 1.20.1 (Unreleased / 未发布)
+
+- [#45](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/pull/45) adds experimental weapon contact, parries and counterattacks. Enable **Motion → Melee contact** in a world or set `meleeContact = true` in `serverconfig/activeragdoll-animation-server.toml`. It defaults to off. Grounded mobs keep horizontal arrow knockback without the extra lift in either mode. Update modded clients and servers together.
+- [#45](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/pull/45) 新增按武器轨迹判定命中、招架和反击的实验功能，默认关闭。进入存档后在「物理与动作 → 近战接触判定」中开启，专用服务器可在存档的 `serverconfig/activeragdoll-animation-server.toml` 中设置 `meleeContact = true`。两种模式下，站在地面上的生物中箭时都保留水平击退，去掉额外的向上弹跳。联机时请一同更新模组客户端和服务端。
+
 ## Forge v0.4.1
 
 **Minecraft Java 1.20.1 · Forge 47.2+ · 64-bit Java 17 · Windows x64 · x86-64-v3 CPU (AVX2 and FMA)**

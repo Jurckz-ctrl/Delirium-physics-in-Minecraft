@@ -45,8 +45,9 @@ public final class HostTypes {
 
    /** Corpses already retain their vanilla skin through tracking and saves. */
    public static EntityType<?> appearanceType(Entity entity) {
-      return entity instanceof RagdollEntity corpse
-         ? VANILLA_SKINS.getOrDefault(corpse.skinTexture(), entity.getType()) : entity.getType();
+      if (entity instanceof RagdollEntity corpse) return VANILLA_SKINS.getOrDefault(corpse.skinTexture(), entity.getType());
+      var undead = dev.ragdoll.forge.compat.HundredYearsWar.undeadModel(entity);
+      return undead != null ? undead : entity.getType();
    }
 
    public static boolean piglinModel(Entity entity) {
