@@ -8,6 +8,7 @@ import net.minecraft.world.entity.Mob;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -37,6 +38,20 @@ abstract class ZombieDamageMixin {
             target = "Lnet/minecraft/world/entity/LivingEntity;setHealth(F)V", shift = At.Shift.AFTER))
     private void activeragdoll$reactToHealthDamage(DamageSource source, float amount, CallbackInfo ci) {
         if ((Object) this instanceof Mob zombie && BodyManager.isHost(zombie)) BodyManager.damageApplied(zombie, source, amount);
+    }
+
+    @Redirect(method = "hurt", at = @At(value = "INVOKE",
+            target = "Lnet/minecraft/world/entity/LivingEntity;knockback(DDD)V"))
+    private void activeragdoll$groundArrowKnockback(LivingEntity victim, double strength, double x, double z,
+                                                    DamageSource source, float amount) {
+        boolean grounded = BodyManager.groundedArrowHit(victim, source.getDirectEntity());
+        double initialY = victim.getDeltaMovement().y;
+        victim.knockback(strength, x, z);
+        // Preserve resistance, Forge knockback hooks, horizontal recoil and any pre-existing jump.
+        if (grounded && victim.getDeltaMovement().y > initialY) {
+            var velocity = victim.getDeltaMovement();
+            victim.setDeltaMovement(velocity.x, initialY, velocity.z);
+        }
     }
 
     @Inject(method = "hurt", at = @At("RETURN"))

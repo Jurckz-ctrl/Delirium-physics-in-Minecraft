@@ -32,6 +32,10 @@ public final class BloodMarks {
     }
 
     static long addSource(Entity owner,int part,double[] local,double scale,boolean cut,String kind,int duration,float traumaRadius) {
+        return addSource(owner,part,local,scale,cut,kind,duration,traumaRadius,null);
+    }
+    static long addSource(Entity owner,int part,double[] local,double scale,boolean cut,String kind,int duration,
+                          float traumaRadius,net.minecraft.world.phys.Vec3 incision) {
         if(part<0 || part>=10 || !Double.isFinite(local[0]+local[1]+local[2]))return 0;
         var marks=owner.getPersistentData().getList(KEY,Tag.TAG_COMPOUND);
         var mark=new CompoundTag();mark.putInt("Part",part);
@@ -40,6 +44,11 @@ public final class BloodMarks {
         mark.putFloat("Radius",cut?2.1f:1.4f);mark.putLong("Born",owner.level().getGameTime());mark.putLong("Seed",owner.level().random.nextLong());
         if(duration>0){mark.putInt("BleedFor",duration);mark.putLong("WetUntil",owner.level().getGameTime()+duration);}
         if(!kind.equals("blood")){mark.putString("Kind",kind);mark.putFloat("Radius",kind.equals("slash")?2.2f:1.3f);}
+        if (incision!=null) {
+            mark.putFloat("CutX",(float)-incision.x);
+            mark.putFloat("CutY",(float)-incision.y);
+            mark.putFloat("CutZ",(float)incision.z);
+        }
         if (traumaRadius > 0) {
             mark.putFloat("Radius", traumaRadius);
             mark.putBoolean("Trauma", true);

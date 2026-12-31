@@ -127,7 +127,7 @@ public final class CombatPose implements PoseSource {
     private static Action meleeAction(LivingEntity entity, ItemStack stack) {
         if (stack.isEmpty()) return entity instanceof Zombie ? Action.ZOMBIE_UNARMED : Action.UNARMED;
         if (stack.getItem() instanceof AxeItem) return Action.AXE;
-        return stack.getItem() instanceof SwordItem ? Action.SWORD : null;
+        return stack.getItem() instanceof SwordItem || stack.getItem() instanceof net.minecraft.world.item.TridentItem ? Action.SWORD : null;
     }
 
     CombatPose(PoseSource physics, CombatMotion.Frame frame, boolean leftMain, float weight, float tickDelta,

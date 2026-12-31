@@ -2,6 +2,7 @@ package dev.ragdoll.forge.net;
 
 import dev.ragdoll.forge.RagdollForge;
 import dev.ragdoll.forge.body.AnimationFrames;
+import dev.ragdoll.forge.body.BladeHit;
 import dev.ragdoll.forge.body.GravityGun;
 import dev.ragdoll.forge.body.ImpactMaterial;
 import dev.ragdoll.forge.body.ItemPhysics;
@@ -31,7 +32,7 @@ import java.util.function.Supplier;
 public final class Net {
     private Net() {}
 
-    private static final String VERSION = "14";
+    private static final String VERSION = "23";
     // Optional on both sides: a vanilla client can join, it just sees vanilla mobs.
     public static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
             new ResourceLocation(RagdollForge.MOD_ID, "main"), () -> VERSION,
@@ -49,6 +50,8 @@ public final class Net {
         CHANNEL.registerMessage(id++, Wounds.class, Wounds::write, Wounds::read, Wounds::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Marks.class, Marks::write, Marks::read, Marks::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Blood.class, Blood::write, Blood::read, Blood::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, Blade.class, Blade::write, Blade::read, Blade::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
+        CHANNEL.registerMessage(id++, Impact.class, Impact::write, Impact::read, Impact::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, Shot.class, Shot::write, Shot::read, Shot::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
         CHANNEL.registerMessage(id++, AnimationGait.class, AnimationGait::write, AnimationGait::read,
                 AnimationGait::handle, Optional.of(NetworkDirection.PLAY_TO_CLIENT));
@@ -216,6 +219,47 @@ public final class Net {
         static void handle(State msg, Supplier<NetworkEvent.Context> ctx) {
             ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
                     () -> () -> dev.ragdoll.forge.client.ClientNet.state(msg.id, msg.state, msg.combatAllowed, msg.shotAge, msg.severed)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    public record Blade(int attacker, long start, dev.ragdoll.forge.body.DuelPose.Path path) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(attacker).writeVarLong(start);
+            buf.writeEnum(path.move());
+            buf.writeFloat(path.yaw()).writeFloat(path.slope()).writeFloat(path.length()).writeBoolean(path.left()).writeBoolean(path.support()).writeFloat(path.loadRatio());
+        }
+        static Blade read(FriendlyByteBuf buf) {
+            return new Blade(buf.readVarInt(), buf.readVarLong(), new dev.ragdoll.forge.body.DuelPose.Path(
+                    buf.readEnum(dev.ragdoll.forge.body.BladeMotion.class), buf.readFloat(), buf.readFloat(),
+                    buf.readFloat(), buf.readBoolean(), buf.readBoolean(), buf.readFloat()));
+        }
+        static void handle(Blade msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.BladePose.receive(msg)));
+            ctx.get().setPacketHandled(true);
+        }
+    }
+
+    public record Impact(int attacker, int victim, long tick, BladeHit hit) {
+        void write(FriendlyByteBuf buf) {
+            buf.writeVarInt(attacker).writeVarInt(victim).writeVarLong(tick);
+            buf.writeByte(hit.part());
+            buf.writeVector3f(hit.local().toVector3f());
+            buf.writeVector3f(hit.inset().toVector3f());
+            buf.writeVector3f(hit.force().toVector3f());
+            buf.writeFloat(hit.phase()).writeFloat(hit.fraction());
+            buf.writeEnum(hit.motion());
+            buf.writeFloat(hit.strain());
+        }
+        static Impact read(FriendlyByteBuf buf) {
+            return new Impact(buf.readVarInt(),buf.readVarInt(),buf.readVarLong(),
+                    new BladeHit(buf.readUnsignedByte(),new Vec3(buf.readVector3f()),new Vec3(buf.readVector3f()),
+                            new Vec3(buf.readVector3f()),buf.readFloat(),buf.readFloat(),buf.readEnum(dev.ragdoll.forge.body.BladeMotion.class),buf.readFloat()));
+        }
+        static void handle(Impact msg, Supplier<NetworkEvent.Context> ctx) {
+            ctx.get().enqueueWork(() -> DistExecutor.unsafeRunWhenOn(Dist.CLIENT,
+                    () -> () -> dev.ragdoll.forge.client.BladePose.receive(msg)));
             ctx.get().setPacketHandled(true);
         }
     }

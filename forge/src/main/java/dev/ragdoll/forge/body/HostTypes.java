@@ -138,6 +138,8 @@ public final class HostTypes {
    public static synchronized Profile profile(Entity entity) {
       Profile registered = PROFILES.get(entity.getType());
       if (registered != null || !(entity instanceof Mob mob)) return registered;
+      var undead=dev.ragdoll.forge.compat.HundredYearsWar.undeadModel(mob);
+      if (undead!=null) return PROFILES.get(undead);
       return dev.ragdoll.forge.compat.HundredYearsWar.profile(mob);
    }
 
