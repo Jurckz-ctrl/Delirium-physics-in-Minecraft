@@ -14,6 +14,17 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(LivingEntity.class)
 abstract class ZombieDamageMixin {
+    @Inject(method = "travel", at = @At("HEAD"), cancellable = true)
+    private void activeragdoll$hoofDrive(net.minecraft.world.phys.Vec3 input, CallbackInfo ci) {
+        if ((Object) this instanceof net.minecraft.world.entity.animal.Cow cow && !cow.level().isClientSide) {
+            var body = dev.ragdoll.forge.entity.CowBodyEntity.attached(cow);
+            if (body != null) {
+                body.drive(input);
+                ci.cancel();
+            }
+        }
+    }
+
     @Inject(method = "startUsingItem", at = @At("HEAD"), cancellable = true)
     private void activeragdoll$requireGrip(net.minecraft.world.InteractionHand hand, CallbackInfo ci) {
         if ((Object)this instanceof Mob mob && dev.ragdoll.forge.body.LimbInjuries.blocksHandUse(mob, hand)) ci.cancel();

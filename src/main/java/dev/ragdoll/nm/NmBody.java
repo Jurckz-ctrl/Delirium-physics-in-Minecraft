@@ -46,7 +46,10 @@ public final class NmBody {
     private int idleArmTicks;
     /** Where the arms aim (MC world), or null; and whether the aiming hold is on. */
     private double[] aimMc, faceMc;
-    private boolean gunPose, gunLeftMain;
+    private double[] gazeRotation;
+    private double gazeYaw, gazePitch;
+    private boolean gunPose, gunLeftMain, humanoidGun, pistolGrip;
+    private double gunElevation;
     private boolean aimHeld, reaching;
     private int reachStrikeUntil;
     private final float[] partTransforms;
@@ -98,20 +101,21 @@ public final class NmBody {
                                   double armPitch, double[] velMc, List<double[]> terrain, BipedSize size) {
         NmBody b = new NmBody(nm, new double[]{Math.floor(feetMc[0]), Math.floor(feetMc[1]), Math.floor(feetMc[2])}, size);
         NmLib L = nm.lib;
-        b.world = L.nm_world_create();
-        L.nm_world_set_scale(b.world, b.fitted.scale());
-        b.setTerrain(terrain);
-        double[] hips = b.toRig(new double[]{feetMc[0], feetMc[1] + b.standingHipHeight(), feetMc[2]});
-        double[][] now = McRig.bipedPose(hips, mcYaw, limbPos, limbSpeed, armPitch);
-        double[] dv = M.mul(b.dirToNm(velMc), 1 / size.body);
-        double[][] before = McRig.bipedPose(M.sub(hips, M.mul(dv, DT)), mcYaw, limbPos - limbSpeed, limbSpeed, armPitch);
         try {
+            b.world = L.nm_world_create();
+            if (b.world == null) throw new IllegalStateException("nm_world_create: " + nm.lastError());
+            nm.check(L.nm_world_set_scale(b.world, b.fitted.scale()), "set body world scale");
+            b.setTerrain(terrain);
+            double[] hips = b.toRig(new double[]{feetMc[0], feetMc[1] + b.standingHipHeight(), feetMc[2]});
+            double[][] now = McRig.bipedPose(hips, mcYaw, limbPos, limbSpeed, armPitch);
+            double[] dv = M.mul(b.dirToNm(velMc), 1 / size.body);
+            double[][] before = McRig.bipedPose(M.sub(hips, M.mul(dv, DT)), mcYaw, limbPos - limbSpeed, limbSpeed, armPitch);
             b.createAgent(now, before);
-        } catch (RuntimeException e) {
+            return b;
+        } catch (RuntimeException | Error failure) {
             b.destroy();
-            throw e;
+            throw failure;
         }
-        return b;
     }
 
     /** A fresh agent + rig in this world, taken over from bone frames `now` (moving from `before`). */
@@ -581,6 +585,7 @@ public final class NmBody {
             nm.check(L.nm_agent_follow(agent, "ua", 1), "aim the arms");
             double[] aim = dirToNm(M.sub(aimMc, chestMc()));
             double[][] pose = reaching ? McRig.reachingArms(bones, aim)
+                    : humanoidGun ? McRig.humanoidGunPose(bones, aim, gunLeftMain, pistolGrip, gunElevation)
                     : gunPose ? McRig.raisedGunArms(bones, aim, gunLeftMain) : McRig.aimingArms(bones, aim);
             nm.check(L.nm_rig_incoming(rig, agent, nativeRigFrames(yieldingTargets(injuredPose(pose)))), "set the aiming arm pose");
             aimHeld = true;
@@ -652,8 +657,15 @@ public final class NmBody {
         gunLeftMain = leftMain;
     }
 
+    public void aimHumanoidGunAt(double[] targetMc, boolean leftMain, boolean pistol, double elevation) {
+        aimGunAt(targetMc, leftMain);
+        humanoidGun = true;
+        pistolGrip = pistol;
+        gunElevation = elevation;
+    }
+
     public void aimAt(double[] targetMc) {
-        gunPose = false;
+        gunPose = humanoidGun = false;
         reaching = false;
         aimMc = targetMc == null ? null : targetMc.clone();
     }
@@ -938,21 +950,23 @@ public final class NmBody {
 
     private static final class GravityGrip {
         final int part;
-        final float[] position = new float[3];
-        final float[] rotation = new float[4];
-        final float[] linear = new float[3];
-        final float[] angular = new float[3];
-        final float[] comVelocity = new float[3];
-        double[] local;
         double[] anchor;
+        double[] wanted;
+        final float[] pos = new float[3], rot = new float[4];
+        final float[] linear = new float[3], angular = new float[3];
+        boolean tethered;
+        double[] local;
+        double[] position() { return new double[]{pos[0], pos[1], pos[2]}; }
+        double[] rotation() { return new double[]{rot[0], rot[1], rot[2], rot[3]}; }
 
         GravityGrip(int part, double[] anchor) {
             this.part = part;
-            this.anchor = anchor;
+            this.anchor = this.wanted = anchor;
         }
     }
 
     private GravityGrip gravityGrip;
+    private static final float GRIP_SLACK = .025f;
 
     /** Store the precise grab point in its native part's local space. */
     public boolean startGravityGrip(int renderPart, double[] point) {
@@ -961,11 +975,17 @@ public final class NmBody {
         cancelGetUp();
         aimAt(null);
         faceToward(null);
+        lookAlong(null);
         loosenForFreeMotion();
         GravityGrip grip = new GravityGrip(part, toNm(point));
-        nm.check(L.nm_agent_get_part_transform(agent, part, grip.position, grip.rotation), "gravity grip attachment");
-        var q = new double[]{grip.rotation[0], grip.rotation[1], grip.rotation[2], grip.rotation[3]};
-        grip.local = M.rot(M.qConj(q), M.sub(grip.anchor, vector(grip.position)));
+        nm.check(L.nm_agent_get_part_transform(agent, part, grip.pos, grip.rot), "gravity grip attachment");
+        grip.local = M.rot(M.qConj(grip.rotation()), M.sub(grip.anchor, grip.position()));
+        try {
+            nm.check(L.nm_agent_leash(agent, part, f(grip.anchor), f(grip.anchor), GRIP_SLACK), "attach gravity grip");
+            grip.tethered = true;
+        } catch (UnsatisfiedLinkError olderSdk) {
+            // Older external profiles can still grip with the point impulse alone.
+        }
         gravityGrip = grip;
         return true;
     }
@@ -973,42 +993,56 @@ public final class NmBody {
     public boolean moveGravityGrip(double[] anchor) {
         if (gravityGrip == null || detachedNative(gravityGrip.part)) return false;
         wakeCorpse();
-        gravityGrip.anchor = toNm(anchor);
+        gravityGrip.wanted = toNm(anchor);
         return true;
     }
 
     public void stopGravityGrip() {
+        if (gravityGrip != null && gravityGrip.tethered && agent != null)
+            nm.check(L.nm_agent_unleash(agent, gravityGrip.part), "release gravity grip");
         gravityGrip = null;
     }
 
     private void driveGravityGrip(float dt) {
         GravityGrip grip = gravityGrip;
         int part = grip.part;
-        nm.check(L.nm_agent_get_part_transform(agent, part, grip.position, grip.rotation), "gravity grip pose");
+        if (grip.tethered) {
+            // A short, freely rotating native leash supports the weight at the original contact.
+            double[] error = M.sub(grip.wanted, grip.anchor);
+            grip.anchor = M.add(grip.anchor, M.limit(M.mul(error, 1 - Math.exp(-12 * dt)), 26 * dt));
+            nm.check(L.nm_agent_leash(agent, part, null, f(grip.anchor), GRIP_SLACK), "move gravity grip");
+        }
+        nm.check(L.nm_agent_get_part_transform(agent, part, grip.pos, grip.rot), "gravity grip pose");
         nm.check(L.nm_agent_get_part_velocity(agent, part, grip.linear, grip.angular), "gravity grip point velocity");
-        nm.check(L.nm_agent_get_com(agent, null, grip.comVelocity), "gravity grip body velocity");
-        var q = new double[]{grip.rotation[0], grip.rotation[1], grip.rotation[2], grip.rotation[3]};
-        double[] arm = M.rot(q, grip.local);
-        double[] point = M.add(vector(grip.position), arm);
-        double[] velocity = M.add(vector(grip.linear), M.cross(vector(grip.angular), arm));
-        double[] com = vector(grip.comVelocity);
-        double[] wanted = M.limit(M.mul(M.sub(grip.anchor, point), 13), 28);
-        double[] limbMotion = M.limit(M.sub(velocity, com), 4);
-        double[] follow = M.sub(M.sub(wanted, M.mul(limbMotion, .45)), com);
-        double[] delta = M.limit(M.mul(follow, 26 * dt), 420 * dt);
-        nm.check(addAttachedVelocity(f(delta)), "accelerate gravity-held body");
-
-        // The whole-body drive hauls it quickly. A smaller point impulse keeps the grabbed limb leading
-        // the motion and lets the rest of the body swing around it under gravity.
-        double[] localDelta = M.limit(M.mul(M.sub(wanted, M.add(velocity, delta)), 16 * dt), 1.6);
+        double[] arm = M.rot(grip.rotation(), grip.local);
+        double[] point = M.add(grip.position(), arm);
+        double[] linear = vector(grip.linear);
+        double[] velocity = M.add(linear, M.cross(vector(grip.angular), arm));
+        double[] offset = M.sub(grip.wanted, point);
+        double distance = M.len(offset);
+        // A long pickup needs a faster reel than the leash alone. Slow down before the anchor.
+        double[] wanted = M.limit(M.mul(offset, 13), Math.min(29, Math.sqrt(48 * distance)));
+        if (distance < 2) {
+            // Passive drag bleeds off excess pendulum speed after a fast swing.
+            nm.check(L.nm_agent_get_part_velocity(agent, 0, grip.linear, null), "gravity grip swing");
+            double[] swing = vector(grip.linear);
+            if (M.len(swing) > 1.5) {
+                double drag = (2 - distance) * .95 * dt;
+                nm.check(L.nm_agent_get_part_transform(agent, 0, grip.pos, grip.rot), "gravity grip pivot");
+                nm.check(L.nm_agent_apply_impulse(agent, 0, grip.pos, f(M.mul(swing, -drag / fitted.inverseBodyMass()))),
+                        "damp gravity grip swing");
+            }
+        }
+        double[] localDelta = M.sub(wanted, velocity);
         double speed = M.len(localDelta);
         if (speed < .001) return;
         double[] axis = M.mul(localDelta, 1 / speed);
         double[] lever = M.cross(arm, axis);
         var shape = fitted.contactShapes()[part];
         double inverseMass = shape.inverseMass() + shape.inverseInertia() * M.dot(lever, lever);
-        nm.check(L.nm_agent_apply_impulse(agent, part, f(point), f(M.mul(localDelta, 1 / Math.max(.001, inverseMass)))),
-                "pull the selected gravity grip point");
+        double mass = Math.max(1 / inverseMass, Math.min(.095, .024 * distance) / fitted.inverseBodyMass());
+        double impulse = Math.min(speed * 1.5 * mass, 100 * dt / fitted.inverseBodyMass());
+        nm.check(L.nm_agent_apply_impulse(agent, part, f(point), f(M.mul(axis, impulse))), "pull gravity grip");
     }
 
     private static double[] vector(float[] values) {
@@ -1080,10 +1114,45 @@ public final class NmBody {
     private final float[] pelvisBuf = new float[7];
     private double[] hipsOffset = {0, 0, 0};
 
+    /** Advance once per host tick. Only the shared visible / hit pose changes, never the balance rig. */
+    public void lookAlong(double[] directionMc) {
+        if (directionMc == null || phase != Phase.ACTIVE || leftGrip != null || fallen()) {
+            gazeRotation = null;
+            return;
+        }
+        double[] front = facingMc();
+        double forward = Math.atan2(front[0], front[1]);
+        double horizontal = Math.hypot(directionMc[0], directionMc[2]);
+        double yaw = horizontal < 1e-4 ? forward : Math.atan2(directionMc[0], directionMc[2]);
+        double pitch = -Math.atan2(directionMc[1], Math.max(.35 * size.body, horizontal));
+        double limit = Math.toRadians(60);
+        double target = forward + M.clamp(Math.IEEEremainder(yaw - forward, 2 * Math.PI), -limit, limit);
+        if (gazeRotation == null) {
+            gazeYaw = forward;
+            gazePitch = 0;
+        }
+        gazeYaw += M.clamp(.4 * Math.IEEEremainder(target - gazeYaw, 2 * Math.PI), -.26, .26);
+        gazeYaw = forward + M.clamp(Math.IEEEremainder(gazeYaw - forward, 2 * Math.PI), -limit, limit);
+        gazePitch += .35 * (M.clamp(pitch, Math.toRadians(-22), Math.toRadians(27)) - gazePitch);
+        gazeRotation = headRotation(gazeYaw, gazePitch);
+    }
+
+    private static double[] headRotation(double yaw, double pitch) {
+        return M.qMul(McRig.qz(yaw), M.qAxisAngle(new double[]{1,0,0}, pitch));
+    }
+
+    /** Mirrors the physical render branch, including brief steps without vanilla ground contact. */
+    public boolean showingHumanoidGun() {
+        return humanoidGun && !ledgeCaught && aimingNow() && !bodyContact && (severedMask() & 0x3c) == 0;
+    }
+
     public double[] renderState() {
         if (!ledgeCaught) {
             double[][] visible = bones;
-            if (aimingNow() && !reaching && !bodyContact) {
+            if (showingHumanoidGun()) {
+                double[] direction = dirToNm(M.sub(aimMc, headMc()));
+                visible = McRig.humanoidGunPose(bones, direction, gunLeftMain, pistolGrip, gunElevation);
+            } else if (aimingNow() && !reaching && !bodyContact) {
                 double[] direction = dirToNm(M.sub(aimMc, headMc()));
                 visible = gunPose && (severedMask() & 0x3c) == 0
                         ? McRig.raisedGunArms(bones, direction, gunLeftMain) : bones.clone();
@@ -1094,10 +1163,13 @@ public final class NmBody {
                 if (horizontal > 1e-5) {
                     double yaw = Math.atan2(direction[0], -direction[1]);
                     double pitch = -Math.atan2(direction[2], horizontal);
-                    double[] rotation = M.qMul(McRig.qz(yaw), M.qAxisAngle(new double[]{1,0,0}, pitch));
-                    System.arraycopy(rotation, 0, head, 3, 4);
+                    System.arraycopy(headRotation(yaw, pitch), 0, head, 3, 4);
                     visible[McRig.HEAD_B] = head;
                 }
+            } else if (gazeRotation != null && phase == Phase.ACTIVE) {
+                visible = bones.clone();
+                visible[McRig.HEAD_B] = bones[McRig.HEAD_B].clone();
+                System.arraycopy(gazeRotation, 0, visible[McRig.HEAD_B], 3, 4);
             }
             return detachedState(McRig.renderState(injuredPose(visible), origin, size));
         }
@@ -1765,14 +1837,18 @@ public final class NmBody {
 
     /** Drive the attacking arm while the live balancer takes the weight of the strike. */
     public void attackSwing(double[] target, double[] direction, boolean lunge, boolean left) {
+        attackSwing(target, direction, lunge ? 58 : 0, left);
+    }
+
+    public void attackSwing(double[] target, double[] direction, double impulseNs, boolean left) {
         releaseIdleArms();
         double[] aim = M.mul(toNm(target), 1.0 / fitted.scale());
         nm.check(L.nm_msg_send_text(agent, world, "pointArm start=true useLeftArm=" + left + " armStiffness=16 armDamping=0.80"
                 + " armStraightness=1.05 pointSwingLimit=2.4 target=" + aim[0] + "," + aim[1] + "," + aim[2]), "swing the attacking arm");
-        if (lunge) {
+        if (impulseNs > 0) {
             double[] right = {-direction[2], 0, direction[0]};
             double[] point = M.add(chestMc(), M.mul(right, left ? -0.14 : 0.14));
-            double[] impulse = M.mul(direction, imp(58));
+            double[] impulse = M.mul(direction, imp(impulseNs));
             nm.check(L.nm_agent_apply_push(agent, f(toNm(point)), f(dirToNm(impulse))), "shift weight into the strike");
         }
     }
@@ -2402,26 +2478,45 @@ public final class NmBody {
       }
       return out;
    }
+   public int bodyStateLength() {
+      return fitted.contactShapes().length * 13 + 70;
+   }
+
    public void resumeLivingPose(int mask, double[] saved, double[] displacement) {
+      if (!tryResumeLivingPose(mask, saved, displacement)) throw new IllegalArgumentException("Invalid suspended body snapshot");
+   }
+
+   /** A bad snapshot returns false before changing the agent. Native errors still propagate. */
+   public boolean tryResumeLivingPose(int mask, double[] saved, double[] displacement) {
       int count = fitted.contactShapes().length;
-      if (saved.length != count * 13 + 70) throw new IllegalArgumentException("Invalid suspended body snapshot");
+      if (saved == null || saved.length != bodyStateLength()) return false;
       for (int part = 0; part < count; part++) {
          for (int axis = 0; axis < 3; axis++) saved[part * 13 + axis] += displacement[axis];
       }
-      restoreBodyState(mask, saved);
+      if (!validBodyState(saved)) return false;
+      applyBodyState(mask, saved);
       loosenForFreeMotion();
+      return true;
    }
 
    public void restoreBodyState(int mask, double[] saved) {
-      int count = fitted.contactShapes().length;
-      if (severedMask != 0 || saved == null || saved.length != count * 13 + 70)
-         throw new IllegalArgumentException("Invalid full body snapshot");
-      for (double value : saved) if (!Double.isFinite(value)) throw new IllegalArgumentException("Nonfinite body snapshot");
-      for (int part=0; part<count; part++) {
-         double norm=0;
-         for (int j=3; j<7; j++) norm+=saved[part*13+j]*saved[part*13+j];
-         if (norm<0.9 || norm>1.1) throw new IllegalArgumentException("Invalid body rotation");
+      if (!validBodyState(saved)) throw new IllegalArgumentException("Invalid full body snapshot");
+      applyBodyState(mask, saved);
+   }
+
+   private boolean validBodyState(double[] saved) {
+      if (severedMask != 0 || saved == null || saved.length != bodyStateLength()) return false;
+      for (double value : saved) if (!Float.isFinite((float) value)) return false;
+      for (int part = 0; part < fitted.contactShapes().length; part++) {
+         double norm = 0;
+         for (int j = 3; j < 7; j++) norm += saved[part * 13 + j] * saved[part * 13 + j];
+         if (norm < .9 || norm > 1.1) return false;
       }
+      return true;
+   }
+
+   private void applyBodyState(int mask, double[] saved) {
+      int count = fitted.contactShapes().length;
       for (int part=0; part<count; part++) {
          int o=part*13;
          nm.check(L.nm_agent_set_part_state(agent,part,f(toNm(Arrays.copyOfRange(saved,o,o+3))),

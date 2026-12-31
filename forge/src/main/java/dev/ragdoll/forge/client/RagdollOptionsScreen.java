@@ -21,10 +21,14 @@ import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.client.gui.components.AbstractSliderButton;
+import net.minecraftforge.fml.ModList;
 import net.minecraft.util.Mth;
 
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -33,41 +37,30 @@ import java.util.TreeSet;
 
 final class RagdollOptionsScreen extends Screen {
     private enum Tab {
-        PHYSICS("physics"),
-        GORE("gore"),
-        DROPS("drops");
-
-        final String key;
-
-        Tab(String key) {
-            this.key = key;
-        }
+        COMMON, PHYSICS, GORE, DROPS, COMPAT
     }
 
     private enum MistStyle { OFF, NORMAL, SUBTLE }
+    private enum Scope { CLIENT, WORLD, LOCKED, INFO }
+    // Row labels keep their own hint. A widget's tooltip is nullable and can change with its value.
+    private record Row(Component name, Scope scope, AbstractWidget widget, Tooltip hint, Runnable restore) {}
 
-    private record SectionHeader(Component title, int relY) {}
-    private record WidgetEntry(AbstractWidget widget, int relY) {}
-    private record NoteLine(FormattedCharSequence text, int relY) {}
-
-    private static final int HEADER_HEIGHT = 54;
-    private static final int FOOTER_HEIGHT = 38;
-    private static final int PADDING = 12;
-    private static final int COL_GAP = 8;
-    private static final int ROW_HEIGHT = 24;
-    private static final int SECTION_GAP = 10;
+    private static final int TOP = 49;
+    private static final int ROW = 23;
+    private static final int ACCENT = 0xFF9EE7C2;
+    private static final int GOLD = 0xFFFFD682;
+    private static final int MUTED = 0xFFBFC5CC;
 
     private final Screen parent;
-    private Tab activeTab = Tab.PHYSICS;
-    private int scrollOffset;
-    private int maxScroll;
-    private boolean draggingScrollbar;
-
-    private int panelLeft, panelTop, panelRight, panelBottom, panelWidth, panelHeight, contentHeight;
-    private final Map<Tab, Button> tabButtons = new EnumMap<>(Tab.class);
-    private final List<SectionHeader> sections = new ArrayList<>();
-    private final List<WidgetEntry> widgets = new ArrayList<>();
-    private final List<NoteLine> notes = new ArrayList<>();
+    private final List<Row> rows = new ArrayList<>();
+    private Tab tab = Tab.COMMON;
+    private Button currentTab;
+    private RagdollPreview preview;
+    private boolean rotating;
+    private int left, right, divider, bottom, controlWidth, visibleRows, firstRow;
+    private int page, pageCount;
+    private Boolean pauseShortcut, limbInjuries;
+    private Integer opacity;
 
     // Draft state (preserved across tab switches and window resizes)
     private SkeletonHitbox skeletonHitbox;
@@ -116,41 +109,69 @@ final class RagdollOptionsScreen extends Screen {
 
         initDrafts();
 
-        panelWidth = Math.min(Math.max(240, width - 28), 360);
-        panelLeft = (width - panelWidth) / 2;
-        panelRight = panelLeft + panelWidth;
-        panelTop = HEADER_HEIGHT;
-        panelBottom = Math.max(panelTop + 44, height - FOOTER_HEIGHT);
-        panelHeight = panelBottom - panelTop;
-
-        tabButtons.clear();
-        int tabGap = 6;
-        int tabWidth = Math.min(108, (panelWidth - tabGap * 2) / 3);
-        int totalTabsWidth = tabWidth * 3 + tabGap * 2;
-        int tabX = (width - totalTabsWidth) / 2;
-        for (Tab tab : Tab.values()) {
-            Button btn = Button.builder(label("tab." + tab.key), b -> {
-                if (activeTab != tab) {
-                    activeTab = tab;
-                    scrollOffset = 0;
-                    rebuildWidgets();
-                }
-            }).bounds(tabX, 26, tabWidth, 20).build();
-            btn.active = tab != activeTab;
-            tabButtons.put(tab, btn);
-            addRenderableWidget(btn);
-            tabX += tabWidth + tabGap;
+        if (preview == null) preview = new RagdollPreview();
+        rotating = false;
+        int span = Math.min(548, width - 16);
+        left = (width - span) / 2;
+        right = left + span;
+        bottom = height - 33;
+        divider = right - span / 3;
+        controlWidth = Math.min(136, (divider - left) * 41 / 100);
+        int tabWidth = (span + 3) / Tab.values().length;
+        for (Tab item : Tab.values()) {
+            int x = left + tabWidth * item.ordinal();
+            Button button = addRenderableWidget(Button.builder(label("tab." + item.name().toLowerCase(Locale.ROOT)), b -> {
+                tab = item;
+                page = 0;
+                rebuildWidgets();
+            }).bounds(x, 23, item == Tab.COMPAT ? right - x : tabWidth - 3, 20).build());
+            if (item == tab) {
+                currentTab = button;
+                button.active = false;
+            }
         }
 
-        buildTabContent();
+        rows.clear();
+        buildRows();
+        int available = bottom - TOP - 23;
+        boolean paging = rows.size() * ROW > available;
+        visibleRows = Math.max(1, (available - (paging ? 23 : 0)) / ROW);
+        pageCount = (rows.size() + visibleRows - 1) / visibleRows;
+        page = Mth.clamp(page, 0, pageCount - 1);
+        firstRow = page * visibleRows;
+        for (int i = firstRow; i < Math.min(rows.size(), firstRow + visibleRows); i++) {
+            AbstractWidget widget = rows.get(i).widget;
+            widget.setY(rowY(i));
+            addRenderableWidget(widget);
+        }
+        if (pageCount > 1) {
+            int mid = (left + divider) / 2;
+            addRenderableWidget(Button.builder(Component.literal("<"), b -> changePage(-1))
+                    .bounds(mid - 52, bottom - 23, 22, 18).build()).active = page > 0;
+            addRenderableWidget(Button.builder(Component.literal(">"), b -> changePage(1))
+                    .bounds(mid + 30, bottom - 23, 22, 18).build()).active = page + 1 < pageCount;
+        }
 
-        int footerY = height - 29;
-        int btnWidth = Math.min(116, (panelWidth - 10) / 2);
-        int footerLeft = (width - (btnWidth * 2 + 10)) / 2;
+        int groupWidth = right - divider - 12;
+        int third = (groupWidth + 2) / 3;
+        for (var hit : RagdollPreview.Hit.values()) {
+            addRenderableWidget(Button.builder(label("preview." + hit.key), b -> preview.strike(hit))
+                    .bounds(divider + 7 + third * hit.ordinal(), bottom - 26, third - 2, 20).build());
+        }
+
+        int w = Math.min(117, (span - 12) / 3);
+        Button defaults = addRenderableWidget(Button.builder(label("reset"), b -> {
+            for (Row row : rows) {
+                if (row.widget.active) row.restore.run();
+            }
+            rebuildWidgets();
+        }).bounds(left, height - 27, w, 20).build());
+        defaults.active = rows.stream().anyMatch(row -> row.widget.active);
+        defaults.setTooltip(Tooltip.create(label("reset_hint")));
         addRenderableWidget(Button.builder(CommonComponents.GUI_CANCEL, b -> onClose())
-                .bounds(footerLeft, footerY, btnWidth, 20).build());
+                .bounds(right - 2 * w - 6, height - 27, w, 20).build());
         addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, b -> saveAndClose())
-                .bounds(footerLeft + btnWidth + 10, footerY, btnWidth, 20).build());
+                .bounds(right - w, height - 27, w, 20).build());
     }
 
     private void initDrafts() {
@@ -169,6 +190,9 @@ final class RagdollOptionsScreen extends Screen {
         for (Trigger trigger : Trigger.values()) {
             dismemberment.computeIfAbsent(trigger, DismembermentOptions::enabled);
         }
+        if (limbInjuries == null && AnimationOptions.SERVER.isLoaded()) limbInjuries = AnimationOptions.LIMB_INJURIES.get();
+        if (pauseShortcut == null) pauseShortcut = !bloodClientLoaded || BloodOptions.PAUSE_SHORTCUT.get();
+        if (opacity == null) opacity = bloodClientLoaded ? BloodOptions.SKIN_OPACITY.get() : 100;
         if (bloodClientLoaded) {
             if (hurtRedTint == null) hurtRedTint = BloodOptions.HURT_RED_TINT.get();
             if (bloodStyle == null) bloodStyle = BloodOptions.STYLE.get();
@@ -194,233 +218,137 @@ final class RagdollOptionsScreen extends Screen {
         }
     }
 
-    private void buildTabContent() {
-        sections.clear();
-        widgets.clear();
-        notes.clear();
-
-        int innerWidth = panelWidth - PADDING * 2 - 6;
-        int halfWidth = (innerWidth - COL_GAP) / 2;
-        int thirdWidth = (innerWidth - COL_GAP * 2) / 3;
-        int left = panelLeft + PADDING;
-        int right = left + halfWidth + COL_GAP;
-        int y = 10;
-
-        switch (activeTab) {
+    private void buildRows() {
+        Scope physics = ragdollEditable ? Scope.WORLD : Scope.LOCKED;
+        Scope motion = animationEditable ? Scope.WORLD : Scope.LOCKED;
+        Scope drops = dropsEditable ? Scope.WORLD : Scope.LOCKED;
+        Scope blood = bloodServerEditable ? Scope.WORLD : Scope.LOCKED;
+        if (tab == Tab.COMMON || tab == Tab.GORE) {
+            toggle("hurt_red_tint", Scope.CLIENT, hurtRedTint, true, v -> hurtRedTint = v);
+            toggle("body_blood", Scope.CLIENT, bodyBlood, true, v -> bodyBlood = v);
+        }
+        if (tab == Tab.COMMON || tab == Tab.PHYSICS) {
+            var distances = new TreeSet<>(List.of(0, 16, 24, 32, 48, 64, 96, 128, 192, RagdollOptions.MAX_SIMULATION_DISTANCE));
+            distances.add(simulationDistance);
+            cycle("simulation_distance", physics, simulationDistance, RagdollOptions.DEFAULT_SIMULATION_DISTANCE,
+                    distances, v -> v == 0 ? label("simulation_unlimited")
+                            : Component.translatable("activeragdoll.options.simulation_blocks", v), v -> simulationDistance = v);
+        }
+        if (tab == Tab.COMMON || tab == Tab.DROPS) {
+            cycle("pickup_mode", drops, pickupMode, CorpseEquipmentOptions.PICKUP.getDefault(), List.of(Pickup.values()),
+                    v -> label(v == Pickup.RIGHT_CLICK ? "pickup_right_click" : "pickup_auto"), v -> pickupMode = v);
+        }
+        switch (tab) {
+            case COMMON -> toggle("pause_shortcut", Scope.CLIENT, pauseShortcut, true, v -> pauseShortcut = v);
             case PHYSICS -> {
-                y = addSection("section.core", y);
-                var distances = new TreeSet<>(List.of(0, 16, 24, 32, 48, 64, 96, 128, 192, RagdollOptions.MAX_SIMULATION_DISTANCE));
-                distances.add(simulationDistance);
-                var simulation = CycleButton.<Integer>builder(distance -> distance == 0
-                                ? label("simulation_unlimited")
-                                : Component.translatable("activeragdoll.options.simulation_blocks", distance))
-                        .withValues(distances).withInitialValue(simulationDistance)
-                        .create(left, 0, halfWidth, 20, label("simulation_distance"),
-                                (button, value) -> simulationDistance = value);
-                configureServerWidget(simulation, ragdollEditable, RagdollOptions.SPEC.isLoaded(), "simulation_distance_hint");
-                addContentWidget(simulation, y);
-
-                var passthrough = CycleButton.onOffBuilder(Boolean.TRUE.equals(walkThroughCorpses))
-                        .create(right, 0, halfWidth, 20, label("walk_through_corpses"),
-                                (button, value) -> walkThroughCorpses = value);
-                configureServerWidget(passthrough, ragdollEditable, RagdollOptions.SPEC.isLoaded(), "walk_through_corpses_hint");
-                addContentWidget(passthrough, y);
-                y += ROW_HEIGHT;
-
-                var hitbox = CycleButton.<SkeletonHitbox>builder(mode -> label(
-                                mode == SkeletonHitbox.HUMANOID ? "humanoid" : "slim"))
-                        .withValues(SkeletonHitbox.values()).withInitialValue(skeletonHitbox)
-                        .create(left, 0, innerWidth, 20, label("skeleton_hitbox"),
-                                (button, mode) -> skeletonHitbox = mode);
-                configureServerWidget(hitbox, ragdollEditable, RagdollOptions.SPEC.isLoaded(), "hitbox_hint");
-                addContentWidget(hitbox, y);
-                y += ROW_HEIGHT + SECTION_GAP;
-
-                y = addSection("section.locomotion", y);
-                var animation = CycleButton.onOffBuilder(Boolean.TRUE.equals(animatedLocomotion))
-                        .create(left, 0, halfWidth, 20, label("animated_locomotion"),
-                                (button, value) -> animatedLocomotion = value);
-                configureServerWidget(animation, animationEditable, AnimationOptions.SERVER.isLoaded(), "animated_locomotion_hint");
-                addContentWidget(animation, y);
-
-                var turns = CycleButton.<TurnStyle>builder(value -> label(
-                                value == TurnStyle.PHYSICAL ? "turn_physical" : "turn_coordinated"))
-                        .withValues(TurnStyle.values())
-                        .withInitialValue(turnStyle == null ? TurnStyle.COORDINATED : turnStyle)
-                        .create(right, 0, halfWidth, 20, label("turn_style"),
-                                (button, value) -> turnStyle = value);
-                configureServerWidget(turns, animationEditable, AnimationOptions.SERVER.isLoaded(), "turn_style_hint");
-                addContentWidget(turns, y);
-                y += ROW_HEIGHT;
-
-                int resetWidth = 56;
-                var contact = CycleButton.onOffBuilder(Boolean.TRUE.equals(meleeContact))
-                        .withTooltip(value -> Tooltip.create(label("melee_contact_hint")))
-                        .create(left, 0, innerWidth - COL_GAP - resetWidth, 20, label("melee_contact"),
-                                (button, value) -> meleeContact = value);
-                configureServerWidget(contact, animationEditable, AnimationOptions.SERVER.isLoaded(), "melee_contact_hint");
-                addContentWidget(contact, y);
-                var reset = Button.builder(Component.translatable("controls.reset"), button -> {
-                    meleeContact = AnimationOptions.MELEE_CONTACT.getDefault();
-                    contact.setValue(meleeContact);
-                }).bounds(left + innerWidth - resetWidth, 0, resetWidth, 20).build();
-                configureServerWidget(reset, animationEditable, AnimationOptions.SERVER.isLoaded(), "melee_contact_reset_hint");
-                addContentWidget(reset, y);
-                y += ROW_HEIGHT;
+                toggle("animated_locomotion", motion, animatedLocomotion, false, v -> animatedLocomotion = v);
+                cycle("turn_style", motion, turnStyle, TurnStyle.COORDINATED, List.of(TurnStyle.values()),
+                        v -> label(v == TurnStyle.PHYSICAL ? "turn_physical" : "turn_coordinated"), v -> turnStyle = v);
+                toggle("limb_injuries", motion, limbInjuries, true, v -> limbInjuries = v);
+                toggle("melee_contact", motion, meleeContact, AnimationOptions.MELEE_CONTACT.getDefault(), v -> meleeContact = v);
+                toggle("walk_through_corpses", physics, walkThroughCorpses, false, v -> walkThroughCorpses = v);
+                cycle("skeleton_hitbox", physics, skeletonHitbox, SkeletonHitbox.SLIM, List.of(SkeletonHitbox.values()),
+                        v -> label(v == SkeletonHitbox.HUMANOID ? "humanoid" : "slim"), v -> skeletonHitbox = v);
             }
             case GORE -> {
-                y = addSection("section.dismemberment", y);
-                boolean dismembermentLoaded = DismembermentOptions.SERVER.isLoaded();
+                add("opacity", Scope.CLIENT, new OpacitySlider(), hintFor("opacity", Scope.CLIENT), () -> opacity = 100);
+                cycle("blood_style", Scope.CLIENT, bloodStyle, Style.PIXEL, List.of(Style.values()),
+                        v -> label(v == Style.PIXEL ? "blood_style_pixel" : "blood_style_detailed"), v -> bloodStyle = v);
+                toggle("wounds", Scope.CLIENT, wounds, true, v -> wounds = v);
+                toggle("armor_blood", Scope.CLIENT, armorBlood, true, v -> armorBlood = v);
+                cycle("blood_mist", Scope.CLIENT, bloodMist, MistStyle.NORMAL, List.of(MistStyle.values()), v -> switch (v) {
+                    case OFF -> CommonComponents.OPTION_OFF;
+                    case NORMAL -> label("blood_mist_normal");
+                    case SUBTLE -> label("blood_mist_subtle");
+                }, v -> bloodMist = v);
+                toggle("ground_blood", Scope.CLIENT, groundBlood, true, v -> groundBlood = v);
+                toggle("water_blood", Scope.CLIENT, waterBlood, true, v -> waterBlood = v);
+                toggle("continuous_bleeding", blood, continuousBleeding, true, v -> continuousBleeding = v);
+                toggle("skeleton_blood", blood, skeletonBlood, false, v -> skeletonBlood = v);
                 for (Trigger trigger : Trigger.values()) {
-                    String name = "cuts_" + trigger.name().toLowerCase(Locale.ROOT);
-                    boolean selected = dismemberment.getOrDefault(trigger, false);
-                    int colX = left + trigger.ordinal() * (thirdWidth + COL_GAP);
-                    int colW = trigger.ordinal() == 2 ? (innerWidth - (thirdWidth + COL_GAP) * 2) : thirdWidth;
-                    var cuts = CycleButton.onOffBuilder(selected).create(colX, 0, colW, 20, label(name),
-                            (button, value) -> dismemberment.put(trigger, value));
-                    cuts.active = cutsEditable;
-                    String hint = !local ? "server_controlled"
-                            : !dismembermentLoaded ? "open_world"
-                            : cutsEditable ? name + "_hint" : "dismemberment_sdk";
-                    cuts.setTooltip(Tooltip.create(label(hint)));
-                    addContentWidget(cuts, y);
+                    toggle("cuts_" + trigger.name().toLowerCase(Locale.ROOT), cutsEditable ? Scope.WORLD : Scope.LOCKED,
+                            dismemberment.get(trigger), trigger != Trigger.BLADE, v -> dismemberment.put(trigger, v));
                 }
-                y += ROW_HEIGHT + SECTION_GAP;
-
-                y = addSection("section.visuals", y);
-                var redTint = CycleButton.onOffBuilder(!Boolean.FALSE.equals(hurtRedTint))
-                        .create(left, 0, halfWidth, 20, label("hurt_red_tint"),
-                                (button, value) -> hurtRedTint = value);
-                redTint.active = bloodClientLoaded;
-                redTint.setTooltip(Tooltip.create(label("hurt_red_tint_hint")));
-                addContentWidget(redTint, y);
-
-                var style = CycleButton.<Style>builder(value -> label(
-                                value == Style.PIXEL ? "blood_style_pixel" : "blood_style_detailed"))
-                        .withValues(Style.values())
-                        .withInitialValue(bloodStyle == null ? Style.DETAILED : bloodStyle)
-                        .create(right, 0, halfWidth, 20, label("blood_style"),
-                                (button, value) -> bloodStyle = value);
-                style.active = bloodClientLoaded;
-                addContentWidget(style, y);
-                y += ROW_HEIGHT;
-
-                var mist = CycleButton.<MistStyle>builder(value -> switch (value) {
-                            case OFF -> Component.translatable("options.off");
-                            case NORMAL -> label("blood_mist_normal");
-                            case SUBTLE -> label("blood_mist_subtle");
-                        })
-                        .withValues(MistStyle.values())
-                        .withInitialValue(bloodMist == null ? MistStyle.NORMAL : bloodMist)
-                        .create(left, 0, halfWidth, 20, label("blood_mist"),
-                                (button, value) -> bloodMist = value);
-                mist.active = bloodClientLoaded;
-                mist.setTooltip(Tooltip.create(label("blood_mist_hint")));
-                addContentWidget(mist, y);
-
-                var ground = CycleButton.onOffBuilder(!Boolean.FALSE.equals(groundBlood))
-                        .create(right, 0, halfWidth, 20, label("ground_blood"),
-                                (button, value) -> groundBlood = value);
-                ground.active = bloodClientLoaded;
-                addContentWidget(ground, y);
-                y += ROW_HEIGHT;
-
-                var water = CycleButton.onOffBuilder(!Boolean.FALSE.equals(waterBlood))
-                        .create(left, 0, innerWidth, 20, label("water_blood"),
-                                (button, value) -> waterBlood = value);
-                water.active = bloodClientLoaded;
-                water.setTooltip(Tooltip.create(label("water_blood_hint")));
-                addContentWidget(water, y);
-                y += ROW_HEIGHT;
-
-                var body = CycleButton.onOffBuilder(!Boolean.FALSE.equals(bodyBlood))
-                        .create(left, 0, halfWidth, 20, label("body_blood"),
-                                (button, value) -> bodyBlood = value);
-                body.active = bloodClientLoaded;
-                addContentWidget(body, y);
-
-                var armor = CycleButton.onOffBuilder(!Boolean.FALSE.equals(armorBlood))
-                        .create(right, 0, halfWidth, 20, label("armor_blood"),
-                                (button, value) -> armorBlood = value);
-                armor.active = bloodClientLoaded;
-                addContentWidget(armor, y);
-                y += ROW_HEIGHT;
-
-                var woundToggle = CycleButton.onOffBuilder(!Boolean.FALSE.equals(wounds))
-                        .create(left, 0, innerWidth, 20, label("wounds"),
-                                (button, value) -> wounds = value);
-                woundToggle.active = bloodClientLoaded;
-                addContentWidget(woundToggle, y);
-                y += ROW_HEIGHT + SECTION_GAP;
-
-                y = addSection("section.bleeding", y);
-                var runoff = CycleButton.onOffBuilder(Boolean.TRUE.equals(continuousBleeding))
-                        .create(left, 0, halfWidth, 20, label("continuous_bleeding"),
-                                (button, value) -> continuousBleeding = value);
-                configureServerWidget(runoff, bloodServerEditable, BloodOptions.SERVER.isLoaded(), "continuous_bleeding_hint");
-                addContentWidget(runoff, y);
-
-                var bones = CycleButton.onOffBuilder(Boolean.TRUE.equals(skeletonBlood))
-                        .create(right, 0, halfWidth, 20, label("skeleton_blood"),
-                                (button, value) -> skeletonBlood = value);
-                configureServerWidget(bones, bloodServerEditable, BloodOptions.SERVER.isLoaded(), "skeleton_blood_hint");
-                addContentWidget(bones, y);
-                y += ROW_HEIGHT;
             }
             case DROPS -> {
-                y = addSection("section.drops", y);
-                var scope = CycleButton.<PhysicalDrops>builder(value -> label(
-                                value == PhysicalDrops.ALL ? "drops_all" : "drops_ragdoll"))
-                        .withValues(PhysicalDrops.values()).withInitialValue(dropsScope)
-                        .create(left, 0, innerWidth, 20, label("drops_scope"),
-                                (button, value) -> dropsScope = value);
-                configureServerWidget(scope, dropsEditable, CorpseEquipmentOptions.SERVER.isLoaded(), "drops_scope_hint");
-                addContentWidget(scope, y);
-                y += ROW_HEIGHT;
-
-                var collect = CycleButton.<Pickup>builder(value -> label(
-                                value == Pickup.RIGHT_CLICK ? "pickup_right_click" : "pickup_auto"))
-                        .withValues(Pickup.values()).withInitialValue(pickupMode)
-                        .create(left, 0, innerWidth, 20, label("pickup_mode"),
-                                (button, value) -> pickupMode = value);
-                configureServerWidget(collect, dropsEditable, CorpseEquipmentOptions.SERVER.isLoaded(), "pickup_hint");
-                addContentWidget(collect, y);
-                y += ROW_HEIGHT + 6;
-
-                var expiry = CycleButton.<ExpiredEquipment>builder(value -> label(
-                                value == ExpiredEquipment.CLEAR ? "expiry_clear" : "expiry_drop"))
-                        .withValues(ExpiredEquipment.values()).withInitialValue(expiredEquipment)
-                        .create(left, 0, innerWidth, 20, label("expiry_mode"),
-                                (button, value) -> expiredEquipment = value);
-                configureServerWidget(expiry, dropsEditable, CorpseEquipmentOptions.SERVER.isLoaded(), "expiry_hint");
-                addContentWidget(expiry, y);
-                y += ROW_HEIGHT + 6;
-
-                for (FormattedCharSequence line : font.split(label("drops_merge_note"), innerWidth)) {
-                    notes.add(new NoteLine(line, y));
-                    y += font.lineHeight + 3;
-                }
+                cycle("drops_scope", drops, dropsScope, PhysicalDrops.RAGDOLL, List.of(PhysicalDrops.values()),
+                        v -> label(v == PhysicalDrops.ALL ? "drops_all" : "drops_ragdoll"), v -> dropsScope = v);
+                cycle("expiry_mode", drops, expiredEquipment, ExpiredEquipment.CLEAR, List.of(ExpiredEquipment.values()),
+                        v -> label(v == ExpiredEquipment.CLEAR ? "expiry_clear" : "expiry_drop"), v -> expiredEquipment = v);
+            }
+            case COMPAT -> {
+                presence("TaCZ", "tacz");
+                presence("Better Combat", "bettercombat");
+                presence("Better Mob Combat", "bettermobcombat");
+                presence("Hundred Years War", "hundred_years_war");
+                info(label("key"), RagdollMenu.OPEN.getTranslatedKeyMessage(), label("key_hint"));
             }
         }
-
-        contentHeight = y + 8;
-        maxScroll = Math.max(0, contentHeight - panelHeight);
-        scrollOffset = Mth.clamp(scrollOffset, 0, maxScroll);
     }
 
-    private int addSection(String key, int y) {
-        sections.add(new SectionHeader(label(key), y));
-        return y + 14;
+    private void presence(String name, String id) {
+        boolean loaded = ModList.get().isLoaded(id);
+        info(Component.literal(name), label(loaded ? "present" : "absent"), label("detected_hint"));
     }
 
-    private void addContentWidget(AbstractWidget widget, int relY) {
-        widgets.add(new WidgetEntry(widget, relY));
+    private void info(Component name, Component value, Component tip) {
+        Button status = Button.builder(value, b -> {}).bounds(controlX(), 0, controlWidth, 20).build();
+        status.active = false;
+        Tooltip hint = Tooltip.create(tip);
+        status.setTooltip(hint);
+        rows.add(new Row(name, Scope.INFO, status, hint, () -> {}));
     }
 
-    private void configureServerWidget(AbstractWidget widget, boolean active, boolean loaded, String hintKey) {
-        widget.active = active;
-        String resolvedHint = active ? hintKey : local ? (loaded ? hintKey : "open_world") : "server_controlled";
-        widget.setTooltip(Tooltip.create(label(resolvedHint)));
+    private int controlX() { return divider - controlWidth - 9; }
+    private int rowY(int index) { return TOP + 21 + (index - firstRow) * ROW; }
+
+    private void toggle(String key, Scope scope, Boolean value, boolean initial, Consumer<Boolean> setter) {
+        cycle(key, scope, value, initial, List.of(false, true),
+                v -> v ? CommonComponents.OPTION_ON : CommonComponents.OPTION_OFF, setter);
+    }
+
+    private <T> void cycle(String key, Scope scope, T value, T initial, Collection<T> values,
+                           Function<T, Component> text, Consumer<T> setter) {
+        Tooltip hint = hintFor(key, scope);
+        // CycleButton refreshes its tooltip from the supplier on every value change.
+        var widget = CycleButton.<T>builder(text).withValues(values).withInitialValue(value == null ? initial : value)
+                .withTooltip(v -> hint).displayOnlyValue()
+                .create(controlX(), 0, controlWidth, 20, label(key), (button, v) -> setter.accept(v));
+        add(key, scope, widget, hint, () -> setter.accept(initial));
+    }
+
+    private void add(String key, Scope scope, AbstractWidget widget, Tooltip hint, Runnable restore) {
+        widget.active = scope == Scope.CLIENT ? bloodClientLoaded : scope == Scope.WORLD;
+        if (scope == Scope.LOCKED) widget.setMessage(label(local ? "unavailable" : "server_lock"));
+        widget.setTooltip(hint);
+        rows.add(new Row(label(key), scope, widget, hint, restore));
+    }
+
+    private Tooltip hintFor(String key, Scope scope) {
+        String hint = switch (key) {
+            case "pickup_mode" -> "pickup_hint";
+            case "expiry_mode" -> "expiry_hint";
+            case "skeleton_hitbox" -> "hitbox_hint";
+            default -> key + "_hint";
+        };
+        if (scope == Scope.LOCKED) {
+            hint = !local ? "server_controlled" : key.startsWith("cuts_") && DismembermentOptions.SERVER.isLoaded()
+                    ? "dismemberment_sdk" : "open_world";
+        }
+        return Tooltip.create(Component.empty().append(label(key)).append("\n").append(label(hint)));
+    }
+
+    private final class OpacitySlider extends AbstractSliderButton {
+        OpacitySlider() {
+            super(controlX(), 0, controlWidth, 20, Component.empty(), opacity / 100.0);
+            updateMessage();
+        }
+        @Override protected void updateMessage() {
+            setMessage(Component.literal(Math.round(value * 100) + "%"));
+        }
+        @Override protected void applyValue() {
+            opacity = (int) Math.round(value * 100);
+        }
     }
 
     private void saveAndClose() {
@@ -436,7 +364,9 @@ final class RagdollOptionsScreen extends Screen {
             if (animationChanged) AnimationOptions.ENABLED.set(animatedLocomotion);
             if (turnsChanged) AnimationOptions.TURN_STYLE.set(turnStyle);
             if (contactChanged) AnimationOptions.MELEE_CONTACT.set(meleeContact);
-            if (animationChanged || turnsChanged || contactChanged) AnimationOptions.SERVER.save();
+            boolean injuriesChanged = limbInjuries != null && !AnimationOptions.LIMB_INJURIES.get().equals(limbInjuries);
+            if (injuriesChanged) AnimationOptions.LIMB_INJURIES.set(limbInjuries);
+            if (animationChanged || turnsChanged || contactChanged || injuriesChanged) AnimationOptions.SERVER.save();
         }
         if (cutsEditable && DismembermentOptions.SERVER.isLoaded()) {
             boolean changed = false;
@@ -449,6 +379,8 @@ final class RagdollOptionsScreen extends Screen {
             if (changed) DismembermentOptions.SERVER.save();
         }
         if (bloodClientLoaded && BloodOptions.CLIENT.isLoaded()) {
+            BloodOptions.PAUSE_SHORTCUT.set(pauseShortcut);
+            BloodOptions.SKIN_OPACITY.set(opacity);
             if (hurtRedTint != null) BloodOptions.HURT_RED_TINT.set(hurtRedTint);
             if (groundBlood != null) BloodOptions.GROUND_BLOOD.set(groundBlood);
             if (waterBlood != null) BloodOptions.WATER_BLOOD.set(waterBlood);
@@ -484,49 +416,45 @@ final class RagdollOptionsScreen extends Screen {
         onClose();
     }
 
+    private void changePage(int by) {
+        page = Mth.clamp(page + by, 0, pageCount - 1);
+        rebuildWidgets();
+    }
+
     @Override
-    public boolean mouseClicked(double mouseX, double mouseY, int button) {
-        if (button == 0 && maxScroll > 0 && isOverScrollbar(mouseX, mouseY)) {
-            draggingScrollbar = true;
-            updateScrollFromMouse(mouseY);
+    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
+        if (mouseX >= left && mouseX < divider && mouseY >= TOP && mouseY < bottom && delta != 0) {
+            if (pageCount > 1) changePage(delta > 0 ? -1 : 1);
             return true;
         }
-        if (isInsidePanel(mouseX, mouseY)) {
-            for (WidgetEntry entry : widgets) {
-                if (entry.widget.mouseClicked(mouseX, mouseY, button)) {
-                    setFocused(entry.widget);
-                    return true;
-                }
-            }
+        return super.mouseScrolled(mouseX, mouseY, delta);
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int button) {
+        if (button == 0 && mouseX >= divider && mouseX < right && mouseY >= TOP && mouseY < bottom - 28) {
+            rotating = true;
+            return true;
         }
         return super.mouseClicked(mouseX, mouseY, button);
     }
 
     @Override
-    public boolean mouseDragged(double mouseX, double mouseY, int button, double dragX, double dragY) {
-        if (draggingScrollbar && button == 0 && maxScroll > 0) {
-            updateScrollFromMouse(mouseY);
+    public boolean mouseDragged(double mouseX, double mouseY, int button, double dx, double dy) {
+        if (button == 0 && rotating) {
+            preview.rotate(-dx * 1.8);
             return true;
         }
-        return super.mouseDragged(mouseX, mouseY, button, dragX, dragY);
+        return super.mouseDragged(mouseX, mouseY, button, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
-        if (button == 0 && draggingScrollbar) {
-            draggingScrollbar = false;
+        if (button == 0 && rotating) {
+            rotating = false;
             return true;
         }
         return super.mouseReleased(mouseX, mouseY, button);
-    }
-
-    @Override
-    public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (maxScroll > 0) {
-            scrollOffset = Mth.clamp(scrollOffset - (int) Math.round(delta * 18.0), 0, maxScroll);
-            return true;
-        }
-        return super.mouseScrolled(mouseX, mouseY, delta);
     }
 
     @Override
@@ -537,82 +465,66 @@ final class RagdollOptionsScreen extends Screen {
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
         renderBackground(graphics);
-        graphics.drawCenteredString(font, title, width / 2, 10, 0xFFFFFF);
-
-        graphics.fill(panelLeft, panelTop, panelRight, panelBottom, 0x7A0F1117);
-        drawBorder(graphics, panelLeft, panelTop, panelRight, panelBottom, 0x38FFFFFF);
-
-        boolean inPanel = isInsidePanel(mouseX, mouseY);
-        graphics.enableScissor(panelLeft + 1, panelTop + 1, panelRight - 1, panelBottom - 1);
-        for (SectionHeader header : sections) {
-            int y = panelTop + header.relY - scrollOffset;
-            if (y + font.lineHeight < panelTop || y > panelBottom) continue;
-            graphics.drawString(font, header.title, panelLeft + PADDING, y, 0xFF9AC8FF);
-            int lineStart = panelLeft + PADDING + font.width(header.title) + 6;
-            int lineEnd = panelRight - PADDING - 6;
-            if (lineStart < lineEnd) {
-                graphics.fill(lineStart, y + font.lineHeight / 2, lineEnd, y + font.lineHeight / 2 + 1, 0x28FFFFFF);
+        super.render(graphics, mouseX, mouseY, partialTick);
+        if (mouseX >= left && mouseX < controlX() && mouseY >= rowY(firstRow)) {
+            int index = firstRow + (mouseY - rowY(firstRow)) / ROW;
+            if (index < Math.min(rows.size(), firstRow + visibleRows) && mouseY < rowY(index) + 20) {
+                setTooltipForNextRenderPass(rows.get(index).hint.toCharSequence(minecraft));
             }
         }
-        for (WidgetEntry entry : widgets) {
-            int y = panelTop + entry.relY - scrollOffset;
-            entry.widget.setY(y);
-            if (y + entry.widget.getHeight() < panelTop + 1 || y > panelBottom - 1) continue;
-            entry.widget.render(graphics, inPanel ? mouseX : -1, inPanel ? mouseY : -1, partialTick);
+        graphics.fill(currentTab.getX(), currentTab.getY() + 18,
+                currentTab.getX() + currentTab.getWidth(), currentTab.getY() + 20, ACCENT);
+    }
+
+    @Override
+    public void renderBackground(GuiGraphics graphics) {
+        super.renderBackground(graphics);
+        drawPanels(graphics);
+    }
+
+    private void drawPanels(GuiGraphics graphics) {
+        graphics.drawCenteredString(font, title, width / 2, 8, 0xFFFFFF);
+        graphics.fill(left, TOP, divider - 3, bottom, 0xCB11161B);
+        graphics.fillGradient(divider + 2, TOP, right, bottom, 0xEE1E302F, 0xE510151A);
+        graphics.fill(left, TOP + 16, divider - 3, TOP + 17, 0x36FFFFFF);
+        if (tab == Tab.COMPAT) {
+            graphics.drawString(font, label("detected"), left + 8, TOP + 5, ACCENT);
+        } else {
+            int x = left + 8;
+            for (Scope scope : List.of(Scope.CLIENT, Scope.WORLD, Scope.LOCKED)) {
+                Component name = label("scope." + scope.name().toLowerCase(Locale.ROOT));
+                graphics.fill(x, TOP + 6, x + 3, TOP + 12, color(scope));
+                graphics.drawString(font, name, x + 6, TOP + 5, color(scope));
+                x += font.width(name) + 16;
+            }
         }
-        for (NoteLine line : notes) {
-            int y = panelTop + line.relY - scrollOffset;
-            if (y + font.lineHeight < panelTop || y > panelBottom) continue;
-            graphics.drawString(font, line.text, panelLeft + PADDING, y, 0xFFA8B0BC);
+        for (int i = firstRow; i < Math.min(rows.size(), firstRow + visibleRows); i++) {
+            Row row = rows.get(i);
+            int y = rowY(i);
+            int ink = color(row.scope);
+            if (i % 2 == 0) graphics.fill(left + 3, y, controlX(), y + 20, 0x0BFFFFFF);
+            graphics.fill(left + 7, y + 5, left + 10, y + 15, ink);
+            int room = controlX() - left - 18;
+            String name = row.name.getString();
+            boolean clipped = font.width(name) > room;
+            if (clipped) name = font.plainSubstrByWidth(name, room - font.width("...")) + "...";
+            graphics.drawString(font, name, left + 14, y + 6, row.scope == Scope.LOCKED ? MUTED : 0xFFFFFF);
         }
-        graphics.disableScissor();
-
-        if (maxScroll > 0) {
-            int trackX = scrollbarX();
-            int trackTop = panelTop + 4;
-            int trackBottom = panelBottom - 4;
-            int trackHeight = Math.max(16, trackBottom - trackTop);
-            int thumbHeight = Math.max(18, (int) ((panelHeight / (float) contentHeight) * trackHeight));
-            int thumbY = trackTop + (int) ((scrollOffset / (float) maxScroll) * (trackHeight - thumbHeight));
-            graphics.fill(trackX, trackTop, trackX + 4, trackBottom, 0x30FFFFFF);
-            graphics.fill(trackX, thumbY, trackX + 4, thumbY + thumbHeight, 0xAAFFFFFF);
+        if (pageCount > 1) {
+            graphics.drawCenteredString(font, (page + 1) + " / " + pageCount, (left + divider) / 2, bottom - 18, MUTED);
         }
-
-        super.render(graphics, mouseX, mouseY, partialTick);
-
-        Button activeBtn = tabButtons.get(activeTab);
-        if (activeBtn != null) {
-            graphics.fill(activeBtn.getX(), activeBtn.getY() + activeBtn.getHeight() - 2,
-                    activeBtn.getX() + activeBtn.getWidth(), activeBtn.getY() + activeBtn.getHeight(), 0xFF66B2FF);
-        }
+        graphics.drawCenteredString(font, label("preview"), (divider + right) / 2, TOP + 6, ACCENT);
+        preview.render(graphics, divider + 4, TOP + 17, right - divider - 6, bottom - TOP - 45,
+                Boolean.TRUE.equals(hurtRedTint), bloodStyle == Style.PIXEL, Boolean.TRUE.equals(wounds),
+                Boolean.TRUE.equals(bodyBlood) ? opacity / 100f : 0);
     }
 
-    private boolean isInsidePanel(double mouseX, double mouseY) {
-        return mouseX >= panelLeft + 1 && mouseX < panelRight - 1
-                && mouseY >= panelTop + 1 && mouseY < panelBottom - 1;
-    }
-
-    private int scrollbarX() {
-        return panelRight - 7;
-    }
-
-    private boolean isOverScrollbar(double mouseX, double mouseY) {
-        int x = scrollbarX();
-        return mouseX >= x - 2 && mouseX <= x + 6 && mouseY >= panelTop && mouseY <= panelBottom;
-    }
-
-    private void updateScrollFromMouse(double mouseY) {
-        int trackTop = panelTop + 4;
-        int trackHeight = Math.max(16, panelBottom - 4 - trackTop);
-        double ratio = Mth.clamp((mouseY - trackTop) / trackHeight, 0.0, 1.0);
-        scrollOffset = Mth.clamp((int) Math.round(ratio * maxScroll), 0, maxScroll);
-    }
-
-    private static void drawBorder(GuiGraphics graphics, int left, int top, int right, int bottom, int color) {
-        graphics.fill(left, top, right, top + 1, color);
-        graphics.fill(left, bottom - 1, right, bottom, color);
-        graphics.fill(left, top + 1, left + 1, bottom - 1, color);
-        graphics.fill(right - 1, top + 1, right, bottom - 1, color);
+    private static int color(Scope scope) {
+        return switch (scope) {
+            case CLIENT, INFO -> ACCENT;
+            case WORLD -> GOLD;
+            case LOCKED -> MUTED;
+        };
     }
 
     private static Component label(String key) {

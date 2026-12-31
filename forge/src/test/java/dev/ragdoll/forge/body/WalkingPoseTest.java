@@ -2,6 +2,7 @@ package dev.ragdoll.forge.body;
 
 import dev.ragdoll.nm.McRig;
 import dev.ragdoll.pose.M;
+import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
@@ -9,6 +10,19 @@ import java.util.Arrays;
 import static org.junit.jupiter.api.Assertions.*;
 
 class WalkingPoseTest {
+    @Test void flatArrivalSlowsTheLastStridesWithoutStoppingShort() {
+        var end = new Vec3(14_055_697.5, -56, -10_844_269.5);
+        assertEquals(2.4, HostEnvironment.approachSpeed(2.4, end.add(0, 0, -3), end));
+        assertEquals(1.5, HostEnvironment.approachSpeed(2.4, end.add(-1.5, 0, 0), end));
+        assertEquals(1.1, HostEnvironment.approachSpeed(2.4, end.add(0, 0, -.4), end));
+    }
+
+    @Test void arrivalKeepsSlowerRequestsAndLeavesHeightChangesToStepSupport() {
+        assertEquals(.8, HostEnvironment.approachSpeed(.8, Vec3.ZERO, new Vec3(.4, 0, .3)));
+        assertEquals(2.4, HostEnvironment.approachSpeed(2.4, Vec3.ZERO, new Vec3(.5, 1, .5)));
+        assertEquals(2.4, HostEnvironment.approachSpeed(2.4, Vec3.ZERO, new Vec3(.5, -.5, .5)));
+    }
+
     @Test void kneesBendForwardAtEveryFacingAndNeverHyperextend() {
         for (double yaw : new double[]{0, 45, 90, 180, -90}) {
             for (int step = 0; step < 120; step++) {

@@ -37,6 +37,12 @@ public interface NmLib extends Library {
     int nm_part_name(int i, byte[] buf, int len);
 
     Pointer nm_world_create();
+    /** Playroom farm cow. Local Z-up metres, one owned native animal per live host or corpse. */
+    Pointer nm_cow_create(float yaw);
+    void nm_cow_destroy(Pointer cow);
+    int nm_cow_hit(Pointer cow, int part, float x, float y, float z, float damage);
+    int nm_cow_step(Pointer cow, Pointer world, float targetX, float targetY);
+    int nm_cow_frames(Pointer cow, float[] data, int capacity);
     int nm_world_set_scale(Pointer w, float scale);
     void nm_world_destroy(Pointer w);
     int nm_world_add_floor(Pointer w, float x, float y, float z, float half);
@@ -75,6 +81,8 @@ public interface NmLib extends Library {
     int nm_agent_in_water(Pointer a);
     int nm_agent_get_com(Pointer a, float[] pos, float[] vel);
     int nm_agent_get_part_velocity(Pointer a, int part, float[] vel, float[] angvel);
+    int nm_agent_leash(Pointer a, int part, float[] point, float[] anchor, float length);
+    int nm_agent_unleash(Pointer a, int part);
     int nm_agent_apply_impulse(Pointer a, int i, float[] at, float[] impulse);
     int nm_agent_apply_push(Pointer a, float[] at, float[] impulse);
     int nm_agent_add_velocity(Pointer a, float[] dv);

@@ -333,22 +333,73 @@ public final class DroppedItemGameTests {
         }
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 40, batch = "item_pickup_ray")
+    @GameTest(template = "empty5x5", timeoutTicks = 40, batch = "all_item_physics")
     public static void pickupRayUsesReachAndStopsAtBlocks(GameTestHelper helper) {
         var player = helper.makeMockPlayer();
         Vec3 eye = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 2)));
         player.setPos(eye.x, eye.y - player.getEyeHeight(), eye.z);
         Vec3 target = eye.add(2, 0, 0);
-        var drop = new ItemEntity(helper.getLevel(), target.x, target.y - .1, target.z, new ItemStack(Items.APPLE));
+        var drop = new ItemEntity(helper.getLevel(), target.x, target.y, target.z, new ItemStack(Items.APPLE));
         drop.setDeltaMovement(Vec3.ZERO);
         helper.getLevel().addFreshEntity(drop);
+        ItemPhysics.state(drop).prepare(drop);
         player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
         helper.assertTrue(ItemPickup.aimedAt(player) == drop, "the look ray missed an accessible item");
         helper.setBlock(new BlockPos(2, 2, 2), Blocks.STONE);
         helper.assertTrue(ItemPickup.aimedAt(player) == null, "pickup ray passed through a block");
         helper.setBlock(new BlockPos(2, 2, 2), Blocks.AIR);
-        drop.setPos(target.add(12, -.1, 0));
+        drop.discard();
+        // Creative and modded players can reach five blocks or more. Keep the entire shape out of range.
+        var far = new ItemEntity(helper.getLevel(), eye.x + player.getEntityReach() + 1, eye.y, eye.z, new ItemStack(Items.APPLE));
+        far.setDeltaMovement(Vec3.ZERO);
+        helper.getLevel().addFreshEntity(far);
+        ItemPhysics.state(far).prepare(far);
+        helper.assertTrue(ItemPickup.pickupBody(far) != null, "distant drop did not initialize");
         helper.assertTrue(ItemPickup.aimedAt(player) == null, "pickup ray exceeded reach");
+        far.discard();
+        player.discard();
+        helper.succeed();
+    }
+
+    @GameTest(template = "empty5x5", batch = "item_pickup_ray")
+    public static void ordinaryDropsStayAutomaticAndDoNotInterceptUse(GameTestHelper helper) {
+        var oldScope = CorpseEquipmentOptions.PHYSICAL_DROPS.get();
+        var oldPickup = CorpseEquipmentOptions.PICKUP.get();
+        var player = helper.makeMockSurvivalPlayer();
+        Vec3 eye = Vec3.atCenterOf(helper.absolutePos(new BlockPos(1, 2, 2)));
+        player.setPos(eye.x, eye.y - player.getEyeHeight(), eye.z);
+        Vec3 at = eye.add(1, 0, 0);
+        player.lookAt(EntityAnchorArgument.Anchor.EYES, at);
+        var drop = new ItemEntity(helper.getLevel(), at.x, at.y, at.z, new ItemStack(Items.DIAMOND, 2));
+        try {
+            helper.assertTrue(CorpseEquipmentOptions.PICKUP.getDefault() == CorpseEquipmentOptions.Pickup.AUTOMATIC,
+                    "new configurations should collect automatically");
+            CorpseEquipmentOptions.PICKUP.set(CorpseEquipmentOptions.Pickup.RIGHT_CLICK);
+            CorpseEquipmentOptions.PHYSICAL_DROPS.set(CorpseEquipmentOptions.PhysicalDrops.RAGDOLL);
+            drop.setNoPickUpDelay();
+            drop.setDeltaMovement(Vec3.ZERO);
+            helper.getLevel().addFreshEntity(drop);
+            helper.assertTrue(ItemPickup.pickupBody(drop) == null && ItemPickup.aimedAt(player) == null,
+                    "a vanilla drop intercepted Use");
+            ItemPickup.pickUp(player);
+            helper.assertTrue(!drop.isRemoved(), "manual pickup collected a vanilla drop");
+            CorpseEquipmentOptions.PHYSICAL_DROPS.set(CorpseEquipmentOptions.PhysicalDrops.ALL);
+            helper.assertTrue(ItemPickup.pickupBody(drop) == null, "uninitialized item blocked vanilla pickup");
+            ItemPhysics.state(drop).prepare(drop);
+            helper.assertTrue(ItemPickup.aimedAt(player) == drop, "simulated ordinary item not selectable in ALL mode");
+            CorpseEquipmentOptions.PHYSICAL_DROPS.set(CorpseEquipmentOptions.PhysicalDrops.RAGDOLL);
+            helper.assertTrue(ItemPickup.pickupBody(drop) == null && ItemPickup.aimedAt(player) == null,
+                    "stale physics pose intercepted Use after scope change");
+            ItemPhysics.state(drop).prepare(drop);
+            drop.playerTouch(player);
+            helper.assertTrue(drop.isRemoved() && player.getInventory().countItem(Items.DIAMOND) == 2,
+                    "ordinary items no longer collect on contact");
+        } finally {
+            CorpseEquipmentOptions.PHYSICAL_DROPS.set(oldScope);
+            CorpseEquipmentOptions.PICKUP.set(oldPickup);
+            drop.discard();
+            player.discard();
+        }
         helper.succeed();
     }
 
@@ -373,16 +424,26 @@ public final class DroppedItemGameTests {
             player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
             drop.setNoPickUpDelay();
             var previous = CorpseEquipmentOptions.PICKUP.get();
+            var oldScope = CorpseEquipmentOptions.PHYSICAL_DROPS.get();
+            Vec3 front = player.getEyePosition().lerp(target, .5);
+            var ordinary = new ItemEntity(helper.getLevel(), front.x, front.y - .1, front.z, new ItemStack(Items.APPLE));
             try {
+                CorpseEquipmentOptions.PHYSICAL_DROPS.set(CorpseEquipmentOptions.PhysicalDrops.RAGDOLL);
                 CorpseEquipmentOptions.PICKUP.set(CorpseEquipmentOptions.Pickup.RIGHT_CLICK);
+                ordinary.setNoPickUpDelay();
+                helper.getLevel().addFreshEntity(ordinary);
+                helper.assertTrue(ItemPickup.aimedAt(player) == drop, "ordinary item hid the physical weapon");
                 ItemPickup.pickUp(player);
                 ItemPickup.pickUp(player);
+                helper.assertTrue(!ordinary.isRemoved(), "a second click picked up the ordinary item");
                 helper.assertTrue(drop.isRemoved() && player.getInventory().countItem(Items.IRON_SWORD) == 1,
                         "physical pickup failed or duplicated the weapon");
                 helper.assertTrue(player.getInventory().items.stream().anyMatch(item -> ItemStack.matches(item, weapon)),
                         "physical pickup lost weapon metadata");
             } finally {
+                CorpseEquipmentOptions.PHYSICAL_DROPS.set(oldScope);
                 CorpseEquipmentOptions.PICKUP.set(previous);
+                ordinary.discard();
                 player.discard();
                 drop.discard();
             }
@@ -390,7 +451,7 @@ public final class DroppedItemGameTests {
         });
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 40, batch = "item_pickup_ray")
+    @GameTest(template = "empty5x5", timeoutTicks = 40, batch = "all_item_physics")
     public static void manualPickupUsesTheVanillaInventoryTransfer(GameTestHelper helper) {
         var priorMode = CorpseEquipmentOptions.PICKUP.get();
         var player = helper.makeMockSurvivalPlayer();
@@ -398,10 +459,11 @@ public final class DroppedItemGameTests {
         player.setPos(eye.x, eye.y - player.getEyeHeight(), eye.z);
         Vec3 target = eye.add(2, 0, 0);
         player.lookAt(EntityAnchorArgument.Anchor.EYES, target);
-        var drop = new ItemEntity(helper.getLevel(), target.x, target.y - .1, target.z, new ItemStack(Items.EMERALD, 3));
+        var drop = new ItemEntity(helper.getLevel(), target.x, target.y, target.z, new ItemStack(Items.EMERALD, 3));
         drop.setDeltaMovement(Vec3.ZERO);
         helper.getLevel().addFreshEntity(drop);
         try {
+            ItemPhysics.state(drop).prepare(drop);
             CorpseEquipmentOptions.PICKUP.set(CorpseEquipmentOptions.Pickup.RIGHT_CLICK);
             drop.setPickUpDelay(5);
             ItemPickup.pickUp(player);

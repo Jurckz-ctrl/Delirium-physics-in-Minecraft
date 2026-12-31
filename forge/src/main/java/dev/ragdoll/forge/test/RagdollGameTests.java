@@ -380,13 +380,10 @@ public final class RagdollGameTests {
         });
     }
 
-    /** With TACZ loaded (forge/libs): its real bullets hit a zombie through the gun path. Passes at once without TACZ. */
-    @GameTest(template = "empty5x5", timeoutTicks = 100)
+    /** With TACZ loaded (forge/libs): its real bullets hit a zombie through the gun path. */
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 100)
     public static void taczBulletsHitTheZombie(GameTestHelper helper) {
-        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(net.minecraftforge.fml.ModList.get().isLoaded("tacz"), "Missing integration for RagdollGameTests");
         helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "TACZ is loaded but its API was not found");
         Zombie zombie = zombieOnFloor(helper);
         float before = zombie.getHealth();
@@ -414,8 +411,16 @@ public final class RagdollGameTests {
         }));
     }
 
+    public static ItemStack testGun(String gun) throws ReflectiveOperationException {
+        var builder = Class.forName("com.tacz.guns.api.item.builder.GunItemBuilder");
+        var id = new net.minecraft.resources.ResourceLocation("tacz", gun);
+        Object b = builder.getMethod("create").invoke(null);
+        b = builder.getMethod("setId", net.minecraft.resources.ResourceLocation.class).invoke(b, id);
+        return (ItemStack) builder.getMethod("build").invoke(b);
+    }
+
     /** A TACZ bullet fired the way TACZ fires it (its own entity, gun data and hit logic), from `from` at `target`. */
-    static net.minecraft.world.entity.Entity fireTacz(GameTestHelper helper, net.minecraft.world.entity.LivingEntity shooter,
+    public static net.minecraft.world.entity.Entity fireTacz(GameTestHelper helper, net.minecraft.world.entity.LivingEntity shooter,
                                                       String gun, Vec3 from, Vec3 target) throws ReflectiveOperationException {
         net.minecraft.resources.ResourceLocation gunId = new net.minecraft.resources.ResourceLocation("tacz", gun);
         Class<?> api = Class.forName("com.tacz.guns.api.TimelessAPI");
@@ -427,10 +432,7 @@ public final class RagdollGameTests {
         Class<?> type = Class.forName("com.tacz.guns.entity.EntityKineticBullet");
         java.lang.reflect.Constructor<?> make = null;
         for (var c : type.getConstructors()) if (c.getParameterCount() == 9) make = c;
-        Class<?> builder = Class.forName("com.tacz.guns.api.item.builder.GunItemBuilder");
-        Object b = builder.getMethod("create").invoke(null);
-        b = builder.getMethod("setId", net.minecraft.resources.ResourceLocation.class).invoke(b, gunId);
-        net.minecraft.world.item.ItemStack stack = (net.minecraft.world.item.ItemStack) builder.getMethod("build").invoke(b);
+        ItemStack stack = testGun(gun);
         shooter.setItemSlot(net.minecraft.world.entity.EquipmentSlot.MAINHAND, stack);
         // the shooter draws the gun, as a player would: TACZ caches the gun's stats for its bullets then
         Class<?> operatorType = Class.forName("com.tacz.guns.api.entity.IGunOperator");
@@ -489,12 +491,9 @@ public final class RagdollGameTests {
      * TACZ rifle rounds at where the zombie is drawn, one a second for 10 s, at a zombie too tough to die: standing,
      * staggering or lying, each round must hit (damage) and land on the physical body.
      */
-    @GameTest(template = "empty5x5", timeoutTicks = 260, batch = "tacz_rifle")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 260, batch = "tacz_rifle")
     public static void taczRiflePeppersALivingZombie(GameTestHelper helper) {
-        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(net.minecraftforge.fml.ModList.get().isLoaded("tacz"), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         zombie.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000);
@@ -520,12 +519,9 @@ public final class RagdollGameTests {
     }
 
     /** A zombie killed, then its lying corpse shot with a TACZ rifle: the corpse must be hit and move. */
-    @GameTest(template = "empty5x5", timeoutTicks = 200, batch = "tacz_corpse")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 200, batch = "tacz_corpse")
     public static void taczRifleMovesACorpse(GameTestHelper helper) {
-        if (!net.minecraftforge.fml.ModList.get().isLoaded("tacz")) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(net.minecraftforge.fml.ModList.get().isLoaded("tacz"), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(5, () -> zombie.hurt(helper.getLevel().damageSources().generic(), 1000));
@@ -847,12 +843,108 @@ public final class RagdollGameTests {
                 helper.assertTrue(zombie.getHealth() == zombie.getMaxHealth(), "the arrow passed through a wall")));
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 100, batch = "tacz_limb")
-    public static void taczHitsAnExposedLimbOnce(GameTestHelper helper) {
-        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "walkway", timeoutTicks = 180, batch = "rifle_walk")
+    public static void armedZombieWalksForwardWithTargetBehind(GameTestHelper helper) throws ReflectiveOperationException {
+        helper.assertTrue(net.minecraftforge.fml.ModList.get().isLoaded("tacz"), "Missing integration for RagdollGameTests");
+        for (int x = 0; x < 5; x++) for (int z = 0; z < 12; z++)
+            helper.setBlock(new BlockPos(x, 0, z), Blocks.STONE);
+        Zombie zombie = helper.spawnWithNoFreeWill(EntityType.ZOMBIE, new BlockPos(2, 1, 2));
+        // removeFreeWill clears movement goals, but vanilla and HYW can still retarget the mob.
+        zombie.targetSelector.removeAllGoals(goal -> true);
+        zombie.setBaby(false);
+        zombie.setYRot(0);
+        zombie.setYBodyRot(0);
+        zombie.setOnGround(true);
+        zombie.setItemInHand(InteractionHand.MAIN_HAND, testGun("ak47"));
+        var target = helper.spawn(EntityType.ARMOR_STAND, new BlockPos(2, 1, 0));
+        // Mobs TaCZ adds new AI goals on equipment change. Clear those after the
+        // event, so this fixture can prescribe a path independently of its target.
+        helper.runAfterDelay(5, () -> {
+            zombie.removeFreeWill();
+            zombie.targetSelector.removeAllGoals(goal -> true);
+            zombie.setTarget(target);
+            BlockPos end = helper.absolutePos(new BlockPos(2, 1, 10));
+            helper.assertTrue(zombie.getNavigation().moveTo(end.getX() + .5, end.getY(), end.getZ() + .5, 1),
+                    "no route along the rifle test lane");
+        });
+        double start = zombie.getZ();
+        helper.runAfterDelay(165, () -> helper.fail("age=" + zombie.tickCount + " progress=" + (zombie.getZ() - start)
+                + " live=" + zombie.isAlive() + " body=" + BodyManager.hasBody(zombie)
+                + " path=" + !zombie.getNavigation().isDone() + " held=" + zombie.getMainHandItem()));
+        helper.onEachTick(() -> {
+            if (!BodyManager.hasBody(zombie)) return;
+            double[] pose = BodyManager.bloodPose(zombie);
+            int head = Skeleton.HEAD * 7, body = Skeleton.BODY * 7;
+            var gaze = M.rot(java.util.Arrays.copyOfRange(pose, head + 3, head + 7), new double[]{0, 0, -1});
+            var chest = M.rot(java.util.Arrays.copyOfRange(pose, body + 3, body + 7), new double[]{0, 0, -1});
+            helper.assertTrue(M.dot(gaze, chest) > .5, "head turned through the shoulders");
+            if (zombie.getZ() > start + 4) {
+                helper.assertTrue(zombie.getTarget() == target, "unexpected walking target " + zombie.getTarget());
+                helper.assertTrue(dev.ragdoll.forge.body.HumanoidGun.holding(zombie),
+                        "lost rifle while walking, held=" + zombie.getMainHandItem() + ", passenger=" + zombie.isPassenger());
+                helper.assertTrue(BodyManager.usesPhysicalWalking(zombie) && chest[2] > .55, "walked backwards");
+                helper.succeed();
+            }
+        });
+    }
+
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 80, batch = "zombie_gun")
+    public static void taczBulletDisarmsLivingZombie(GameTestHelper helper) throws ReflectiveOperationException {
+        helper.assertTrue(net.minecraftforge.fml.ModList.get().isLoaded("tacz"), "Missing integration for RagdollGameTests");
+        Zombie zombie = zombieOnFloor(helper);
+        zombie.setBaby(false);
+        zombie.setLeftHanded(false);
+        zombie.setYRot(135);
+        zombie.setYBodyRot(135);
+        zombie.setYHeadRot(135);
+        zombie.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(200);
+        zombie.setHealth(200);
+        var shooter = range(helper);
+        zombie.setItemInHand(InteractionHand.MAIN_HAND, testGun("ak47"));
+        zombie.setTarget(shooter);
+        zombie.setOnGround(true);
+        var held = new org.joml.Quaternionf();
+        helper.runAfterDelay(15, () -> {
+            helper.assertTrue(BodyManager.hasBody(zombie), "no gun pose: " + zombie.getMainHandItem()
+                    + " ground=" + zombie.onGround() + " alive=" + zombie.isAlive() + " age=" + zombie.tickCount
+                    + " ticking=" + helper.getLevel().isPositionEntityTicking(zombie.blockPosition()));
+            double[] pose = BodyManager.bloodPose(zombie);
+            int part = Skeleton.R_LARM;
+            int offset = 7 * part;
+            double[] q = java.util.Arrays.copyOfRange(pose, offset + 3, offset + 7);
+            double[] wrist = M.rot(q, new double[]{6.0 / 16, -10.5 / 16, 0});
+            Vec3 point = new Vec3(pose[offset]+wrist[0], pose[offset+1]+wrist[1], pose[offset+2]+wrist[2]);
+            // Fire along the actual forearm. A fixed world axis can enter at the elbow first.
+            double[] outward = M.rot(q, new double[]{0, -1.2, 0});
+            Vec3 from = point.add(outward[0], outward[1], outward[2]);
+            var contact = BodyManager.projectileContact(zombie, from, point);
+            // The support hand may screen the trigger hand. Both are gripping this rifle.
+            helper.assertTrue(contact != null && (contact.part() == part || contact.part() == Skeleton.L_LARM)
+                    && contact.localY() <= -9.0 / 16, "no clear line to the raised grip: " + contact);
+            helper.assertTrue(contact.gunPose() != null, "missing pre-impact gun transform");
+            held.set(contact.gunPose().rotation());
+            try {
+                fireTacz(helper, shooter, "ak47", from, point);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError("could not fire test rifle", e);
+            }
+        });
+        helper.runAfterDelay(23, () -> {
+            helper.assertTrue(zombie.isAlive() && zombie.getHealth() < 200, "expected a nonlethal bullet wound");
+            helper.assertTrue(zombie.getMainHandItem().isEmpty(), "rifle remained in the wounded hand");
+            var drops = helper.getLevel().getEntitiesOfClass(dev.ragdoll.forge.entity.DroppedWeaponEntity.class,
+                    zombie.getBoundingBox().inflate(5), drop -> dev.ragdoll.forge.body.ItemPhysics.isTaczGun(drop.getItem()));
+            helper.assertTrue(drops.size() == 1, "expected one dropped gun");
+            var dropped = drops.get(0).initialOrientation().rotateX((float) (Math.PI / 2));
+            // The bullet travels after the test's raycast. Allow slight motion until contact.
+            helper.assertTrue(Math.abs(dropped.dot(held)) > .999f, "bullet impact snapped the rifle out of alignment");
             helper.succeed();
-            return;
-        }
+        });
+    }
+
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 100, batch = "tacz_limb")
+    public static void taczHitsAnExposedLimbOnce(GameTestHelper helper) {
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(7, () -> topple(helper, zombie));
@@ -905,12 +997,9 @@ public final class RagdollGameTests {
         return listener;
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 100, batch = "tacz_empty_box")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 100, batch = "tacz_empty_box")
     public static void taczHitsTheTargetBehindAnEmptyUprightBox(GameTestHelper helper) {
-        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(7, () -> topple(helper, zombie));
@@ -931,16 +1020,14 @@ public final class RagdollGameTests {
             helper.runAfterDelay(8, () -> helper.succeedIf(() -> {
                 helper.assertTrue(zombie.getHealth() == zombie.getMaxHealth(), "the empty upright box took damage");
                 helper.assertTrue(witness.getHealth() < witness.getMaxHealth(), "the empty box blocked the target behind it");
+                witness.discard();
             }));
         });
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 100, batch = "tacz_wall")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 100, batch = "tacz_wall")
     public static void taczStopsAtTheWallBeforeTheDrawnBody(GameTestHelper helper) {
-        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(10, () -> {
@@ -991,12 +1078,9 @@ public final class RagdollGameTests {
         }
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 120, batch = "tacz_rocket_corpse")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 120, batch = "tacz_rocket_corpse")
     public static void taczRocketDetonatesOnTheDrawnCorpse(GameTestHelper helper) {
-        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(5, () -> zombie.hurt(helper.getLevel().damageSources().generic(), 1000));
@@ -1008,12 +1092,9 @@ public final class RagdollGameTests {
         }));
     }
 
-    @GameTest(template = "empty5x5", timeoutTicks = 100, batch = "tacz_rocket_prone")
+    @GameTest(templateNamespace = "activeragdoll_tacz", template = "empty5x5", timeoutTicks = 100, batch = "tacz_rocket_prone")
     public static void taczRocketDetonatesOnTheDrawnProneZombie(GameTestHelper helper) {
-        if (!dev.ragdoll.forge.compat.Tacz.loaded()) {
-            helper.succeed();
-            return;
-        }
+        helper.assertTrue(dev.ragdoll.forge.compat.Tacz.loaded(), "Missing integration for RagdollGameTests");
         Zombie zombie = zombieOnFloor(helper);
         var shooter = range(helper);
         helper.runAfterDelay(7, () -> BodyManager.shoveNear(helper.getLevel(), zombie.position(), new Vec3(0, 0, -1),

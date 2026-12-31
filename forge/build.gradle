@@ -38,7 +38,7 @@ minecraft {
             property 'forge.logging.console.level', 'info'
             property 'mixin.env.remapRefMap', 'true'
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
-            property 'forge.enabledGameTestNamespaces', project.findProperty('gameTestNamespaces') ?: 'activeragdoll'
+            property 'forge.enabledGameTestNamespaces', project.findProperty('gameTestNamespaces') ?: 'activeragdoll,activeragdoll_equipment,activeragdoll_swimming,activeragdoll_bloodflow,activeragdoll_animation,activeragdoll_recovery,activeragdoll_ascent,activeragdoll_leads,activeragdoll_cleanup'
             property 'activeragdoll.debugGuns', 'true'
             property 'activeragdoll.testSimulateWithoutPlayers', 'true'
             mods { activeragdoll { source sourceSets.main } }
@@ -90,7 +90,17 @@ dependencies {
     }
 }
 
+// Dedicated test namespaces keep optional integrations out of the vanilla count.
+if (project.hasProperty('combatBenchmark')) sourceSets.main.java.srcDir 'src/benchmark/java'
 processResources {
+    def suites = ['tacz', 'hyw', 'bc', 'hyw_bc']
+    if (project.hasProperty('combatBenchmark')) suites.add('benchmark')
+    suites.each { suite ->
+        from('src/main/resources/data/activeragdoll/structures') {
+            include 'empty5x5.nbt', 'walkway.nbt'
+            into "data/activeragdoll_${suite}/structures"
+        }
+    }
     inputs.property 'version', project.version
     from([file('../LICENSE'), file('../THIRD_PARTY.md')]) { into 'META-INF' }
     filesMatching('META-INF/mods.toml') {

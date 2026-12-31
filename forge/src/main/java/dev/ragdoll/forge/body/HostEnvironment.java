@@ -88,6 +88,14 @@ final class HostEnvironment {
         return closest;
     }
 
+    /** Decelerate before the last flat node so the balancer has time to plant a foot. */
+    static double approachSpeed(double requested, Vec3 feet, Vec3 destination) {
+        if (Math.abs(destination.y - feet.y) >= .1) return requested;
+        double dx = destination.x - feet.x, dz = destination.z - feet.z;
+        double remaining = Math.sqrt(dx * dx + dz * dz);
+        return Math.min(requested, Math.max(1.1, remaining));
+    }
+
     /** The level-ground case where physics can drive the root position. */
     static boolean walking(Mob mob) {
         return mob.getDeltaMovement().horizontalDistanceSqr() >= 0.0004 && walkablePath(mob);

@@ -87,6 +87,43 @@ public final class LimbMesh {
     private static final List<C[]>[] SLIM_SKIN = buildAll(SLIM_LIMBS, 0);
     private static final List<C[]>[] INNER_ARMOR = buildAll(LIMBS, 0.5);
     private static final List<C[]>[] OUTER_ARMOR = buildAll(LIMBS, 1);
+    // Cow legs use the same 4x12x4 box and UV origin as the wide humanoid leg, on a 64x32 skin.
+    private static final List<C[]> COW_LEG = buildAll(new Limb[]{new Limb(0, 0, new double[3],
+            new double[]{-2, 0, -2}, 0, 16, false, new double[]{0, 6, 0}, 4)}, 0)[0];
+
+    public static void drawCow(float[] angles, PoseStack stack, VertexConsumer vc, int light, int overlay,
+                               float red, float green, float blue, float alpha) {
+        for (int leg = 0; leg < 4; leg++) {
+            int i = 2 + leg * 3;
+            double upper = angles[i], lower = angles[i + 1];
+            stack.pushPose();
+            stack.translate((leg % 2 == 0 ? -4 : 4) / 16f, .75, (leg < 2 ? 7 : -6) / 16f);
+            stack.mulPose(new Quaternionf().rotationZ(angles[i + 2]));
+            Matrix4f transform = stack.last().pose();
+            Matrix3f normals = stack.last().normal();
+            float kneeY = (float) (6 * Math.cos(upper)), kneeZ = (float) (6 * Math.sin(upper));
+            Vector3f[] points = {new Vector3f(), new Vector3f(), new Vector3f(), new Vector3f()};
+            Vector3f normal = new Vector3f(), diagonal = new Vector3f(), position = new Vector3f();
+            for (C[] face : COW_LEG) {
+                for (int j = 0; j < 4; j++) {
+                    C c = face[j];
+                    double angle = upper + (lower - upper) * M.smoothstep(6 - BEND, 6 + BEND, c.y);
+                    double cos = Math.cos(angle), sin = Math.sin(angle);
+                    points[j].set((float) c.x, (float) (kneeY + (c.y - 6) * cos - c.z * sin),
+                            (float) (kneeZ + (c.y - 6) * sin + c.z * cos)).mul(1f / 16);
+                }
+                points[2].sub(points[0], normal).cross(points[3].sub(points[1], diagonal));
+                if (normal.lengthSquared() < 1e-12f) continue;
+                normal.normalize().mul(normals);
+                for (int j = 0; j < 4; j++) {
+                    transform.transformPosition(points[j], position);
+                    vc.vertex(position.x, position.y, position.z, red, green, blue, alpha,
+                            (float) face[j].u / 64, (float) face[j].v / 32, overlay, light, normal.x, normal.y, normal.z);
+                }
+            }
+            stack.popPose();
+        }
+    }
 
     @SuppressWarnings("unchecked")
     private static List<C[]>[] buildAll(Limb[] limbs, double dilation) {
@@ -158,10 +195,7 @@ public final class LimbMesh {
             double[] tU = t.clone(), qU = {qf.x, qf.y, qf.z, qf.w};
             pose.lerpPart(l.lower, tickDelta, t, qf);
             double[] tL = t.clone(), qL = {qf.x, qf.y, qf.z, qf.w};
-            double scale = pose.size().body;
-            double[] jL = toL(l.joint[0], l.joint[1], l.joint[2], scale);
-            double[] jU = M.add(tU, M.rot(qU, jL)), jLo = M.add(tL, M.rot(qL, jL));
-            Skin skin = new Skin(tU, qU, tL, qL, jL, jU, jLo, l.joint[1], ex, ey, ez, scale);
+            Skin skin = bind(l, tU, qU, tL, qL, pose.size().body, ex, ey, ez);
             for (C[] q : mesh[n]) {
                 double[][] p = new double[4][];
                 for (int i = 0; i < 4; i++) p[i] = skin.apply(q[i].x, q[i].y, q[i].z);
@@ -179,21 +213,55 @@ public final class LimbMesh {
 
     /** Test hook: where model point (px) of limb `n` lands for a pose (world). */
     static double[] skinPoint(PoseSource pose, int n, double mx, double my, double mz) {
-        return decalSkin(pose, n).apply(mx, my, mz);
+        return new DecalPose(pose, 0).skin(n).apply(mx, my, mz);
     }
 
-    static Skin decalSkin(PoseSource pose, int n) {
-        Limb l = LIMBS[n];
-        double[] t = new double[3];
-        Quaternionf qf = new Quaternionf();
-        pose.lerpPart(l.upper, 0, t, qf);
-        double[] tU = t.clone(), qU = {qf.x, qf.y, qf.z, qf.w};
-        pose.lerpPart(l.lower, 0, t, qf);
-        double[] tL = t.clone(), qL = {qf.x, qf.y, qf.z, qf.w};
-        double scale = pose.size().body;
-        double[] jL = toL(l.joint[0], l.joint[1], l.joint[2], scale);
+    private static Skin bind(Limb limb, double[] tU, double[] qU, double[] tL, double[] qL,
+                             double scale, double ex, double ey, double ez) {
+        double[] joint = limb.joint;
+        double[] jL = toL(joint[0], joint[1], joint[2], scale);
         return new Skin(tU, qU, tL, qL, jL, M.add(tU, M.rot(qU, jL)), M.add(tL, M.rot(qL, jL)),
-                l.joint[1], 0, 0, 0, scale);
+                joint[1], ex, ey, ez, scale);
+    }
+
+    /** One entity, one render pass. The pose can change even between two draws in the same tick. */
+    static final class DecalPose {
+        private final PoseSource source;
+        private final float delta;
+        private final Transform[] parts = new Transform[PARTS];
+        private final Skin[] skins = new Skin[LIMBS.length];
+
+        record Transform(double[] position, Quaternionf rotation) {
+            private double[] components() {
+                return new double[]{rotation.x, rotation.y, rotation.z, rotation.w};
+            }
+        }
+
+        DecalPose(PoseSource source, float delta) {
+            this.source = source;
+            this.delta = delta;
+        }
+
+        float scale(int part) { return (float) source.size().part(part) / 16; }
+
+        Transform part(int index) {
+            if (parts[index] == null) {
+                var transform = new Transform(new double[3], new Quaternionf());
+                source.lerpPart(index, delta, transform.position, transform.rotation);
+                parts[index] = transform;
+            }
+            return parts[index];
+        }
+
+        Skin skin(int index) {
+            if (skins[index] == null) {
+                Limb limb = LIMBS[index];
+                Transform upper = part(limb.upper), lower = part(limb.lower);
+                skins[index] = bind(limb, upper.position, upper.components(), lower.position, lower.components(),
+                        source.size().body, 0, 0, 0);
+            }
+            return skins[index];
+        }
     }
 
     private static double[] toL(double mx, double my, double mz, double scale) {
@@ -214,7 +282,10 @@ public final class LimbMesh {
                 double[] j = M.lerp(jU, jLo, w);
                 w0 = M.add(j, M.rot(q, M.sub(l, jL)));
             }
-            return new double[]{w0[0] - ex, w0[1] - ey, w0[2] - ez};
+            w0[0] -= ex;
+            w0[1] -= ey;
+            w0[2] -= ez;
+            return w0;
         }
     }
     private static Limb[] asymmetricLimbs() {

@@ -9,10 +9,30 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SeveredStatePacketTest {
-   @Test void impactBurstPreservesItsBonePalette() {
-      for (ImpactMaterial material : ImpactMaterial.values()) {
+   @Test void directedSlashPreservesIncomingVelocityAndSweepSeparately() {
+      var sweep = new net.minecraft.world.phys.Vec3(-.7, -.6, .4).normalize();
+      var message = new Net.Blood(new ResourceLocation("overworld"), 2, 4, -6,
+              .15f, .24f, -.02f, 6, 735, Net.Burst.SLASH, ImpactMaterial.BLOOD, sweep);
+      var buffer = new FriendlyByteBuf(Unpooled.buffer());
+      try {
+         message.write(buffer);
+         var decoded = Net.Blood.read(buffer);
+         assertEquals(1, sweep.dot(decoded.sweep()), .0001);
+         assertEquals(message.vx(), decoded.vx());
+         assertEquals(message.vy(), decoded.vy());
+         assertEquals(message.vz(), decoded.vz());
+         assertEquals(0, buffer.readableBytes());
+      } finally {
+         buffer.release();
+      }
+   }
+
+   @Test void impactBurstPreservesMaterialAndMistStyle() {
+      assertEquals(0, Net.Burst.IMPACT.ordinal());
+      assertEquals(1, Net.Burst.RUNOFF.ordinal());
+      for (Net.Burst burst : Net.Burst.values()) for (ImpactMaterial material : ImpactMaterial.values()) {
          var message = new Net.Blood(new ResourceLocation("overworld"), 2, 4, -6,
-                 .15f, .24f, -.02f, 12, 735, false, material);
+                 .15f, .24f, -.02f, 12, 735, burst, material);
          var buffer = new FriendlyByteBuf(Unpooled.buffer());
          try {
             message.write(buffer);
@@ -24,8 +44,8 @@ class SeveredStatePacketTest {
       }
    }
 
-   @Test void animationGaitPreservesBothFramesAndYaw() {
-      var gait = new AnimationFrames.Gait(12.5f, 13.25f, .75f, 179, -178);
+   @Test void animationGaitPreservesBothFramesYawAndGunReadiness() {
+      var gait = new AnimationFrames.Gait(12.5f, 13.25f, .75f, 179, -178, .25f, true);
       var message = new Net.AnimationGait(123, gait);
       var buffer = new FriendlyByteBuf(Unpooled.buffer());
       try {

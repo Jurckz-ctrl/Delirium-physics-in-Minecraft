@@ -10,6 +10,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import dev.ragdoll.forge.client.BladePose;
 import dev.ragdoll.forge.client.ClientBodies;
 import dev.ragdoll.forge.client.CombatPose;
+import dev.ragdoll.forge.client.BetterCombatAnimation;
 import dev.ragdoll.forge.client.EquipmentRenderer;
 import dev.ragdoll.forge.client.PoseRenderer;
 import dev.ragdoll.forge.client.RagdollModel;
@@ -35,6 +36,17 @@ public abstract class LivingEntityRendererMixin {
             ci.cancel();
             return;
         }
+        if (entity.getType() == net.minecraft.world.entity.EntityType.COW) {
+            var body = dev.ragdoll.forge.entity.CowBodyEntity.forCow(entity);
+            if (body == null || entity.isInvisible()) return;
+            @SuppressWarnings("unchecked")
+            var renderer = (LivingEntityRenderer<LivingEntity, ?>) (Object) this;
+            dev.ragdoll.forge.client.CowBodyRenderer.draw(entity, body.pose(partialTick), partialTick, poseStack,
+                    buffers, renderer.getTextureLocation(entity), light, BloodOptions.hurtRedTint()
+                            ? LivingEntityRenderer.getOverlayCoords(entity, 0) : OverlayTexture.NO_OVERLAY);
+            ci.cancel();
+            return;
+        }
         ClientBodies.Pose tracked = ClientBodies.get(entity.getId());
         boolean experimental = BodyManager.animatedLocomotion();
         boolean animated = tracked == null && BodyManager.isAnimatedHost(entity);
@@ -43,7 +55,8 @@ public abstract class LivingEntityRendererMixin {
         if (entity.isInvisible()) return;
         PoseSource physical = animated ? AnimatedPose.base(entity, partialTick)
                 : PoseSource.sized(tracked, HostTypes.size(entity));
-        PoseSource pose = animated ? physical
+        PoseSource attack = BetterCombatAnimation.sample(physical, tracked, entity, partialTick);
+        PoseSource pose = attack != null ? attack : animated ? physical
                 : CombatPose.apply(physical, tracked, entity, partialTick);
         if (experimental) pose = AnimatedPose.transition(entity, pose, !animated, partialTick);
         pose = BladePose.apply(entity, pose, partialTick);
@@ -57,6 +70,15 @@ public abstract class LivingEntityRendererMixin {
         EquipmentRenderer.draw(pose, entity, partialTick, poseStack, buffers, light);
         dev.ragdoll.forge.client.BodyBlood.draw(pose,entity,partialTick,poseStack,buffers,light);
         PoseRenderer.drawArrows(pose, entity, partialTick, poseStack, buffers, light);
+    }
+
+    @Inject(method = "render(Lnet/minecraft/world/entity/LivingEntity;FFLcom/mojang/blaze3d/vertex/PoseStack;Lnet/minecraft/client/renderer/MultiBufferSource;I)V",
+            at = @At("TAIL"))
+    private void activeragdoll$cowStains(LivingEntity entity, float yaw, float partial, PoseStack stack,
+                                         MultiBufferSource buffers, int light, CallbackInfo ci) {
+        if (entity.getType() == net.minecraft.world.entity.EntityType.COW && entity instanceof net.minecraft.world.entity.animal.Cow cow
+                && BodyManager.animatedLocomotion() && dev.ragdoll.forge.entity.CowBodyEntity.forCow(entity) == null)
+            dev.ragdoll.forge.client.BodyBlood.drawAnimatedCow(cow, partial, stack, buffers, light);
     }
 
     @Inject(method = "getOverlayCoords(Lnet/minecraft/world/entity/LivingEntity;F)I", at = @At("HEAD"), cancellable = true)

@@ -4,6 +4,7 @@ import com.mojang.brigadier.arguments.DoubleArgumentType;
 import dev.ragdoll.forge.body.BodyManager;
 import dev.ragdoll.forge.compat.Tacz;
 import dev.ragdoll.forge.entity.RagdollEntity;
+import dev.ragdoll.forge.entity.CowBodyEntity;
 import dev.ragdoll.forge.net.Net;
 import dev.ragdoll.nm.NmSystem;
 import net.minecraft.commands.Commands;
@@ -43,6 +44,10 @@ public class RagdollForge {
     private static final DeferredRegister<EntityType<?>> ENTITY_TYPES = DeferredRegister.create(ForgeRegistries.ENTITY_TYPES, MOD_ID);
     private static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, MOD_ID);
     public static final RegistryObject<Item> GRAVITY_GUN = ITEMS.register("gravity_gun", GravityGunItem::new);
+    public static final RegistryObject<EntityType<CowBodyEntity>> COW_BODY = ENTITY_TYPES.register("cow_body", () ->
+            EntityType.Builder.<CowBodyEntity>of(CowBodyEntity::new, MobCategory.MISC)
+                    .sized(1.6f, 1.2f).clientTrackingRange(10).updateInterval(1)
+                    .noSave().noSummon().build("cow_body"));
 
     public static final RegistryObject<EntityType<dev.ragdoll.forge.entity.DroppedWeaponEntity>> DROPPED_WEAPON = ENTITY_TYPES.register("dropped_weapon", () ->
             EntityType.Builder.<dev.ragdoll.forge.entity.DroppedWeaponEntity>of(dev.ragdoll.forge.entity.DroppedWeaponEntity::new, MobCategory.MISC)
@@ -71,6 +76,9 @@ public class RagdollForge {
         ModLoadingContext.get().registerConfig(ModConfig.Type.SERVER, DismembermentOptions.SERVER, "activeragdoll-dismemberment-server.toml");
         modBus.addListener(this::setup);
         BodyManager.register(MinecraftForge.EVENT_BUS);
+        MinecraftForge.EVENT_BUS.addListener(net.minecraftforge.eventbus.api.EventPriority.LOWEST, CowBodyEntity::damaged);
+        MinecraftForge.EVENT_BUS.addListener(CowBodyEntity::livingTick);
+        MinecraftForge.EVENT_BUS.addListener(CowBodyEntity::knockback);
         MinecraftForge.EVENT_BUS.addListener(RagdollForge::registerCommands);
         Tacz.register(MinecraftForge.EVENT_BUS);
     }
@@ -112,8 +120,15 @@ public class RagdollForge {
     /** Confirmed death, before equipment drops, with an idempotent die-tail fallback. */
     public static void onDeath(LivingEntity entity, DamageSource source) {
         if (entity.getPersistentData().getBoolean("RagdollCorpseCreated")) return;
-        if (dev.ragdoll.forge.body.HostTypes.profile(entity) == null) return;
         if (!(entity.level() instanceof ServerLevel level)) return;
+        if (entity instanceof net.minecraft.world.entity.animal.Cow cow && CowBodyEntity.died(cow, level, source)) {
+            // Keep vanilla loot and XP. Only the visible body changes ownership.
+            entity.getPersistentData().putBoolean("RagdollCorpseCreated", true);
+            Net.toTracking(entity, new Net.CorpseCreated(entity.getId()));
+            entity.setInvisible(true);
+            return;
+        }
+        if (dev.ragdoll.forge.body.HostTypes.profile(entity) == null) return;
 
         // the body keeps falling from exactly where it was, as a corpse
         if (!BodyManager.onDeath(entity, source, level)) return;
@@ -158,6 +173,10 @@ public class RagdollForge {
                 .then(Commands.literal("clear").executes(ctx -> {
                     int n = 0;
                     for (ServerLevel w : ctx.getSource().getServer().getAllLevels()) {
+                        for (CowBodyEntity cow : w.getEntities(COW_BODY.get(), CowBodyEntity::isCorpse)) {
+                            cow.discard();
+                            n++;
+                        }
                         for (RagdollEntity r : w.getEntities(RAGDOLL.get(), e -> true)) {
                             if (!r.dropRemainingEquipment()) continue;
                             r.discard();

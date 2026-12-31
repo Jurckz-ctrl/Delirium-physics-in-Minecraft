@@ -2,27 +2,40 @@
 
 ## Setup
 
-Forge 0.4.1 targets Minecraft 1.20.1. Its public JAR includes the Windows x64 physics engine. Fabric 0.3.1 is an older published build. Both source sets compile the same Minecraft-independent physics code.
+Forge 0.4.2 targets Minecraft 1.20.1. Its public JAR includes the Windows x64 physics engine. Fabric 0.3.1 is an older published build. Both source sets compile the same Minecraft-independent physics code.
 
 Copy `tools/local.example.ps1` to the ignored `tools/local.ps1`. Set `JAVA_HOME` to a JDK (21 works) and `ACTIVERAGDOLL_JDK17` to a full JDK 17 for ForgeGradle. An ASCII `ACTIVERAGDOLL_GRADLE_HOME` helps on Windows. Run the public build from the project root in PowerShell.
+
+Forge 0.4.2 is in development. The 0.4.1 release lacks the farm cow controller. For a first build, [rebuild the SDK from public sources](../native-patches/README.md#rebuild-the-farm-cow-sdk). If you already have a compatible development JAR, you can reuse its verified SDK instead.
+
+Run this setup once, then choose one SDK input below. The offline commands assume the Gradle wrapper, ForgeGradle and other build dependencies are cached. Keep inputs outside `forge/build` so a clean build preserves them.
 
 ```powershell
 . .\tools\local.ps1
 if ($env:ACTIVERAGDOLL_GRADLE_HOME) { $env:GRADLE_USER_HOME = $env:ACTIVERAGDOLL_GRADLE_HOME }
 $jdk = "-Porg.gradle.java.installations.paths=$env:ACTIVERAGDOLL_JDK17"
-.\gradlew.bat -p forge assemble verifyPublicJar --console=plain $jdk
 ```
 
-[Gradle](../forge/standalone-sdk.gradle) downloads and caches the [0.4.0 Windows x64 ZIP](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/releases/download/v0.4.0/active-ragdoll-forge-0.4.0-windows-x64.zip) as a build dependency. To reuse an existing copy, provide its absolute path to the same task. Both paths check the pinned SHA-256 values of the original ZIP and its DLL. The SDK source archive is for rebuilding the native code.
+**Rebuilt DLL and original SDK ZIP.** Follow the [native build instructions](../native-patches/README.md#rebuild-the-farm-cow-sdk). The DLL defaults to `native-patches/build/delirium_physics.dll` and `-PcowSdkDll` overrides it. The [0.4.0 Windows x64 ZIP](https://github.com/SpringBridgee/Delirium-physics-in-Minecraft/releases/download/v0.4.0/active-ragdoll-forge-0.4.0-windows-x64.zip) supplies notices for this route. Gradle checks the archive, original DLL, notices and replacement DLL. Without `-PstandaloneSdkZip`, Gradle resolves the ZIP from its cache or downloads it when online.
 
 ```powershell
-$sdkZip = 'C:\downloads\active-ragdoll-forge-0.4.0-windows-x64.zip'
-.\gradlew.bat -p forge assemble verifyPublicJar --console=plain $jdk "-PstandaloneSdkZip=$sdkZip"
+$sdkZip = 'C:\sdk\active-ragdoll-forge-0.4.0-windows-x64.zip'
+$dll = (Resolve-Path '.\native-patches\build\delirium_physics.dll').Path
+$sdkArgs = @("-PstandaloneSdkZip=$sdkZip", "-PcowSdkDll=$dll")
+.\gradlew.bat -p forge --offline assemble verifyPublicJar --console=plain $jdk @sdkArgs
 ```
 
-The output is `forge/build/libs/active-ragdoll-forge-0.4.1.jar`. The `verifyPublicJar` task checks the reobfuscated JAR for the pinned library and required notices and rejects private files, additional native libraries and GameTest fixtures. The public build runs this check as part of both `assemble` and `check`.
+**Existing compatible Forge JAR.** A compatible JAR with the farm cow SDK supplies the DLL and four SDK notices. [Gradle](../forge/standalone-sdk.gradle) checks their individual SHA-256 digests and rejects private builds. This path does not need the 0.4.0 ZIP.
 
-The PowerShell shortcut is `./tools/build-forge.ps1 -AssembleOnly`. Pass `-StandaloneSdkZip $sdkZip` to use the local ZIP. Omit `-AssembleOnly` to run the full Gradle build including tests.
+```powershell
+$sdkJar = 'C:\sdk\active-ragdoll-forge-0.4.2.jar'
+$sdkArgs = @("-PcowSdkJar=$sdkJar")
+.\gradlew.bat -p forge --offline assemble verifyPublicJar --console=plain $jdk @sdkArgs
+```
+
+The output is `forge/build/libs/active-ragdoll-forge-0.4.2.jar`. Both `assemble` and `check` run `verifyPublicJar` on the reobfuscated JAR. It verifies the pinned resources and project notices, rejecting private data, extra native libraries and GameTest fixtures.
+
+The PowerShell shortcuts are `.\tools\build-forge.ps1 -AssembleOnly -Offline -CowSdkJar $sdkJar` and `.\tools\build-forge.ps1 -AssembleOnly -Offline -StandaloneSdkZip $sdkZip -CowSdkDll $dll`. Omit `-AssembleOnly` to include JUnit tests.
 
 ### Tests
 
@@ -33,7 +46,7 @@ The PowerShell shortcut is `./tools/build-forge.ps1 -AssembleOnly`. Pass `-Stand
 ## Delirium SDK
 
 - [Delirium Physics](https://github.com/PVCPC/delirium-physics) provides the C API in `crates/delirium-sdk/include/delirium_physics.h`. See [the patched SDK build](../native-patches/README.md) for the native additions. `NmLib.java` declares the functions used by the physics core.
-- Forge 0.4.1 reuses the 0.4.0 DLL built with the optimized dev profile. The [public loader](../forge/src/bundled/java/dev/ragdoll/nm/SdkLibrary.java) extracts it offline to `config/activeragdoll/natives/<SHA-256>/delirium_physics.dll`. It verifies the cache before loading, repairs a missing or damaged copy from the JAR and ignores `library=`. The optional exporter uses the same verified SDK in a separate library instance.
+- The public Forge build compiles its SDK digest into the loader using the `generateSdkDigest` task. The [public loader](../forge/src/bundled/java/dev/ragdoll/nm/SdkLibrary.java) extracts it offline to `config/activeragdoll/natives/<SHA-256>/delirium_physics.dll`. It verifies the cache before loading, repairs a missing or damaged copy from the JAR and ignores `library=`. The optional exporter uses the same verified SDK in a separate library instance.
 - The open profile initializes through `nm_build_standalone`. A complete local export uses the original loader. The SDK stores global state, so switching profiles requires a restart. Each profile has its own balance cache.
 - Fabric source builds (`.\gradlew.bat build -x test`) and private Forge builds compile the [external SDK loader](../src/local/java/dev/ragdoll/nm/SdkLibrary.java). It resolves `library=` relative to the configuration directory and defaults to `delirium_physics.dll`. The published Fabric 0.3.1 release still needs its matching SDK and local export. Keep the two loaders in separate game directories.
 - Pass native paths as UTF-8 byte arrays via `NmSystem.utf8`. JNA's default conversion can break non-ASCII paths.
@@ -78,7 +91,7 @@ next to this one (`../delirium-physics`). Run `.\tools\getup-export\build-and-ru
 
 ## Data rules
 
-Keep all player exports, local DLLs, properties, caches and private builds out of the repository and public releases. The public Forge build takes its sole DLL and SDK notices from the verified release archive. The DLL includes three pinned [community replacements](../native-patches/standalone/README.md). See the [SDK source and licences](../THIRD_PARTY.md) for redistribution details.
+Keep all player exports, local DLLs, properties, caches and private builds out of the repository and public releases. The public Forge build packages one pinned SDK DLL and four verified SDK notices. The DLL includes three pinned [community replacements](../native-patches/standalone/README.md). See the [SDK source and licences](../THIRD_PARTY.md) for redistribution details.
 
 ## Forge build (`forge/`)
 
@@ -91,8 +104,20 @@ in Mojang's names.
   `ACTIVERAGDOLL_JDK17` (a full JDK 17: ForgeGradle recompiles Minecraft with it) and, with a non-ASCII user folder,
   `ACTIVERAGDOLL_GRADLE_HOME` (an ASCII path, e.g. a junction to `.gradle`): Java 17's launcher reads the worker
   classpath in the system code page.
-- **GameTests** run in a dedicated throwaway game directory, `forge/run-test` by default. Use `.\gradlew.bat -p forge runGameTestServer --console=plain -PgameTestNamespaces=activeragdoll $jdk`. The same `-PstandaloneSdkZip` option works here. Override the directory with `-PgameTestDirectory=<absolute-path>`. For a fresh test directory Gradle copies [the flat world settings](../forge/gametest-server.properties) before startup. The roof keeps undead out of direct sunlight. Existing worlds and server settings are left alone. Pick a fresh test directory when upgrading from random underground test worlds. Never point it at a play instance.
-- Test `activeragdoll_swimming,activeragdoll_cleanup,activeragdoll_equipment` and `activeragdoll_animation,activeragdoll_ascent,activeragdoll_bloodflow,activeragdoll_leads,activeragdoll_recovery` as additional comma-separated namespace groups. The gun cases need a compatible TACZ JAR in `forge/libs`. For soldier coverage, load a development-mapped Hundred Years War build. Some optional compatibility cases skip without it and the ascent suite requires it.
+- **GameTests** use a throwaway directory. A fresh one receives [flat world settings](../forge/gametest-server.properties) with a roof to protect undead. Never use a play instance. Run with the SDK arguments from [Setup](#setup) and choose a new absolute directory each time.
+- The default run selects nine namespaces. The commands below also select the 25 duel tests. For 0.4.2, use `$base` without optional mods for 157 tests or `$full` with all four integrations for 192 tests. Selecting a missing integration should fail.
+- Put a matching TaCZ JAR in `forge/libs`. Add development-mapped Hundred Years War, Better Combat, Better Mob Combat and their dependencies to the development runtime classpath for the full run. See [combat compatibility](forge-combat-compat.md) for versions. Some armed soldier scenarios require both Hundred Years War and TaCZ.
+
+```powershell
+$base = 'activeragdoll,activeragdoll_equipment,activeragdoll_swimming,activeragdoll_bloodflow,activeragdoll_animation,activeragdoll_recovery,activeragdoll_ascent,activeragdoll_leads,activeragdoll_cleanup,activeragdoll_duel'
+$full = "$base,activeragdoll_tacz,activeragdoll_hyw,activeragdoll_bc,activeragdoll_hyw_bc"
+$gameDir = Join-Path $PWD ("forge/build/test-" + [guid]::NewGuid())
+.\gradlew.bat -p forge runGameTestServer "-PgameTestDirectory=$gameDir" "-PgameTestNamespaces=$full" $jdk @sdkArgs
+```
+
+- **Server load check** uses `-PcombatBenchmark -PgameTestNamespaces=activeragdoll_benchmark` with the same integrations in a fresh world. Use only with `runGameTestServer`. Each side has four or sixteen spearmen. `RAGDOLL_ARENA` logs the hit count and server tick times for 200 ticks after 20 warm-up ticks. Compare several runs and check the hit counts before interpreting timing. Measure client frame times separately.
+- **Hit handling** uses `CombatHit` for the selected melee attack and `GunImpact` for a shot. The latter projects all pellets onto one pose. Each `BloodMarks.Batch` writes wound and armor data immediately, then sends a single snapshot when closed. Transfers and new trackers receive full snapshots immediately.
+
 - **TACZ** (Timeless and Classics Zero, optional, reached by reflection in `compat/Tacz`): a bullet's damage goes
   through the usual damage hook, then `body/GunHits` gathers the tick's bullets per body and applies GTA IV's weapon
   reaction before the bodies step: the gun type picks the taskparams set, push and bullet force
@@ -110,3 +135,15 @@ in Mojang's names.
   jaw, which on Minecraft's big head reads as clutching the neck; GTA never shows it because its head hits kill.
   `NmBody.keepHandsOffHeadWound` turns that reach off for living hosts hit in the head (test
   `headShotDoesNotClutchTheNeck`). Forge leaves both arms free during the melee flinch and keeps the hit impulse and balance reaction.
+
+## Checking shared sources
+
+From the root of either worktree, pass the other worktree root to the offline PowerShell check.
+
+```powershell
+.\tools\check-shared-sources.ps1 -OtherRoot '..\other-worktree'
+```
+
+The check scans both trees for Java sources under `nm`, `physics` and `pose` plus `entity/PoseSource.java`.
+It flags references to Minecraft and loader packages. `NmLib.java` and `NmBody.java` can differ for platform-specific SDK calls but must still pass the scan.
+All other core files, the selected loader helpers listed in the script and the script itself must match across branches after line ending normalization.

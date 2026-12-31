@@ -46,7 +46,8 @@ public class FullBlockAscentGameTests {
         climb(helper, EntityType.ZOMBIE, false);
     }
 
-    @GameTest(template="walkway", timeoutTicks=320)
+    // Run the armed climb away from projectile tests and other AI targets in defaultBatch.
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=320, batch="mercenary_ascent")
     public static void mercenaryClimbsThreeFullBlocks(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -54,7 +55,7 @@ public class FullBlockAscentGameTests {
         climb(helper, type, false);
     }
 
-    @GameTest(template="walkway", timeoutTicks=320)
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=320)
     public static void mercenaryDescendsStoneStairs(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -62,7 +63,7 @@ public class FullBlockAscentGameTests {
         climb(helper, type, true);
     }
 
-    @GameTest(template="walkway", timeoutTicks=300)
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=300)
     public static void mercenaryCrossesSlabsCarpetAndPassesFence(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -94,7 +95,7 @@ public class FullBlockAscentGameTests {
         });
     }
 
-    @GameTest(template="walkway", timeoutTicks=300)
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=300)
     public static void mercenaryApproachesGlassPaneRow(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -130,12 +131,12 @@ public class FullBlockAscentGameTests {
         });
     }
 
-    @GameTest(template="walkway", timeoutTicks=300, batch="slab_stairs")
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=300, batch="slab_stairs")
     public static void mercenaryWalksUpSixHalfSteps(GameTestHelper helper) {
         walkSixHalfSteps(helper, false);
     }
 
-    @GameTest(template="walkway", timeoutTicks=300, batch="slab_stairs")
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=300, batch="slab_stairs")
     public static void mercenaryWalksDownSixHalfSteps(GameTestHelper helper) {
         walkSixHalfSteps(helper, true);
     }
@@ -180,7 +181,7 @@ public class FullBlockAscentGameTests {
         walkAlongWall(helper, EntityType.SKELETON);
     }
 
-    @GameTest(template="walkway", timeoutTicks=220, batch="wall_aim")
+    @GameTest(templateNamespace = "activeragdoll_hyw", template="walkway", timeoutTicks=220, batch="wall_aim")
     public static void mercenaryMovesAlongWallWhileAiming(GameTestHelper helper) {
         var type = net.minecraftforge.registries.ForgeRegistries.ENTITY_TYPES.getValue(
                 new net.minecraft.resources.ResourceLocation("hundred_years_war", "tacz_mercenary"));
@@ -251,7 +252,8 @@ public class FullBlockAscentGameTests {
                 if (descending && mob.getDeltaMovement().y > .2) helper.fail("jumped descending stairs", mob);
                 if (rig.fallen()) helper.fail("rig fell at " + mob.position(), mob);
             }
-            else if (walking[0]) helper.fail("physical walking interrupted at " + mob.position(), mob);
+            else if (walking[0]) helper.fail("physical walking interrupted at " + mob.position() + ", damage=" + mob.getLastDamageSource()
+                    + ", alive=" + mob.isAlive() + ", grounded=" + mob.onGround() + ", pathDone=" + mob.getNavigation().isDone(), mob);
             var top = helper.absolutePos(end);
             if (walking[0] && mob.onGround() && Math.abs(mob.getY() - top.getY()) < .02 && mob.getZ() >= top.getZ() - .5) {
                 if (++stable[0] == 12) helper.succeed();

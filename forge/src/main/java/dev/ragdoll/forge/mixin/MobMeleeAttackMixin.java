@@ -23,9 +23,11 @@ abstract class MobMeleeAttackMixin {
 
     @Inject(method = "doHurtTarget", at = @At("HEAD"), cancellable = true)
     private void activeragdoll$requireUsableArm(Entity target, CallbackInfoReturnable<Boolean> cir) {
-        Mob mob = (Mob)(Object)this;
-        if (dev.ragdoll.forge.body.LimbInjuries.blocksMelee(mob) || Duels.request(mob,target))
+        Mob mob = (Mob) (Object) this;
+        if (BodyManager.isRecoveringFromHit(mob) || dev.ragdoll.forge.body.LimbInjuries.blocksMelee(mob)
+                || Duels.request(mob, target)) {
             cir.setReturnValue(false);
+        }
     }
 
     @Inject(method = "doHurtTarget", at = @At("RETURN"))
