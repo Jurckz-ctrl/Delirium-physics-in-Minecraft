@@ -1884,17 +1884,24 @@ public final class BodyManager {
         }
     }
 
+    /** Only a living physics host on solid footing should shed the extra vanilla arrow lift. */
+    public static boolean groundedArrowHit(Entity victim, Entity direct) {
+        return direct instanceof AbstractArrow && !(direct instanceof net.minecraft.world.entity.projectile.ThrownTrident)
+                && victim instanceof Mob mob && !mob.level().isClientSide && mob.isAlive() && mob.onGround()
+                && !mob.isInWater() && !mob.isInLava() && !mob.isPassenger() && hasBody(mob);
+    }
+
     /** Light weapon hits interrupt the swing but leave the feet under the balance controller. */
     private static boolean canBraceHit(Host h, DamageSource source, float damage) {
         Mob mob=h.mob;
         if (!mob.isAlive() || !mob.onGround() || h.air!=Air.NONE || h.burning || h.bracing || h.vehicle!=null
                 || h.body.severedMask()!=0 || h.body.phase!=NmBody.Phase.ACTIVE || h.body.fallen()
-                || !h.body.uprightAt(mob.getY()) || damage>=mob.getMaxHealth()*.5 || mob.getHealth()<mob.getMaxHealth()*.18
-                || !(BladeContact.armed(mob) || mob.isHolding(s->s.getItem() instanceof BowItem
-                    || s.getItem() instanceof net.minecraft.world.item.CrossbowItem))) return false;
-        if (source.getDirectEntity() instanceof AbstractArrow arrow)
-            return !(arrow instanceof net.minecraft.world.entity.projectile.ThrownTrident) && arrow.getKnockback()==0;
-        return source.getDirectEntity() instanceof Mob attacker && Duels.contact(attacker,mob)!=null
+                || !h.body.uprightAt(mob.getY()) || damage>=mob.getMaxHealth()*.5 || mob.getHealth()<mob.getMaxHealth()*.18)
+            return false;
+        if (source.getDirectEntity() instanceof AbstractArrow arrow) return groundedArrowHit(mob, arrow);
+        return (BladeContact.armed(mob) || mob.isHolding(s->s.getItem() instanceof BowItem
+                    || s.getItem() instanceof net.minecraft.world.item.CrossbowItem))
+                && source.getDirectEntity() instanceof Mob attacker && Duels.contact(attacker,mob)!=null
                 && EnchantmentHelper.getKnockbackBonus(attacker)==0;
     }
 
@@ -1950,6 +1957,10 @@ public final class BodyManager {
                 }
                 h.footingUntil=h.body.ticks+35;
                 h.stopAttackSwing();
+                // Let the pelvis guide the feet instead of starting a combat strafe
+                // while the horizontal hit velocity decays, including the extra Punch push.
+                if (source.getDirectEntity() instanceof AbstractArrow)
+                    h.attackBalanceUntil = Math.max(h.attackBalanceUntil, h.body.ticks + 6);
             } else h.react();
             if (source.getDirectEntity() instanceof AbstractArrow arrow && mob.getHealth() <= 0) {
                 h.lethalArrow = arrowImpact(mob, h.body, arrow);
@@ -2208,15 +2219,29 @@ public final class BodyManager {
         if (impact.velocity().lengthSqr() < 1e-6) return;
         boolean stickArrow = impact.arrow().getPierceLevel() == 0;
         Wounds.Entry hit = impact.contact();
-        if (hit == null) {
+        double[] direction = HostEnvironment.xyz(impact.velocity());
+        // The native shot task also lifts the pelvis on a horizontal hit. Keep grounded
+        // reactions directional, with the full impulse for a heavy hit or a wounded host.
+        boolean planted = groundedArrowHit(owner, impact.arrow()) && body.phase == NmBody.Phase.ACTIVE
+                && !body.fallen() && body.uprightAt(owner.getY());
+        if (planted) {
+            if (hit == null) {
+                // An animated target can change pose when physics takes over. Retry along the flight line.
+                Vec3 back = impact.start().subtract(impact.velocity().normalize().scale(3));
+                hit = Wounds.entry(body.renderState(), HostEnvironment.xyz(back), direction, 12, body.size(), slimProjectileBody(owner));
+            }
+            body.lastHit = hit == null ? body.chestMc() : hit.world().clone();
+            double speed = impact.velocity().length();
+            double impulse = brace ? Math.min(13, speed * .22) : speed * ARROW_PUSH_PER_SPEED;
+            body.shove(body.lastHit, HostEnvironment.xyz(impact.velocity().scale(impulse / speed)), null);
+            if (hit == null) Wounds.bleed(owner, body.lastHit, direction, 1.0);
+        } else if (hit == null) {
             applyProjectileImpact(owner, body, impact.start(), impact.velocity(), health, stickArrow);
         } else {
-            double[] direction = HostEnvironment.xyz(impact.velocity());
-            if (brace) {
-                body.lastHit=hit.world().clone();
-                body.shove(hit.world(),HostEnvironment.xyz(impact.velocity().normalize().scale(Math.min(13,impact.velocity().length()*.22))),null);
-            } else body.shotAtRenderPart(hit.part(), hit.world(), direction, health, impact.velocity().length() * ARROW_PUSH_PER_SPEED,
+            body.shotAtRenderPart(hit.part(), hit.world(), direction, health, impact.velocity().length() * ARROW_PUSH_PER_SPEED,
                     isHost(owner));
+        }
+        if (hit != null) {
             if (stickArrow) Wounds.addArrow(owner, hit);
             Bleeding.impact(owner,body,hit,4,"arrow");
             Wounds.bleed(owner, hit.world(), direction, 1.0);

@@ -397,6 +397,59 @@ public final class DuelGameTests {
         });
     }
 
+    @GameTest(template="empty5x5",timeoutTicks=40,batch="arrowFooting")
+    public static void arrowKeepsSwordsmanGrounded(GameTestHelper h) {
+        checkArrowFooting(h, true, 0);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40,batch="arrowFooting")
+    public static void arrowKeepsUnarmedMobGrounded(GameTestHelper h) {
+        checkArrowFooting(h, false, 0);
+    }
+
+    @GameTest(template="empty5x5",timeoutTicks=40,batch="arrowFooting")
+    public static void punchAddsOnlyHorizontalKnockback(GameTestHelper h) {
+        checkArrowFooting(h, true, 1);
+    }
+
+    private static void checkArrowFooting(GameTestHelper h, boolean armed, int punch) {
+        Zombie target = fighter(h, 3);
+        if (!armed) target.setItemSlot(EquipmentSlot.MAINHAND, ItemStack.EMPTY);
+        // Keep vanilla movement and gravity running. A NoAI target hides the vertical impulse.
+        target.goalSelector.removeAllGoals(goal -> true);
+        target.targetSelector.removeAllGoals(goal -> true);
+        target.setNoAi(false);
+        target.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.KNOCKBACK_RESISTANCE).setBaseValue(0);
+        var shooter = h.spawn(EntityType.SKELETON, new BlockPos(2, 1, 0));
+        shooter.setNoAi(true);
+        h.runAfterDelay(5, () -> {
+            double floor = target.getY(), previousY = target.getDeltaMovement().y;
+            var chest = BodyManager.drawnChest(target);
+            var arrow = new net.minecraft.world.entity.projectile.Arrow(h.getLevel(), shooter);
+            arrow.setPos(chest.x, chest.y, chest.z - 1.6);
+            arrow.setDeltaMovement(0, 0, 2.5);
+            arrow.setKnockback(punch);
+            h.getLevel().addFreshEntity(arrow);
+            arrow.tick();
+            h.assertTrue(target.isAlive() && target.getHealth() < target.getMaxHealth()
+                    && BodyManager.hasBody(target) && Wounds.has(target), "missing physical arrow hit");
+            var velocity = target.getDeltaMovement();
+            h.assertTrue(Math.abs(velocity.y - previousY) < 1e-5, "arrow lifted target " + velocity);
+            h.assertTrue(velocity.z > .35 + .55 * punch, "lost horizontal knockback " + velocity);
+            var body = BodyManager.ensure(target, h.getLevel()).body;
+            double hips = body.hipsMc()[1];
+            for (int i = 1; i <= 12; i++) {
+                int tick = i;
+                h.runAfterDelay(tick, () -> {
+                    h.assertTrue(Math.abs(target.getY() - floor) < .01, "feet moved vertically at " + tick);
+                    double rise = body.hipsMc()[1] - hips;
+                    h.assertTrue(rise < .08 && rise > -.28, "pelvis jumped by " + rise + " at " + tick);
+                    if (tick == 12) h.succeed();
+                });
+            }
+        });
+    }
+
     @GameTest(template="empty5x5",timeoutTicks=120,batch="combatBalance")
     public static void crossbowStrafeCanReverseWhileShooting(GameTestHelper h) {
         strafe(h,false);
